@@ -113,7 +113,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(backend["host"], "records.aib.svc:8080")
         self.assertEqual(exchange["path"], f"/realms/{keycloak.REALM}/protocol/openid-connect/token")
         self.assertEqual((exchange["clientAuth"]["clientId"], exchange["audiences"], exchange["scopes"]), ("planner", ["records"], ["records.read"]))
-        self.assertEqual(exchange["actorToken"]["tokenType"], keycloak.ACCESS_TOKEN)
+        self.assertEqual(exchange["actorToken"]["tokenType"], keycloak.ACCESS_TYPE)
         self.assertNotIn("enforceMayAct", exchange["actorToken"])
 
     def test_the_secret_it_reads_is_mounted_there(self):

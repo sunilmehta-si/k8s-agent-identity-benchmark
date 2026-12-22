@@ -10,7 +10,7 @@ from unittest import mock
 
 from agent_identity_bench import results, web
 from agent_identity_bench.clock import RealClock
-from agent_identity_bench.keycloak import TOKEN_EXCHANGE
+from agent_identity_bench.keycloak import EXCHANGE_GRANT
 from agent_identity_bench.system import SystemFailure
 from tests.fake_keycloak import FakeKeycloak
 from tests.test_cli import aib
@@ -74,7 +74,7 @@ class KeycloakCommandTests(unittest.TestCase):
 
         class Gateway(BaseHTTPRequestHandler):
             def do_POST(self):
-                form = {"grant_type": TOKEN_EXCHANGE, "client_id": "planner", "client_secret": secrets["planner"], "audience": "records",
+                form = {"grant_type": EXCHANGE_GRANT, "client_id": "planner", "client_secret": secrets["planner"], "audience": "records",
                         "subject_token": self.headers["Authorization"].removeprefix("Bearer "), "scope": "records.read",
                         **({"actor_token": self.headers["X-Actor-Token"]} if exchanged_as == "delegation" else {})}
                 seen["path"] = self.path

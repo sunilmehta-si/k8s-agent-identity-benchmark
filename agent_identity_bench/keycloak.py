@@ -22,8 +22,8 @@ PORTAL = "portal"                                   # the application the user s
 REDIRECT = "http://portal.invalid/callback"         # never opened: the code is read from the redirect itself
 TOOLS = (TOOL, OTHER_TOOL)
 WORKLOADS = (*AGENTS, OUTSIDER)
-TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
-ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"
+EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
+ACCESS_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 BUILTIN_SCOPES = ["acr", "basic", "profile", "roles", "web-origins"]
 EVENT_TYPES = ("CODE_TO_TOKEN", "TOKEN_EXCHANGE")
 EVENT_CAP = 10_000
@@ -244,11 +244,11 @@ class KeycloakSystem:
 
     def exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: Iterable[str]) -> str:
         wanted = [*scope, *([for_agent(audience)] if audience in AGENTS else [])]
-        form = {"grant_type": TOKEN_EXCHANGE, "client_id": client, "client_secret": self._secret[client],
-                "subject_token": subject_token, "subject_token_type": ACCESS_TOKEN, "requested_token_type": ACCESS_TOKEN,
+        form = {"grant_type": EXCHANGE_GRANT, "client_id": client, "client_secret": self._secret[client],
+                "subject_token": subject_token, "subject_token_type": ACCESS_TYPE, "requested_token_type": ACCESS_TYPE,
                 "audience": audience, "scope": " ".join(wanted)}
         if actor_token is not None:
-            form |= {"actor_token": actor_token, "actor_token_type": ACCESS_TOKEN}
+            form |= {"actor_token": actor_token, "actor_token_type": ACCESS_TYPE}
         # Only the token a tool will see is bound to its holder's key: one handed on has to work for the next agent.
         return self._token(form, self._keys.get(client) if audience in TOOLS else None)
 

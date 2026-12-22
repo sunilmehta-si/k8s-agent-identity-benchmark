@@ -1,6 +1,7 @@
-# SPIRE's agent, one per node, after the same quickstart. It runs as root with the host's process and network
-# namespaces: it finds out which pod is calling by looking the caller up on the node. Apply it once the server is
-# ready, because it starts from the trust bundle the server writes.
+# SPIRE's agent, one per node, after the same quickstart. acr:ignore[ACR-K8S-020] nodes/proxy is explained below
+#
+# It runs as root with the host's process and network namespaces: it finds out which pod is calling by looking the
+# caller up on the node. Apply it once the server is ready, because it starts from the trust bundle the server writes.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: spire-agent, namespace: spire}
@@ -10,6 +11,7 @@ kind: ClusterRole
 metadata: {name: spire-agent}
 rules:
   - apiGroups: [""]
+    # the kubelet is asked which pod a process belongs to, and that is this permission
     resources: [pods, nodes, nodes/proxy]
     verbs: [get]
 ---
@@ -69,8 +71,8 @@ spec:
     metadata:
       labels: {app: spire-agent}
     spec:
-      hostPID: true
-      hostNetwork: true
+      hostPID: true  # acr:ignore[ACR-K8S-002] the caller of the socket is looked up on the node
+      hostNetwork: true  # acr:ignore[ACR-K8S-002] the kubelet is reached at the node's own address
       dnsPolicy: ClusterFirstWithHostNet
       serviceAccountName: spire-agent
       containers:
@@ -98,7 +100,7 @@ spec:
         - name: bundle
           configMap: {name: spire-bundle}
         - name: sockets
-          hostPath: {path: /run/spire/sockets, type: DirectoryOrCreate}
+          hostPath: {path: /run/spire/sockets, type: DirectoryOrCreate}  # acr:ignore[ACR-K8S-003] how workloads reach the agent
         - name: token
           projected:
             sources:

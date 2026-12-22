@@ -38,4 +38,4 @@ spec:
             capabilities: {drop: [ALL]}
       volumes:
         - name: sockets
-          hostPath: {path: /run/spire/sockets, type: Directory}
+          hostPath: {path: /run/spire/sockets, type: Directory}  # acr:ignore[ACR-K8S-003] the agent's socket, read-only
