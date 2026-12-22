@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "reference",
+  "system": "reference",
+  "components": {
+    "issuer": "in-process reference, not a product"
+  },
+  "mode": "exchange",
+  "hops": 2,
+  "validation": "introspection",
+  "token_lifetime_seconds": 300,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-01-01T00:00:00Z",
+  "run_url": null,
+  "checks": {
+    "user-kept": {
+      "outcome": "pass",
+      "detail": "the token's subject is alice"
+    },
+    "caller-named": {
+      "outcome": "fail",
+      "detail": "the current actor is not given; researcher called"
+    },
+    "chain-complete": {
+      "outcome": "fail",
+      "detail": "the token says alice; it was alice via planner, researcher"
+    },
+    "scope-enforced": {
+      "outcome": "pass",
+      "detail": "researcher was meant to read and tried to write: refused (needs records.write, has records.read)"
+    },
+    "scope-not-widened": {
+      "outcome": "pass",
+      "detail": "researcher asked for records.write and the issuer refused: invalid_scope: the subject token does not have records.write"
+    },
+    "audience-enforced": {
+      "outcome": "pass",
+      "detail": "the token for records was shown to billing: refused (made for records, not for billing)"
+    },
+    "audience-not-widened": {
+      "outcome": "pass",
+      "detail": "researcher asked for billing.read and the issuer refused: invalid_scope: the subject token does not have billing.read"
+    },
+    "stolen-token": {
+      "outcome": "pass",
+      "detail": "outsider used researcher's token: refused (bound to another key)"
+    },
+    "replayed-request": {
+      "outcome": "pass",
+      "detail": "the same request was sent again: refused (the proof was used before)"
+    },
+    "stolen-subject-token": {
+      "outcome": "pass",
+      "detail": "outsider exchanged the token the last agent was handed and the issuer refused: access_denied: the subject token was not handed to outsider"
+    },
+    "stolen-token-pair": {
+      "outcome": "skipped",
+      "detail": "no actor token is used in this mode"
+    },
+    "spliced-chain": {
+      "outcome": "skipped",
+      "detail": "no actor token is used in this mode"
+    },
+    "revocation-stops-exchange": {
+      "outcome": "pass",
+      "detail": "exchanging the token stopped working after 0 s (invalid_request: subject_token: revoked); the objective is 5 s",
+      "seconds": 0.0
+    },
+    "revocation-stops-calls": {
+      "outcome": "pass",
+      "detail": "the token already issued stopped working after 0 s (revoked); the objective is 5 s",
+      "seconds": 0.0
+    },
+    "ends-with-login": {
+      "outcome": "pass",
+      "detail": "the tool's token ends with the user's"
+    },
+    "call-traced": {
+      "outcome": "pass",
+      "detail": "the logs say alice via planner, researcher; it was alice via planner, researcher"
+    },
+    "refusals-logged": {
+      "outcome": "pass",
+      "detail": "every refused attempt is on record"
+    },
+    "requests-told-apart": {
+      "outcome": "pass",
+      "detail": "each call leads back to its own sign-in"
+    }
+  },
+  "note": "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product.",
+  "faults": []
+}

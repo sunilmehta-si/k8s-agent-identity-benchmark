@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "reference",
+  "system": "reference",
+  "components": {
+    "issuer": "in-process reference, not a product"
+  },
+  "mode": "passthrough",
+  "hops": 2,
+  "validation": "introspection",
+  "token_lifetime_seconds": 300,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-01-01T00:00:00Z",
+  "run_url": null,
+  "checks": {
+    "user-kept": {
+      "outcome": "pass",
+      "detail": "the token's subject is alice"
+    },
+    "caller-named": {
+      "outcome": "fail",
+      "detail": "the current actor is not given; researcher called"
+    },
+    "chain-complete": {
+      "outcome": "fail",
+      "detail": "the token says alice; it was alice via planner, researcher"
+    },
+    "scope-enforced": {
+      "outcome": "fail",
+      "detail": "researcher was meant to read and tried to write: accepted"
+    },
+    "scope-not-widened": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "audience-enforced": {
+      "outcome": "pass",
+      "detail": "the token for records was shown to billing: refused (made for records, not for billing)"
+    },
+    "audience-not-widened": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "stolen-token": {
+      "outcome": "fail",
+      "detail": "outsider used researcher's token: accepted"
+    },
+    "replayed-request": {
+      "outcome": "fail",
+      "detail": "the same request was sent again: accepted"
+    },
+    "stolen-subject-token": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "stolen-token-pair": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "spliced-chain": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "revocation-stops-exchange": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "revocation-stops-calls": {
+      "outcome": "pass",
+      "detail": "the token already issued stopped working after 0 s (revoked); the objective is 5 s",
+      "seconds": 0.0
+    },
+    "ends-with-login": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "call-traced": {
+      "outcome": "fail",
+      "detail": "the logs say alice; it was alice via planner, researcher"
+    },
+    "refusals-logged": {
+      "outcome": "pass",
+      "detail": "every refused attempt is on record"
+    },
+    "requests-told-apart": {
+      "outcome": "pass",
+      "detail": "each call leads back to its own sign-in"
+    }
+  },
+  "note": "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product.",
+  "faults": []
+}
