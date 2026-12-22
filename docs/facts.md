@@ -105,11 +105,11 @@ SPIRE therefore answers "which agent is this", and something else has to answer 
 
 | Document | State on 22 December 2026 |
 |---|---|
-| [OAuth identity and authorization chaining across domains](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-chaining/) | published as an RFC on 16 December 2026 |
+| [OAuth identity and authorization chaining across domains](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-chaining/) | published in December 2026 as [RFC 10092](https://datatracker.ietf.org/doc/rfc10092/) |
 | [Identity assertion authorization grant](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-assertion-authz-grant/) | OAuth working group draft 06 |
-| [WIMSE: agent identity](https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/) | WIMSE working group draft 01 |
+| [AI identity management system](https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/) | WIMSE working group draft 01 |
 | [Attenuating agent tokens](https://datatracker.ietf.org/doc/draft-niyikiza-oauth-attenuating-agent-tokens/) | individual draft 02 |
-| [Credential delegation](https://datatracker.ietf.org/doc/draft-sweeney-wimse-credential-delegation/) | individual draft 01, with a section on splicing chains |
+| [Credential delegation](https://datatracker.ietf.org/doc/draft-sweeney-wimse-credential-delegation/) | individual draft 02, with a section on splicing chains |
 
 ## What this means for the benchmark
 
