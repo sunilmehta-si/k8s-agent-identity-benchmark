@@ -6,6 +6,7 @@ set -a
 # shellcheck source=../deploy/versions.env
 . "$ROOT/deploy/versions.env"
 set +a
+export PYTHONPATH="$ROOT"          # `python3 -m agent_identity_bench` from any directory; it needs nothing installed
 NS=aib
 KEYCLOAK=http://keycloak.aib.svc:8080
 

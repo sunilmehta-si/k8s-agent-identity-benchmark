@@ -1,0 +1,136 @@
+name: cluster
+
+# Every check against a real Keycloak on kind. Each mode and each way of validating a token gets a cluster of its own,
+# so no run reads another's logs or sessions. A final job puts the results side by side.
+#
+# A check that fails is a finding and does not fail the workflow. A check that got no usable answer does.
+on:
+  push:
+    branches: [main]
+    # A docs or committed-results change can't move a result, and would cancel a run in progress.
+    paths-ignore: ["**.md", "docs/**", "results/**", "examples/**"]
+  workflow_dispatch:
+    inputs:
+      repeats:
+        description: Runs per configuration, each on its own cluster (JSON list)
+        default: "[1, 2, 3]"
+      lifetime:
+        description: Seconds an access token lives
+        default: "60"
+  schedule:
+    - cron: "23 4 * * 1"
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+# A newer push replaces the push run in progress; a dispatched or weekly run is never cancelled by one.
+concurrency:
+  group: cluster-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+# The runner is pinned like everything else that takes part in a run; a bump is a pull request with a cluster run.
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [passthrough, exchange, delegation]
+        validation: [introspection, offline]
+        # A push checks that everything still runs. The weekly run and a dispatch repeat, because a time to take effect
+        # measured once is an anecdote.
+        repeat: ${{ fromJSON(inputs.repeats || (github.event_name == 'push' && '[1]' || '[1, 2, 3]')) }}
+    env:
+      MODE: ${{ matrix.mode }}
+      VALIDATION: ${{ matrix.validation }}
+      REPEAT: ${{ matrix.repeat }}
+      LIFETIME: ${{ inputs.lifetime || '60' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kind
+        run: |
+          scripts/install-kind.sh "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Cluster and image
+        run: scripts/cluster-up.sh
+      - name: Keycloak and its realm
+        run: scripts/keycloak-up.sh "$LIFETIME"
+      - name: Tools
+        run: scripts/tools-up.sh "$VALIDATION"
+      - name: The checks, with one agent
+        run: scripts/run.sh "$MODE" 1 "$VALIDATION" out "$REPEAT" "$LIFETIME"
+      - name: The checks, with an agent and a sub-agent
+        if: success() || failure()
+        run: scripts/run.sh "$MODE" 2 "$VALIDATION" out "$REPEAT" "$LIFETIME"
+      - name: Diagnostics
+        if: failure()
+        run: scripts/diagnose.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: result-${{ matrix.mode }}-${{ matrix.validation }}-r${{ matrix.repeat }}
+          path: out/*.json
+          if-no-files-found: warn
+
+  pieces:
+    # The parts that run but are not yet under test: a call through agentgateway, and an identity from SPIRE.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kind
+        run: |
+          scripts/install-kind.sh "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Cluster, Keycloak and tools
+        run: |
+          scripts/cluster-up.sh
+          scripts/keycloak-up.sh 300
+          scripts/tools-up.sh introspection
+      - name: One call through agentgateway
+        run: scripts/gateway.sh
+      - name: A workload identity from SPIRE
+        if: success() || failure()
+        run: scripts/spire.sh
+      - name: Diagnostics
+        if: failure()
+        run: scripts/diagnose.sh
+
+  report:
+    needs: checks
+    if: success() || failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: result-*
+          merge-multiple: true
+          path: out
+      - name: Side by side
+        run: |
+          shopt -s nullglob
+          for hops in 1 2; do
+            runs=()
+            for mode in passthrough exchange delegation; do runs+=(out/"$mode-$hops"-*.json); done
+            [ "${#runs[@]}" -gt 0 ] || continue
+            python3 -m agent_identity_bench report "${runs[@]}" -o "out/$hops-agents.md"
+            cat "out/$hops-agents.md" >> "$GITHUB_STEP_SUMMARY"
+          done
+          ls out/*-agents.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: comparison
+          path: out/

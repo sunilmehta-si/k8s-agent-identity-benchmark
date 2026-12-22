@@ -174,11 +174,29 @@ class ScriptTests(unittest.TestCase):
 
     def test_no_script_acts_on_another_cluster(self):
         self.command("kubectl", 'if [ "$1 $2" = "config current-context" ]; then echo production; else exit 97; fi')
-        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "gateway.sh", "spire.sh"):
+        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "gateway.sh", "spire.sh", "diagnose.sh"):
             with self.subTest(script=name):
                 done, calls = self.run_script(name, "delegation", 1, "introspection", self.tmp)
                 self.assertEqual((done.returncode, calls), (1, ["kubectl config current-context"]), done.stderr)
                 self.assertIn("refusing to run: kubectl context is 'production'", done.stderr)
+
+    def test_a_kind_with_another_checksum_is_deleted_and_not_installed(self):
+        self.command("curl", 'echo "not kind" > "$3"')
+        done, calls = self.run_script("install-kind.sh", self.tmp)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(f"https://kind.sigs.k8s.io/dl/{PINS['KIND_VERSION']}/kind-linux-amd64", calls[0])
+        self.assertFalse((self.tmp / "kind").exists())
+
+    def test_diagnostics_go_on_after_an_error_and_leave_the_token_out(self):
+        self.command("kubectl", """case "$*" in
+  "config current-context") echo kind-aib ;;
+  *"get pods -o name") echo pod/svid-x; echo pod/keycloak-x ;;
+  *) exit 1 ;;
+esac""")
+        done, calls = self.run_script("diagnose.sh")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(any("logs pod/keycloak-x" in call for call in calls))
+        self.assertFalse(any("logs pod/svid-x" in call for call in calls))
 
     def test_every_placeholder_is_one_render_fills_in(self):
         listed = set(re.findall(r"\$\{(\w+)\}", re.search(r"envsubst '(.*)'", (SCRIPTS / "lib.sh").read_text())[1]))
