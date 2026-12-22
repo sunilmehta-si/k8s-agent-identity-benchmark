@@ -43,6 +43,7 @@ class ResultTests(unittest.TestCase):
         self.broken("evidence", evidence="real")
         self.broken("must carry its note", note=None)
         self.broken("unknown mode", mode="typo")
+        self.broken("tokens must be one of", tokens="typo")
         self.broken("hops", hops=3)
         self.broken("hops", hops=True)
         self.broken("components", components={})

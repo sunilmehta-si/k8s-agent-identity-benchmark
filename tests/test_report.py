@@ -47,6 +47,10 @@ class ReportTests(unittest.TestCase):
         self.assertIn("| A stolen tool token does not work for another workload | pass | **fail** |", text)
         self.assertEqual(text.count("\n| ") - text.count("| Check |"), 18)
 
+    def test_bearer_and_bound_tokens_are_two_configurations(self):
+        text = report.markdown([self.one, {**self.one, "tokens": "bearer"}])
+        self.assertIn("| Check | reference, exchange, 1 agent | reference, exchange, 1 agent, bearer tokens |", text)
+
     def test_the_reason_a_check_did_not_pass_is_given(self):
         self.assertIn("- `chain-complete` fail: the token says alice; it was alice via planner", report.markdown([self.other]))
 

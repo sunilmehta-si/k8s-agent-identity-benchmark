@@ -83,10 +83,9 @@ def _keycloak_run(args: argparse.Namespace) -> int:
                                      sender_constrained=not args.bearer)
     ctx = Context(system, args.hops, args.objective, args.every)
     started = system.clock.now()
-    components = dict(args.component) | {"revocation": "the user's session is deleted",
-                                         "tokens for tools": "bearer" if args.bearer else "bound to the agent's key (DPoP)"}
+    components = dict(args.component) | {"revocation": "the user's session is deleted"}
     result = results.build(ctx, run_all(ctx), name=args.name, components=components, validation=args.validation,
-                           run_url=args.run_url, started=started)
+                           tokens="bearer" if args.bearer else "bound", run_url=args.run_url, started=started)
     _finish(result, args.output)
     # A failed check is a finding. A run in which a check got no usable answer is not one to keep.
     return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
@@ -112,7 +111,10 @@ def _tool(args: argparse.Namespace) -> int:
 
 
 def _finish(result: dict, output: Path | None) -> None:
-    """The file if one was asked for, and always a summary a person can read."""
+    """The file if one was asked for, and a summary a person can read; with `-`, the JSON alone."""
+    if str(output) == "-":                          # a cluster Job has only its log to hand a result over in
+        print(results.dump(result), end="")
+        return
     if output:
         results.save(result, output)
     if result["evidence"] == "reference":
@@ -174,7 +176,7 @@ def parser() -> argparse.ArgumentParser:
         run.add_argument("--objective", type=seconds, default=5, help="seconds a revocation may take (default: %(default)s)")
         run.add_argument("--every", type=seconds, default=1, help="seconds between two attempts (default: %(default)s)")
         run.add_argument("--run-url", help="the CI run this came from")
-        run.add_argument("-o", "--output", type=Path, help="write the result here as JSON")
+        run.add_argument("-o", "--output", type=Path, help="write the result here as JSON; - for standard output")
 
     run = commands.add_parser("run", help="run the checks against the in-process reference issuer")
     add_run_options(run)

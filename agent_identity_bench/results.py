@@ -13,6 +13,7 @@ from .system import AGENTS, MODES
 
 SCHEMA = 1
 EVIDENCE = ("reference", "measured")
+TOKENS = {"bound": "a token for a tool works only with a proof of the agent's key", "bearer": "whoever holds a token may use it"}
 REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product."
 _TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+")
 _CHECK_IDS = {item.id for item in CHECKS}
@@ -22,7 +23,7 @@ class ResultError(ValueError):
     pass
 
 
-def build(ctx: Context, findings: dict[str, Finding], *, name: str, components: dict[str, str], validation: str,
+def build(ctx: Context, findings: dict[str, Finding], *, name: str, components: dict[str, str], validation: str, tokens: str = "bound",
           faults: list[str] | None = None, run_url: str | None = None, started: float | None = None) -> dict:
     system = ctx.system
     result = {
@@ -34,6 +35,7 @@ def build(ctx: Context, findings: dict[str, Finding], *, name: str, components: 
         "mode": system.mode,
         "hops": ctx.hops,
         "validation": validation,
+        "tokens": tokens,
         "token_lifetime_seconds": system.lifetime,
         "objective_seconds": ctx.objective,
         "resolution_seconds": ctx.every,
@@ -63,6 +65,7 @@ def validate(result: object, source: str = "result") -> dict:
     need(result.get("schema") == SCHEMA, f"schema {result.get('schema')!r}, expected {SCHEMA}")
     need(result.get("evidence") in EVIDENCE, f"evidence must be one of {', '.join(EVIDENCE)}")
     need(result.get("mode") in MODES, f"unknown mode {result.get('mode')!r}")
+    need(result.get("tokens") in TOKENS, f"tokens must be one of {', '.join(TOKENS)}")
     hops = result.get("hops")
     need(isinstance(hops, int) and not isinstance(hops, bool) and 1 <= hops <= len(AGENTS), f"hops {hops!r}")
     for key in ("system", "validation", "started_at", "tool_version"):

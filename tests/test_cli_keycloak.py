@@ -53,7 +53,7 @@ class KeycloakCommandTests(unittest.TestCase):
         result = results.load(out)
         self.assertEqual((result["evidence"], result["run_url"], result["components"]["keycloak"]),
                          ("measured", "http://ci.invalid/1", "stand-in"))
-        self.assertEqual(result["components"]["tokens for tools"], "bearer")
+        self.assertEqual(result["tokens"], "bearer")
         self.assertEqual(result["checks"]["chain-complete"]["outcome"], "pass")
         for secret in json.loads(self.secrets.read_text()).values():
             self.assertNotIn(secret, out.read_text() + text)

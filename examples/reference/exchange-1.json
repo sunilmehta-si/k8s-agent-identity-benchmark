@@ -9,6 +9,7 @@
   "mode": "exchange",
   "hops": 1,
   "validation": "introspection",
+  "tokens": "bound",
   "token_lifetime_seconds": 300,
   "objective_seconds": 5,
   "resolution_seconds": 1,

@@ -7,7 +7,7 @@ from .checks import CHECKS, QUESTIONS
 from .results import REFERENCE_NOTE, ResultError
 
 # Runs that share all of these are repeats of one configuration, and get one column.
-_CONFIGURATION = ("system", "mode", "hops", "validation")
+_CONFIGURATION = ("system", "mode", "hops", "validation", "tokens")
 # Runs that differ in one of these answer different questions, and are refused rather than compared.
 _COMPARABLE = ("evidence", "tool_version", "token_lifetime_seconds", "objective_seconds", "resolution_seconds")
 
@@ -43,6 +43,8 @@ def _title(result: dict) -> str:
     name = f"{result['system']}, {result['mode']}, {result['hops']} agent{'s' if result['hops'] > 1 else ''}"
     if result["validation"] != "introspection":
         name += f", {result['validation']}"
+    if result["tokens"] != "bound":
+        name += f", {result['tokens']} tokens"
     return name + (f", fault: {', '.join(result['faults'])}" if result.get("faults") else "")
 
 
