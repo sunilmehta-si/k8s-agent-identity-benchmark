@@ -6,9 +6,10 @@ import json
 import math
 import os
 import sys
+from datetime import date
 from pathlib import Path
 
-from . import __version__, keycloak, report, results
+from . import __version__, keycloak, report, results, versions
 from .chain import ChainError, actors, describe
 from .checks import CHECKS, QUESTIONS, Context, run_all
 from .clock import RealClock
@@ -89,6 +90,17 @@ def _keycloak_run(args: argparse.Namespace) -> int:
     _finish(result, args.output)
     # A failed check is a finding. A run in which a check got no usable answer is not one to keep.
     return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
+
+
+def _versions(args: argparse.Namespace) -> int:
+    pins = versions.read_pins()
+    listed = versions.node_image_listed(pins)
+    text = versions.markdown(versions.report(pins), listed, date.today())
+    if args.output:
+        args.output.write_text(text, encoding="utf-8")
+    else:
+        print(text, end="")
+    return 0 if listed else 1
 
 
 def _tool(args: argparse.Namespace) -> int:
@@ -225,6 +237,9 @@ def parser() -> argparse.ArgumentParser:
     inspect = commands.add_parser("inspect", help="show whom a token names as user and agents, without verifying it")
     inspect.add_argument("file", nargs="?", default="-", help="a file holding the token (default: standard input)")
     inspect.set_defaults(func=_inspect)
+    ver = commands.add_parser("versions", help="compare the pinned releases with upstream's (reads api.github.com)")
+    ver.add_argument("-o", "--output", type=Path)
+    ver.set_defaults(func=_versions)
     return top
 
 
@@ -232,6 +247,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return args.func(args)
-    except (results.ResultError, TokenError, ChainError, SystemFailure, OSError, UnicodeDecodeError) as exc:
+    except (results.ResultError, TokenError, ChainError, SystemFailure, versions.VersionsError, OSError, UnicodeDecodeError) as exc:
         print(f"aib: {exc}", file=sys.stderr)
         return 2
