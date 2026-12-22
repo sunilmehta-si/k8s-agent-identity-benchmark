@@ -6,7 +6,7 @@ agentgateway, and every result it produces is labelled `reference`.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 
 from . import chain
 from .clock import Clock, SimulatedClock
@@ -40,8 +40,10 @@ FAULTS = {
 
 
 class Issuer:
-    def __init__(self, key: PrivateKey, clock: Clock, lifetime: float, faults: frozenset[str]) -> None:
-        self.key, self.clock, self.lifetime, self.faults = key, clock, lifetime, faults
+    def __init__(self, key: PrivateKey, clock: Clock, lifetime: float, faults: frozenset[str] = frozenset(),
+                 url: str = ISSUER, ids: Mapping[str, str] | None = None) -> None:
+        self.key, self.clock, self.lifetime, self.faults, self.url = key, clock, lifetime, faults, url
+        self.ids = ids or {}                        # a client's subject, where that is not simply its name
         self.kid = key.public.thumbprint
         self.events: list[dict] = []
         self._parents: dict[str, str | None] = {}
@@ -50,6 +52,9 @@ class Issuer:
 
     def keys(self) -> dict:
         return {self.kid: self.key.public}
+
+    def _id(self, client: str) -> str:
+        return self.ids.get(client, client)
 
     def _event(self, kind: str, outcome: str, **fields: str | None) -> None:
         if outcome != "ok" and "unlogged-refusals" in self.faults:
@@ -66,7 +71,7 @@ class Issuer:
         # The true lineage is kept under a serial number, whatever the token itself is made to say.
         self._parents[str(self._issued)] = parent
         now = self.clock.now()
-        body = {"iss": ISSUER, "iat": int(now), "exp": now + self.lifetime if expires is None else expires,
+        body = {"iss": self.url, "iat": int(now), "exp": now + self.lifetime if expires is None else expires,
                 "jti": token_id, **claims, "serial": str(self._issued)}
         return sign_jwt({k: v for k, v in body.items() if v is not None}, self.key, {"kid": self.kid})
 
@@ -97,13 +102,13 @@ class Issuer:
 
     def login(self, user: str, client: str, audience: str, scope: Iterable[str], delegate: bool) -> str:
         token = self._issue({"sub": user, "azp": client, "aud": audience, "scope": " ".join(scope),
-                             "may_act": {"sub": audience} if delegate else None}, None)
+                             "may_act": {"sub": self._id(audience)} if delegate else None}, None)
         self._event("login", "ok", token_id=claims_unverified(token)["jti"], subject=user, client=client)
         return token
 
     def own_token(self, client: str) -> str:
-        token = self._issue({"sub": client, "azp": client, "aud": ISSUER}, None)
-        self._event("client_login", "ok", token_id=claims_unverified(token)["jti"], subject=client, client=client)
+        token = self._issue({"sub": self._id(client), "azp": client, "aud": self.url}, None)
+        self._event("client_login", "ok", token_id=claims_unverified(token)["jti"], subject=self._id(client), client=client)
         return token
 
     def revoke(self, token: str) -> None:
@@ -128,7 +133,7 @@ class Issuer:
         seen |= {"parent_id": subject["jti"], "subject": subject["sub"]}
         holder = client
         if "trust-held-actor-token" in self.faults and actor_token is not None:
-            holder = self._read(actor_token, "actor_token")["sub"]      # taken for whoever the actor token names
+            holder = self._read(actor_token, "actor_token")["azp"]      # taken for whoever the actor token names
         if "trust-any-client" not in self.faults and holder not in audiences(subject):
             raise Refused("access_denied", f"the subject token was not handed to {client}")
         act = subject.get("act")
@@ -141,7 +146,7 @@ class Issuer:
         now = self.clock.now()
         expires = now + self.lifetime * 2 if "outlive-subject-token" in self.faults else min(now + self.lifetime, subject["exp"])
         body = {"sub": subject["sub"], "azp": client, "aud": audience, "scope": " ".join(scope), "act": act,
-                "may_act": {"sub": audience} if actor_token is not None and audience in AGENTS else None,
+                "may_act": {"sub": self._id(audience)} if actor_token is not None and audience in AGENTS else None,
                 # A token for the next agent has to be usable by it, so only the one presented to a tool is bound.
                 "cnf": {"jkt": thumbprint} if audience not in AGENTS and "unbound-tokens" not in self.faults else None}
         if "swap-subject-and-actor" in self.faults and act is not None:
@@ -153,8 +158,8 @@ class Issuer:
         actor = self._read(actor_token, "actor_token")
         seen["actor"] = actor["sub"]
         if "splice-chains" in self.faults:
-            return chain.nest(client, actor.get("act"))
-        if "trust-held-actor-token" not in self.faults and not actor["sub"] == actor["azp"] == client:
+            return chain.nest(self._id(client), actor.get("act"))
+        if "trust-held-actor-token" not in self.faults and (actor["sub"], actor["azp"]) != (self._id(client), client):
             raise Refused("access_denied", f"the actor token belongs to {actor['sub']}, not to {client}")
         allowed = subject.get("may_act") or {}
         if "trust-any-client" not in self.faults and allowed.get("sub") != actor["sub"]:
