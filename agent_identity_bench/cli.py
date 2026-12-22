@@ -4,15 +4,21 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
-from . import __version__, report, results
+from . import __version__, keycloak, report, results
 from .chain import ChainError, actors, describe
 from .checks import CHECKS, QUESTIONS, Context, run_all
+from .clock import RealClock
 from .jose import TokenError, split
 from .reference import FAULTS, ReferenceSystem
-from .system import AGENTS, MODES
+from .server import ToolServer, remote_tool
+from .system import AGENTS, MODES, OTHER_TOOL, TOOL, SystemFailure
+
+
+VALIDATIONS = ("introspection", "offline")
 
 
 def seconds(text: str) -> float:
@@ -25,6 +31,13 @@ def seconds(text: str) -> float:
     return value
 
 
+def component(text: str) -> tuple[str, str]:
+    name, _, version = text.partition("=")
+    if not name or not version:
+        raise argparse.ArgumentTypeError(f"{text!r} is not NAME=RELEASE")
+    return name, version
+
+
 def _run(args: argparse.Namespace) -> int:
     system = ReferenceSystem(args.mode, args.fault, args.lifetime)
     ctx = Context(system, args.hops, args.objective, args.every)
@@ -32,6 +45,69 @@ def _run(args: argparse.Namespace) -> int:
     result = results.build(ctx, run_all(ctx), name="reference", components=system.components(),
                            validation=system.validation, faults=args.fault, run_url=args.run_url, started=started)
     _finish(result, args.output)
+    return 0
+
+
+def _secrets(path: Path) -> dict[str, str]:
+    """The run's secrets, from a file so that none is on a command line, where every process could read it."""
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise results.ResultError(f"{path}: not JSON") from exc
+    if not isinstance(found, dict) or not set(keycloak.new_secrets()) <= set(found):
+        raise results.ResultError(f"{path}: not a file written by `aib secrets`")
+    return found
+
+
+def _admin(args: argparse.Namespace) -> keycloak.Admin:
+    password = os.environ.get("AIB_ADMIN_PASSWORD")
+    if not password:
+        raise results.ResultError("AIB_ADMIN_PASSWORD is not set")
+    return keycloak.Admin(args.url, args.admin, password, RealClock())
+
+
+def _keycloak_secrets(args: argparse.Namespace) -> int:
+    print(json.dumps(keycloak.new_secrets(), indent=2))
+    return 0
+
+
+def _keycloak_setup(args: argparse.Namespace) -> int:
+    keycloak.set_up(_admin(args), _secrets(args.secrets), int(args.lifetime))
+    print(f"realm {keycloak.REALM} is ready at {args.url}")
+    return 0
+
+
+def _keycloak_run(args: argparse.Namespace) -> int:
+    system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/"), OTHER_TOOL: args.billing.rstrip("/")},
+                                     _secrets(args.secrets), _admin(args), mode=args.mode, lifetime=int(args.lifetime),
+                                     sender_constrained=not args.bearer)
+    ctx = Context(system, args.hops, args.objective, args.every)
+    started = system.clock.now()
+    components = dict(args.component) | {"revocation": "the user's session is deleted",
+                                         "tokens for tools": "bearer" if args.bearer else "bound to the agent's key (DPoP)"}
+    result = results.build(ctx, run_all(ctx), name=args.name, components=components, validation=args.validation,
+                           run_url=args.run_url, started=started)
+    _finish(result, args.output)
+    # A failed check is a finding. A run in which a check got no usable answer is not one to keep.
+    return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
+
+
+def _tool(args: argparse.Namespace) -> int:
+    realm = f"{args.url.rstrip('/')}/realms/{keycloak.REALM}"
+    secret = None
+    if args.validation == "introspection" and not (secret := os.environ.get("AIB_TOOL_SECRET")):
+        raise results.ResultError("AIB_TOOL_SECRET is not set, and introspection needs it")
+    endpoint = f"{realm}/protocol/openid-connect"
+    tool = remote_tool(args.name, realm, f"{endpoint}/certs", f"{endpoint}/token/introspect" if secret else None, secret,
+                       base_url=args.base_url)
+    server = ToolServer((args.listen, args.port), tool)
+    print(f"{args.name} listens on {args.listen}:{server.server_address[1]}, {args.validation}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
     return 0
 
 
@@ -91,17 +167,51 @@ def parser() -> argparse.ArgumentParser:
     top.add_argument("--version", action="version", version=f"aib {__version__}")
     commands = top.add_subparsers(dest="command", required=True)
 
+    def add_run_options(run: argparse.ArgumentParser) -> None:
+        run.add_argument("--mode", choices=MODES, default="delegation", help="how the request is passed on (default: %(default)s)")
+        run.add_argument("--hops", type=int, choices=range(1, len(AGENTS) + 1), default=2,
+                         help="agents in the chain (default: %(default)s)")
+        run.add_argument("--objective", type=seconds, default=5, help="seconds a revocation may take (default: %(default)s)")
+        run.add_argument("--every", type=seconds, default=1, help="seconds between two attempts (default: %(default)s)")
+        run.add_argument("--run-url", help="the CI run this came from")
+        run.add_argument("-o", "--output", type=Path, help="write the result here as JSON")
+
     run = commands.add_parser("run", help="run the checks against the in-process reference issuer")
-    run.add_argument("--mode", choices=MODES, default="delegation", help="how the request is passed on (default: %(default)s)")
-    run.add_argument("--hops", type=int, choices=range(1, len(AGENTS) + 1), default=2, help="agents in the chain (default: %(default)s)")
+    add_run_options(run)
     run.add_argument("--fault", action="append", choices=FAULTS, default=[], metavar="NAME",
                      help="make the reference get one thing wrong (see `aib faults`); may be repeated")
     run.add_argument("--lifetime", type=seconds, default=300, help="seconds a token lives (default: %(default)s)")
-    run.add_argument("--objective", type=seconds, default=5, help="seconds a revocation may take (default: %(default)s)")
-    run.add_argument("--every", type=seconds, default=1, help="seconds between two attempts (default: %(default)s)")
-    run.add_argument("--run-url", help="the CI run this came from")
-    run.add_argument("-o", "--output", type=Path, help="write the result here as JSON")
     run.set_defaults(func=_run)
+
+    kc = commands.add_parser("keycloak", help="run the checks against a Keycloak made for this and nothing else")
+    steps = kc.add_subparsers(dest="step", required=True)
+    steps.add_parser("secrets", help="print random secrets for one run").set_defaults(func=_keycloak_secrets)
+    setup, measure = steps.add_parser("setup", help="create the realm"), steps.add_parser("run", help="run the checks")
+    for step in (setup, measure):
+        step.add_argument("--url", required=True, help="Keycloak's address, the same for everything that talks to it")
+        step.add_argument("--admin", default="admin", help="administrator; the password is read from AIB_ADMIN_PASSWORD")
+        step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
+        step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
+    setup.set_defaults(func=_keycloak_setup)
+    add_run_options(measure)
+    measure.add_argument("--records", required=True, help="address of the records tool")
+    measure.add_argument("--billing", required=True, help="address of the billing tool")
+    measure.add_argument("--validation", choices=VALIDATIONS, required=True, help="how the tools were started")
+    measure.add_argument("--bearer", action="store_true", help="ask for plain bearer tokens, not ones bound to the agent's key")
+    measure.add_argument("--name", default="keycloak")
+    measure.add_argument("--component", type=component, action="append", required=True, metavar="NAME=RELEASE",
+                         help="what ran, for the result; may be repeated")
+    measure.set_defaults(func=_keycloak_run)
+
+    tool = commands.add_parser("tool", help="serve one tool over HTTP")
+    tool.add_argument("name", choices=(TOOL, OTHER_TOOL))
+    tool.add_argument("--url", required=True, help="Keycloak's address")
+    tool.add_argument("--base-url", required=True, help="the tool's own address as callers use it: proofs name it")
+    tool.add_argument("--validation", choices=VALIDATIONS, default="introspection",
+                      help="ask the issuer about each token, or trust its signature and expiry (default: %(default)s)")
+    tool.add_argument("--listen", default="127.0.0.1")
+    tool.add_argument("--port", type=int, default=8080)
+    tool.set_defaults(func=_tool)
 
     rep = commands.add_parser("report", help="put results side by side as Markdown")
     rep.add_argument("results", nargs="+", type=Path)
@@ -120,6 +230,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return args.func(args)
-    except (results.ResultError, TokenError, ChainError, OSError, UnicodeDecodeError) as exc:
+    except (results.ResultError, TokenError, ChainError, SystemFailure, OSError, UnicodeDecodeError) as exc:
         print(f"aib: {exc}", file=sys.stderr)
         return 2
