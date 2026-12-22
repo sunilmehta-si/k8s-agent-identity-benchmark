@@ -23,7 +23,7 @@ FAULTS = {
     "widen-scope": "an exchange may ask for more than the token it presents allows",
     "widen-audience": "an exchange may ask for a tool the token it presents was not meant for",
     "trust-any-client": "whoever holds a token may exchange it, named in it or not",
-    "trust-held-actor-token": "an actor token is accepted from a client it was not issued to",
+    "trust-held-actor-token": "a client is taken for whoever its actor token names, without proving it",
     "splice-chains": "the chain is copied from the actor token without checking whose delegation that is",
     "unbound-tokens": "issued tokens are plain bearer tokens",
     "exchange-after-revocation": "a revoked token can still be exchanged",
@@ -126,7 +126,10 @@ class Issuer:
                   thumbprint: str, seen: dict) -> str:
         subject = self._read(subject_token, "subject_token")
         seen |= {"parent_id": subject["jti"], "subject": subject["sub"]}
-        if "trust-any-client" not in self.faults and client not in audiences(subject):
+        holder = client
+        if "trust-held-actor-token" in self.faults and actor_token is not None:
+            holder = self._read(actor_token, "actor_token")["sub"]      # taken for whoever the actor token names
+        if "trust-any-client" not in self.faults and holder not in audiences(subject):
             raise Refused("access_denied", f"the subject token was not handed to {client}")
         act = subject.get("act")
         if actor_token is None:
@@ -142,7 +145,7 @@ class Issuer:
                 # A token for the next agent has to be usable by it, so only the one presented to a tool is bound.
                 "cnf": {"jkt": thumbprint} if audience not in AGENTS and "unbound-tokens" not in self.faults else None}
         if "swap-subject-and-actor" in self.faults and act is not None:
-            body |= {"sub": act["sub"], "act": {"sub": subject["sub"]}}
+            body |= {"sub": act["sub"], "act": chain.nest(subject["sub"], subject.get("act"))}
         return self._issue(body, subject["serial"], expires)
 
     def _actor(self, client: str, subject: dict, actor_token: str, seen: dict) -> dict | None:
