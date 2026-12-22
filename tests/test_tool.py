@@ -41,6 +41,10 @@ class ToolTests(unittest.TestCase):
         self.refused(403, "has nothing", self.token(scope=None))
         self.refused(404, "no such action", self.token(), action="delete")
 
+    def test_listing_needs_a_token_for_this_tool_and_no_scope(self):
+        self.assertTrue(self.tool.call("list", self.token(scope=None)).accepted)
+        self.refused(401, "made for billing", self.token(aud="billing"), action="list")
+
     def test_tokens_for_others_from_others_or_out_of_date_are_refused(self):
         self.refused(401, "made for billing, not for records", self.token(aud=["billing"]))
         self.refused(401, "made for nobody", self.token(aud=None))

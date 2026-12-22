@@ -15,6 +15,7 @@ from .dpop import ProofVerifier
 from .jose import PublicKey, TokenError, verify_jwt
 
 ACTIONS = ("read", "write")
+OPEN_ACTION = "list"                                # says what the tool offers, like MCP tools/list: any token made for it will do
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ class Tool:
 
     def _admit(self, action: str, token: str, proof: str | None, entry: dict) -> None:
         now = self.clock.now()
-        if action not in ACTIONS:
+        if action not in (*ACTIONS, OPEN_ACTION):
             raise Refusal(404, f"no such action: {action}")
         try:
             claims = verify_jwt(token, self.keys())
@@ -106,7 +107,7 @@ class Tool:
         self._check_holder(action, token, claims, proof, now)
         if self.introspect is not None and not self.introspect(token):
             raise Refusal(401, "revoked")
-        if self.check_scope and scope_for(self.name, action) not in scopes(claims):
+        if self.check_scope and action != OPEN_ACTION and scope_for(self.name, action) not in scopes(claims):
             raise Refusal(403, f"needs {scope_for(self.name, action)}, has {' '.join(scopes(claims)) or 'nothing'}")
 
     def _check_holder(self, action: str, token: str, claims: dict, proof: str | None, now: float) -> None:
