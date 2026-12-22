@@ -24,7 +24,7 @@ class RealClock:
 
 
 class SimulatedClock:
-    def __init__(self, start: float = 1_800_000_000.0) -> None:
+    def __init__(self, start: float = 1_767_225_600.0) -> None:
         self._now = start
 
     def now(self) -> float:

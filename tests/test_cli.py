@@ -1,0 +1,88 @@
+import contextlib
+import io
+import itertools
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from agent_identity_bench import __version__, cli, results
+from agent_identity_bench.checks import CHECKS
+from agent_identity_bench.jose import sign_jwt
+from agent_identity_bench.reference import FAULTS, PrivateKey
+from tests.keys import key
+
+
+def aib(*argv, stdin=""):
+    out, err = io.StringIO(), io.StringIO()
+    # Four fresh RSA keys per run would be most of the time these tests take.
+    ready = itertools.cycle([key(f"cli-{n}") for n in range(4)])
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch("sys.stdin", io.StringIO(stdin)), \
+            mock.patch.object(PrivateKey, "generate", lambda: next(ready)):
+        try:
+            code = cli.main([str(a) for a in argv])
+        except SystemExit as exit_:
+            code = exit_.code
+    return code, out.getvalue(), err.getvalue()
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
+
+    def test_run_writes_a_labelled_result_and_report_reads_it(self):
+        path = self.tmp / "r.json"
+        code, out, _ = aib("run", "--hops", 1, "-o", path)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith(results.REFERENCE_NOTE))
+        self.assertEqual({f["outcome"] for f in results.load(path)["checks"].values()}, {"pass"})
+        code, out, _ = aib("report", path)
+        self.assertEqual((code, out.splitlines()[0]), (0, "# Reference run"))
+        self.assertEqual(aib("report", path, "-o", self.tmp / "deep" / "r.md")[0], 0)
+        self.assertEqual((self.tmp / "deep" / "r.md").read_text(encoding="utf-8"), out)
+
+    def test_a_fault_shows_up_in_the_output_and_in_the_file(self):
+        path = self.tmp / "r.json"
+        _, out, _ = aib("run", "--hops", 1, "--fault", "drop-actor", "-o", path)
+        self.assertIn("  fail        caller-named: the current actor is not given; planner called", out)
+        self.assertEqual(json.loads(path.read_text())["faults"], ["drop-actor"])
+
+    def test_bad_arguments_are_refused_before_anything_runs(self):
+        for argv in (["run", "--fault", "typo"], ["run", "--mode", "typo"], ["run", "--hops", "3"], ["run", "--lifetime", "0"],
+                     ["run", "--every", "nan"], ["run", "--objective", "inf"], [], ["report"]):
+            with self.subTest(argv=argv):
+                code, out, _ = aib(*argv)
+                self.assertEqual((code, out), (2, ""))
+
+    def test_a_file_that_is_not_a_result_is_one_line_on_stderr(self):
+        bad = self.tmp / "bad.json"
+        bad.write_text("{}")
+        for path in (bad, self.tmp / "missing.json"):
+            code, _, err = aib("report", path)
+            self.assertEqual((code, err.count("\n")), (2, 1), err)
+
+    def test_the_lists_name_every_check_and_every_fault(self):
+        _, checks, _ = aib("checks")
+        _, faults, _ = aib("faults")
+        for item in CHECKS:
+            self.assertIn(f"{item.id} ", checks)
+        self.assertEqual([line.split()[0] for line in faults.splitlines()], list(FAULTS))
+        self.assertEqual(aib("--version")[1].strip(), f"aib {__version__}")
+
+    def test_inspect_shows_the_chain_and_not_the_signature(self):
+        token = sign_jwt({"sub": "alice", "act": {"sub": "researcher", "act": {"sub": "planner"}}}, key("issuer"))
+        code, out, _ = aib("inspect", stdin=token + "\n")
+        self.assertEqual(code, 0)
+        self.assertIn("not verified; it says: alice via planner, researcher", out)
+        self.assertNotIn(token.split(".")[2], out)
+        svid = sign_jwt({"sub": "spiffe://aib.test/ns/aib/sa/planner", "aud": "records"}, key("issuer"))
+        self.assertIn("no act claim", aib("inspect", stdin=svid)[1])
+        code, _, err = aib("inspect", stdin="not a token")
+        self.assertEqual((code, err), (2, "aib: not a signed JWT: expected three dot-separated parts\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
