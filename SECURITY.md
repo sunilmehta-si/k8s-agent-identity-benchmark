@@ -1,0 +1,27 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please report security issues privately through GitHub's
+[security advisory form](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/security/advisories/new)
+rather than in a public issue. You will get an answer within a week.
+
+A check that fails for a product is not automatically a vulnerability in it: most of what the checks ask is a choice
+the standards leave open. If a run shows something that looks like one, report it to that project privately first and
+do not open an issue here.
+
+## What this project runs
+
+- The attacks are made only against a Keycloak and tools that the scripts started for the purpose. The scripts act on
+  the kubectl context `kind-aib` and refuse any other.
+- Images are pinned by digest and kind by checksum, in [`deploy/versions.env`](deploy/versions.env). Workflows start
+  with a read-only token and pin actions to commits.
+- Every secret is random, made for one cluster and kept in it. None is on a command line, in a manifest or in a result.
+- Apart from SPIRE's agent, which has to look up processes on the node, everything runs as a non-root user with no
+  capabilities.
+
+## What not to reuse
+
+The Keycloak here runs in development mode over plain HTTP, the reference issuer exists to be broken, and
+`agent_identity_bench/jose.py` is a small RS256 implementation for these checks, without protection against timing
+attacks. None of them belongs in front of real users.

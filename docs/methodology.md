@@ -1,0 +1,85 @@
+# How the checks work
+
+## The request
+
+`alice` signs in to a portal and asks the `planner` agent to read something. With one agent, the planner calls the
+`records` tool itself. With two, it hands the request to the `researcher`, which makes the call. An `outsider` is a
+workload with an identity of its own and no part in the request: it does the stealing. A second tool, `billing`, is
+the one nobody was sent to.
+
+The agents are scripts that do the same thing every time. An LLM would add nothing to these questions, because
+identity has to hold whatever the agent decides to do.
+
+The tool is the witness. It validates what it is given (signature, issuer, expiry, audience, scope, and the proof of
+possession when the token is bound to a key) and writes down whom the token named. The checks compare that with what
+really happened, which the script knows.
+
+## The outcomes
+
+| Outcome | Meaning |
+|---|---|
+| `pass` | The system did what the check asks for. |
+| `fail` | It did not. |
+| `unsupported` | The system refused a step of the legitimate request, so the question was never reached. |
+| `skipped` | The question does not arise in this mode: nothing is exchanged when the user's own token is passed on. |
+| `error` | No usable answer: a timeout, a 5xx, a wrong secret. It is evidence for nothing, and the run exits with 1. |
+
+A refusal counts as a refusal only when the system says so in the way the protocol defines. A server that is down has
+not refused anything.
+
+## Why the checks can be trusted
+
+A check that has only ever passed may be unable to fail. So there is a reference issuer in the package, small enough
+to read, with nineteen faults that can be switched on. The tests run every check against every fault and require three
+things: every check passes on the healthy reference, every check fails for at least one fault, and every fault fails
+exactly the checks it should. The adapter for Keycloak is tested against a stand-in that speaks the same endpoints.
+The stand-in is written from the same reading of the source as the adapter, so it shows that the plumbing works and
+cannot show that the reading is right. Only a run can.
+
+Results carry their evidence: `reference` or `measured`. `aib report` puts a note on the first kind and refuses to
+put both in one table.
+
+## Revocation
+
+"Revoked" means three different things, on three clocks:
+
+1. the user's session ends, and the issuer stops exchanging tokens that came from it;
+2. a token already issued stops being accepted, which a tool notices at once if it asks the issuer about every token,
+   and at the token's expiry if it checks signatures offline;
+3. a gateway's cache of exchanged tokens runs out.
+
+The checks time the first two. A run ends the user's session, as signing out does, and then repeats the call and the
+exchange once per interval until each is refused. The result records the token lifetime, the interval (one second by
+default) and the objective (five seconds by default), so a time is never finer than the interval it was measured with.
+Runs with different lifetimes, objectives or intervals are refused by `aib report` and not averaged.
+
+## Tokens
+
+In `exchange` and `delegation`, the token for a tool is bound to the agent's key
+([DPoP, RFC 9449](https://www.rfc-editor.org/rfc/rfc9449.html)) unless `--bearer` is given. The result says which, and
+the two are separate columns: with bearer tokens, theft and replay are expected to work. In `passthrough` the user's
+token goes on as it is.
+
+A result never contains a token. Writing one that holds anything shaped like a token is refused.
+
+## The Keycloak it runs against
+
+`aib keycloak setup` makes a realm through the Admin API with what delegation needs in 26.8: the two preview features,
+the built-in delegation scope, consent, and the fine-grained permission that lets the two agents act for users. Every
+agent may ask for every tool scope on its own behalf, on purpose: whether a delegation holds it back is the question,
+and a client that could never ask would hide the answer. Nothing else is hardened. In particular the
+`downscope-assertion-grant-enforcer` client policy is off, as it is by default.
+
+Keycloak runs in development mode with its database in the pod. That is no way to run it for anyone, and it is not what
+is being tested.
+
+## What is not covered
+
+- **agentgateway as a hop.** It is deployed and one call goes through it, to show that the user and the agent still
+  reach the tool. The eighteen checks do not go through it, so nothing is said about its cache (the third clock above).
+- **SPIFFE identities for the agents.** SPIRE is deployed and the planner's pod gets a JWT-SVID, which is printed. The
+  agents authenticate to Keycloak with client secrets.
+- **Keycloak 27**, whose development branch can chain delegations, until it is released.
+- **Consent as a human sees it.** The sign-in is scripted and always agrees.
+- **More than one trust domain, and tools behind MCP.**
+- **Load.** These are yes-or-no questions and a few times in seconds, not throughput.

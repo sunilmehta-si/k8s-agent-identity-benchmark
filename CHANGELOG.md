@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to this project. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+First stage. Nothing has been measured yet: the cluster workflow has not run.
+
+### Added
+- Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
+  three modes (`passthrough`, `exchange`, `delegation`).
+- An in-process reference issuer with nineteen faults, which shows that every check can pass and can fail.
+- Keycloak as a system under test: realm set-up through the Admin API, scripted sign-in with consent, standard and
+  delegated exchange with DPoP, revocation by ending the session, and its events as the issuer's log.
+- The tool as an HTTP server that validates tokens by introspection or offline and logs whom each call named.
+- `aib`: `run`, `keycloak`, `tool`, `report`, `checks`, `faults`, `inspect` and `versions`.
+- A results format that says whether a run is `reference` or `measured`, holds no tokens, and is never mixed in a table.
+- Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
+- What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.
