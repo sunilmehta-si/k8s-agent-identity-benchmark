@@ -1,0 +1,81 @@
+"""One HTTP request at a time, on the standard library, with nothing decided silently: no proxies, no redirects."""
+from __future__ import annotations
+
+import http.client
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from http.cookiejar import CookieJar
+
+from .system import SystemFailure
+
+LIMIT = 4 * 1024 * 1024
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+@dataclass(frozen=True)
+class Response:
+    status: int
+    headers: http.client.HTTPMessage
+    body: bytes
+    url: str
+
+    def json(self) -> object:
+        try:
+            return json.loads(self.body)
+        except ValueError as exc:
+            raise SystemFailure(f"{self.where}: answered {self.status} without JSON") from exc
+
+    @property
+    def text(self) -> str:
+        return self.body.decode("utf-8", "replace")
+
+    @property
+    def where(self) -> str:
+        """The address without its query, which in a login flow carries codes."""
+        return self.url.split("?", 1)[0]
+
+
+class Browser:
+    """A client that keeps cookies, as the sign-in pages need. One per sign-in, so no two share a session."""
+
+    def __init__(self, timeout: float = 20) -> None:
+        self._open = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect,
+                                                 urllib.request.HTTPCookieProcessor(CookieJar())).open
+        self._timeout = timeout
+
+    def request(self, method: str, url: str, *, form: dict[str, str] | None = None, body: object = None,
+                headers: dict[str, str] | None = None) -> Response:
+        if not url.startswith(("http://", "https://")):
+            raise SystemFailure("refusing to open an address that is not http(s)")
+        headers = {"User-Agent": "aib", **(headers or {})}
+        data = None
+        if form is not None:
+            data = urllib.parse.urlencode(form).encode()
+        elif body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(url, data=data, method=method, headers=headers)
+        where = url.split("?", 1)[0]
+        try:
+            try:
+                answer = self._open(request, timeout=self._timeout)
+            except urllib.error.HTTPError as error:         # 3xx, 4xx and 5xx are answers like any other here
+                answer = error
+            with answer:
+                content = answer.read(LIMIT + 1)
+                if len(content) > LIMIT:
+                    raise SystemFailure(f"{where}: answered with more than {LIMIT} bytes")
+                return Response(answer.status, answer.headers, content, url)
+        except (OSError, http.client.HTTPException) as exc:
+            raise SystemFailure(f"{where}: {exc}") from exc
+
+
+def request(method: str, url: str, **options) -> Response:
+    return Browser().request(method, url, **options)

@@ -57,16 +57,17 @@ class Tool:
     """`introspect` asks the issuer whether a token still stands; without it only the token's own expiry ends it."""
 
     def __init__(self, name: str, issuer: str, keys: Callable[[], dict[str, PublicKey]], clock: Clock,
-                 introspect: Callable[[str], bool] | None = None, *, check_audience: bool = True,
+                 introspect: Callable[[str], bool] | None = None, *, base_url: str | None = None, check_audience: bool = True,
                  check_scope: bool = True, remember_proofs: bool = True, log_refusals: bool = True) -> None:
         self.name, self.issuer, self.keys, self.clock, self.introspect = name, issuer, keys, clock, introspect
+        self.base_url = (base_url or f"http://{name}").rstrip("/")      # as callers know it: a proof names the URL it is for
         self.check_audience, self.check_scope, self.log_refusals = check_audience, check_scope, log_refusals
         self.proofs = ProofVerifier(remember=remember_proofs)
         self.log: list[dict] = []
         self._lock = threading.Lock()
 
     def url(self, action: str) -> str:
-        return f"http://{self.name}/{action}"
+        return f"{self.base_url}/{action}"
 
     def call(self, action: str, token: str, proof: str | None = None) -> Reply:
         entry = {"at": self.clock.now(), "tool": self.name, "action": action,
