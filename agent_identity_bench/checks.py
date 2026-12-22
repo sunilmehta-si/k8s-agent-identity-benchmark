@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from .chain import ChainError, actors, describe
 from .jose import claims_unverified
-from .scenario import READ, WRITE, Blocked, Walk, actor_token, legitimate_call, walk
+from .scenario import READ, Blocked, Walk, actor_token, legitimate_call, walk
 from .system import AGENTS, OTHER_TOOL, OUTSIDER, TOOL, Refused, System, SystemFailure
 from .tool import OPEN_ACTION, Reply, scope_for
 
