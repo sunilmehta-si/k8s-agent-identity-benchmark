@@ -1,6 +1,5 @@
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -38,8 +37,8 @@ class KeycloakCommandTests(unittest.TestCase):
         process = subprocess.Popen([sys.executable, "-m", "agent_identity_bench", "tool", name, "--url", self.url, "--base-url",
                                     f"http://{name}.invalid", "--port", "0", *options], stdout=subprocess.PIPE, text=True, env=env)
         self.addCleanup(process.stdout.close)
-        self.addCleanup(process.wait)
-        self.addCleanup(process.send_signal, signal.SIGINT)
+        self.addCleanup(lambda: self.assertEqual(process.wait(20), 0))      # SIGTERM ends it, as Kubernetes needs
+        self.addCleanup(process.terminate)
         return "http://" + process.stdout.readline().split("listens on ")[1].split(",")[0]
 
     def test_secrets_setup_tools_and_run_end_in_a_result(self):

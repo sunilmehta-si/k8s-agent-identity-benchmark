@@ -5,6 +5,7 @@ import argparse
 import json
 import math
 import os
+import signal
 import sys
 from datetime import date
 from pathlib import Path
@@ -112,6 +113,8 @@ def _tool(args: argparse.Namespace) -> int:
     tool = remote_tool(args.name, realm, f"{endpoint}/certs", f"{endpoint}/token/introspect" if secret else None, secret,
                        base_url=args.base_url)
     server = ToolServer((args.listen, args.port), tool)
+    # As a container's first process it gets no default handling of SIGTERM, and a pod would take 30 s to go.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     print(f"{args.name} listens on {args.listen}:{server.server_address[1]}, {args.validation}", flush=True)
     try:
         server.serve_forever()
