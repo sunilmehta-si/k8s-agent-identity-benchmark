@@ -16,6 +16,7 @@ spec:
       labels: {app: keycloak}
     spec:
       automountServiceAccountToken: false
+      enableServiceLinks: false     # or its own Service would hand it KEYCLOAK_PORT and the like as settings
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

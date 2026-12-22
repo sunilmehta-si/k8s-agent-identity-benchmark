@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import re
@@ -197,6 +198,38 @@ esac""")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(any("logs pod/keycloak-x" in call for call in calls))
         self.assertFalse(any("logs pod/svid-x" in call for call in calls))
+
+    def test_the_secrets_go_into_the_cluster_and_are_gone_from_here(self):
+        self.command("kubectl", """case "$*" in
+  "config current-context") echo kind-aib ;;
+  *"create secret generic aib"*) all="$*"; folder="${all#*--from-file=}"; folder="${folder%% *}"
+    echo "folder $folder" >> "$CALLS"; for f in "$folder"/*; do echo "key ${f##*/}" >> "$CALLS"; [ -s "$f" ] || exit 1; done ;;
+  "apply -f -") cat > /dev/null ;;
+  *"get job"*) echo Complete ;;
+esac""")
+        done, calls = self.run_script("keycloak-up.sh", 60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual({call[4:] for call in calls if call.startswith("key ")}, {"secrets.json", "admin-password", "records", "billing", "planner"})
+        self.assertFalse(Path(next(call[7:] for call in calls if call.startswith("folder "))).exists())
+
+    def spire(self, subject):
+        part = lambda document: base64.urlsafe_b64encode(json.dumps(document).encode()).rstrip(b"=").decode()
+        token = f"{part({'alg': 'ES256'})}.{part({'sub': subject})}.AA"
+        (self.tmp / "svid").write_text(json.dumps([{"svids": [{"svid": token}]}, {"bundles": {}}]))
+        self.command("kubectl", """case "$*" in
+  "config current-context") echo kind-aib ;;
+  "apply -f -") cat > /dev/null ;;
+  *"get configmap spire-bundle"*) echo certificate ;;
+  *"logs job/svid") cat "$SVID" ;;
+esac""")
+        return token, self.run_script("spire.sh", SVID=str(self.tmp / "svid"))[0]
+
+    def test_the_identity_is_shown_and_the_token_is_not(self):
+        token, done = self.spire("spiffe://aib.local/ns/aib/sa/planner")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('"sub": "spiffe://aib.local/ns/aib/sa/planner"', done.stderr)
+        self.assertNotIn(token, done.stderr + done.stdout)
+        self.assertNotEqual(self.spire("spiffe://aib.local/ns/aib/sa/default")[1].returncode, 0)
 
     def test_every_placeholder_is_one_render_fills_in(self):
         listed = set(re.findall(r"\$\{(\w+)\}", re.search(r"envsubst '(.*)'", (SCRIPTS / "lib.sh").read_text())[1]))

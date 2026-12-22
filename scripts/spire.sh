@@ -30,4 +30,4 @@ kubectl -n "$NS" logs job/svid | python3 -c '
 import json, sys
 answers = json.loads(sys.stdin.read().strip().splitlines()[-1])
 print(next(a["svids"][0]["svid"] for a in answers if a.get("svids")))' | python3 -m agent_identity_bench inspect | tee /dev/stderr \
-  | grep -q '"sub": "spiffe://aib.local/ns/aib/sa/planner"'
+  | grep '"sub": "spiffe://aib.local/ns/aib/sa/planner"' >/dev/null      # not -q, which leaves before tee is done
