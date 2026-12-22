@@ -1,0 +1,95 @@
+# agentgateway in front of the records tool, doing the exchange itself: it takes the user's token from Authorization and
+# the agent's own from X-Actor-Token, exchanges the pair at Keycloak as the planner, and calls the tool with the result.
+# Standalone, configured by file. Its cache of exchanged tokens is on, as it is by default.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway
+  namespace: aib
+data:
+  config.yaml: |
+    config: {}
+    binds:
+      - port: 3000
+        listeners:
+          - name: default
+            protocol: HTTP
+            routes:
+              - name: records
+                backends:
+                  - host: records.aib.svc:8080
+                    policies:
+                      backendAuth:
+                        oauthTokenExchange:
+                          host: keycloak.aib.svc:8080
+                          path: /realms/aib/protocol/openid-connect/token
+                          clientAuth:
+                            method: clientSecretBasic
+                            clientId: planner
+                            clientSecret: {file: /secrets/planner}
+                          audiences: [records]
+                          scopes: [records.read]
+                          # Keycloak wants the actor token to be called an access token. The gateway's own may_act check
+                          # (enforceMayAct) wants it called a JWT, so it cannot be turned on in front of Keycloak.
+                          actorToken:
+                            source: {header: {name: x-actor-token}}
+                            tokenType: urn:ietf:params:oauth:token-type:access_token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: aib
+  labels: {app: gateway}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: gateway}
+  template:
+    metadata:
+      labels: {app: gateway}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agentgateway
+          image: ${AGENTGATEWAY_IMAGE}
+          args: [-f, /config/config.yaml]
+          ports:
+            - {name: http, containerPort: 3000}
+            - {name: health, containerPort: 15021}
+          startupProbe:
+            httpGet: {path: /healthz/ready, port: health}
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz/ready, port: health}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: gateway}
+        - name: secrets
+          secret:
+            secretName: aib
+            items: [{key: planner, path: planner}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: aib
+spec:
+  selector: {app: gateway}
+  ports:
+    - {name: http, port: 3000, targetPort: http}

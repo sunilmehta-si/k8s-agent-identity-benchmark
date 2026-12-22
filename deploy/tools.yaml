@@ -1,0 +1,105 @@
+# The two tools. `records` is the one the agents are sent to; `billing` is the one they must not get into.
+# VALIDATION is introspection (ask Keycloak about every token) or offline (trust signature and expiry).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: records
+  namespace: aib
+  labels: {app: records, part: tool}
+spec:
+  replicas: 1                     # the log is kept in the process, so a second pod would hold half of it
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: records}
+  template:
+    metadata:
+      labels: {app: records, part: tool}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: tool
+          image: aib:dev          # built from the Dockerfile and loaded into kind, never pulled
+          imagePullPolicy: Never
+          args: [tool, records, --url, "http://keycloak.aib.svc:8080", --base-url, "http://records.aib.svc:8080", --validation, "${VALIDATION}", --listen, 0.0.0.0]
+          env:
+            - name: AIB_TOOL_SECRET
+              valueFrom:
+                secretKeyRef: {name: aib, key: records}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: records
+  namespace: aib
+spec:
+  selector: {app: records}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: billing
+  namespace: aib
+  labels: {app: billing, part: tool}
+spec:
+  replicas: 1                     # the log is kept in the process, so a second pod would hold half of it
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: billing}
+  template:
+    metadata:
+      labels: {app: billing, part: tool}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: tool
+          image: aib:dev          # built from the Dockerfile and loaded into kind, never pulled
+          imagePullPolicy: Never
+          args: [tool, billing, --url, "http://keycloak.aib.svc:8080", --base-url, "http://billing.aib.svc:8080", --validation, "${VALIDATION}", --listen, 0.0.0.0]
+          env:
+            - name: AIB_TOOL_SECRET
+              valueFrom:
+                secretKeyRef: {name: aib, key: billing}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: billing
+  namespace: aib
+spec:
+  selector: {app: billing}
+  ports:
+    - {name: http, port: 8080, targetPort: http}

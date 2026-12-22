@@ -1,0 +1,142 @@
+# SPIRE's server, after its Kubernetes quickstart (github.com/spiffe/spire-tutorials, k8s/quickstart): one server, one
+# trust domain, its database in the pod. It proves nodes by their service account tokens.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spire
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: spire-server, namespace: spire}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: spire-bundle, namespace: spire}      # empty: the server writes the trust bundle into it
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: spire-server-bundle, namespace: spire}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [spire-bundle]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: spire-server-bundle, namespace: spire}
+subjects: [{kind: ServiceAccount, name: spire-server, namespace: spire}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: spire-server-bundle}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: spire-server-attestor}
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes]
+    verbs: [get]
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: spire-server-attestor}
+subjects: [{kind: ServiceAccount, name: spire-server, namespace: spire}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: spire-server-attestor}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: spire-server, namespace: spire}
+data:
+  server.conf: |
+    server {
+      bind_address = "0.0.0.0"
+      bind_port = "8081"
+      socket_path = "/tmp/spire-server/private/api.sock"
+      trust_domain = "aib.local"
+      data_dir = "/run/spire/data"
+      log_level = "INFO"
+    }
+    plugins {
+      DataStore "sql" {
+        plugin_data {
+          database_type = "sqlite3"
+          connection_string = "/run/spire/data/datastore.sqlite3"
+        }
+      }
+      NodeAttestor "k8s_psat" {
+        plugin_data {
+          clusters = {
+            "aib" = { service_account_allow_list = ["spire:spire-agent"] }
+          }
+        }
+      }
+      KeyManager "memory" {
+        plugin_data {}
+      }
+      Notifier "k8sbundle" {
+        plugin_data {}
+      }
+    }
+    health_checks {
+      listener_enabled = true
+      bind_address = "0.0.0.0"
+      bind_port = "8080"
+      live_path = "/live"
+      ready_path = "/ready"
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spire-server
+  namespace: spire
+  labels: {app: spire-server}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: spire-server}
+  template:
+    metadata:
+      labels: {app: spire-server}
+    spec:
+      serviceAccountName: spire-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: spire-server
+          image: ${SPIRE_SERVER_IMAGE}
+          args: [-config, /run/spire/config/server.conf]
+          ports:
+            - {name: api, containerPort: 8081}
+            - {name: health, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /ready, port: health}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: config, mountPath: /run/spire/config, readOnly: true}
+            - {name: data, mountPath: /run/spire/data}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: spire-server}
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: spire-server, namespace: spire}
+spec:
+  selector: {app: spire-server}
+  ports:
+    - {name: api, port: 8081, targetPort: api}

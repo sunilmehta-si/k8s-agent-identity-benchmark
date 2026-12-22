@@ -1,0 +1,43 @@
+# One `aib` command inside the cluster, where Keycloak and the tools have the names their tokens and proofs carry.
+# The result is the Job's log. scripts/lib.sh fills in the name and the arguments.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${JOB}
+  namespace: aib
+spec:
+  backoffLimit: 0                 # a second attempt would hide the first
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: {app: checks}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: aib
+          image: aib:dev
+          imagePullPolicy: Never
+          args: ${ARGS}
+          env:
+            - name: AIB_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: aib, key: admin-password}
+          volumeMounts:
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+          resources:
+            requests: {cpu: 250m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: secrets
+          secret:
+            secretName: aib
+            items: [{key: secrets.json, path: secrets.json}]

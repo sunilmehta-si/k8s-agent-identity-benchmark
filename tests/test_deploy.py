@@ -1,0 +1,234 @@
+import json
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+from agent_identity_bench import keycloak
+from agent_identity_bench.cli import parser
+from agent_identity_bench.versions import read_pins
+
+ROOT = Path(__file__).resolve().parents[1]
+DEPLOY, SCRIPTS = ROOT / "deploy", ROOT / "scripts"
+MANIFESTS = sorted(DEPLOY.glob("*.yaml"))
+PINS = read_pins()
+FILLED = {**PINS, "VALIDATION": "introspection", "JOB": "checks", "ARGS": '["versions"]'}
+IMAGES = {PINS[f"{name}_IMAGE"] for name in ("KEYCLOAK", "AGENTGATEWAY", "SPIRE_SERVER", "SPIRE_AGENT")} | {"aib:dev"}
+
+
+def documents(path):
+    text = re.sub(r"\$\{(\w+)\}", lambda found: FILLED[found[1]], path.read_text())
+    return [document for document in yaml.safe_load_all(text) if document]
+
+
+def pods():
+    for path in MANIFESTS:
+        for document in documents(path):
+            if document["kind"] in ("Deployment", "Job", "DaemonSet"):
+                yield f"{path.name}/{document['metadata']['name']}", document["spec"]["template"]["spec"]
+
+
+def one(path, kind, name):
+    return next(d for d in documents(DEPLOY / path) if d["kind"] == kind and d["metadata"]["name"] == name)
+
+
+class PinTests(unittest.TestCase):
+    def test_every_image_is_pinned_by_digest_or_built_here(self):
+        for name, value in PINS.items():
+            if name.endswith("_IMAGE"):
+                self.assertRegex(value, r":v?\d[\w.-]*@sha256:[0-9a-f]{64}$", name)
+        for where, pod in pods():
+            for container in pod["containers"]:
+                self.assertIn(container["image"], IMAGES, where)
+                if container["image"] == "aib:dev":
+                    self.assertEqual(container["imagePullPolicy"], "Never", where)
+
+    def test_the_dockerfile_falls_back_to_the_pinned_base(self):
+        self.assertIn(f"ARG PYTHON_IMAGE={PINS['PYTHON_IMAGE']}\n", (ROOT / "Dockerfile").read_text())
+
+    def test_the_image_installs_nothing_but_locked_setuptools(self):
+        lines = [line for line in (ROOT / "requirements-client.txt").read_text().splitlines() if not line.startswith("#")]
+        self.assertEqual([line.split()[0] for line in lines if "==" in line], ["setuptools==84.2.1"])
+        self.assertEqual(sum("--hash=sha256:" in line for line in lines), 2)
+        self.assertIn("--require-hashes", (ROOT / "Dockerfile").read_text())
+
+
+class ManifestTests(unittest.TestCase):
+    def test_only_the_spire_agent_has_privileges_or_an_api_token(self):
+        seen = set()
+        for where, pod in pods():
+            seen.add(where)
+            if where == "spire-agent.yaml/spire-agent":
+                continue
+            self.assertTrue(pod["securityContext"]["runAsNonRoot"], where)
+            self.assertGreater(pod["securityContext"]["runAsUser"], 0, where)
+            self.assertNotIn("hostNetwork", pod, where)
+            if where != "spire-server.yaml/spire-server":
+                self.assertIs(pod["automountServiceAccountToken"], False, where)
+            for container in pod["containers"]:
+                self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]}, where)
+                self.assertIs(container["securityContext"]["allowPrivilegeEscalation"], False, where)
+                self.assertIn("memory", container["resources"]["limits"], where)
+        self.assertEqual(len(seen), 8, seen)
+
+    def test_no_secret_is_written_in_a_manifest(self):
+        for path in MANIFESTS:
+            for document in documents(path):
+                self.assertNotEqual(document["kind"], "Secret", path.name)
+        for where, pod in pods():
+            for variable in (v for c in pod["containers"] for v in c.get("env", []) if re.search("PASSWORD|SECRET", v["name"])):
+                self.assertIn("secretKeyRef", variable["valueFrom"], where)
+
+    def test_keycloak_runs_with_what_delegation_needs(self):
+        container = one("keycloak.yaml", "Deployment", "keycloak")["spec"]["template"]["spec"]["containers"][0]
+        self.assertIn("--features=token-exchange-delegation,parameterized-scopes", container["args"])
+        env = {v["name"]: v.get("value") for v in container["env"]}
+        self.assertEqual(env["KC_HOSTNAME"], "http://keycloak.aib.svc:8080")     # the issuer in every token
+
+    def test_the_tools_are_started_with_options_the_command_has(self):
+        for name in keycloak.TOOLS:
+            container = one("tools.yaml", "Deployment", name)["spec"]["template"]["spec"]["containers"][0]
+            args = parser().parse_args(container["args"])
+            self.assertEqual((args.name, args.base_url, args.validation, args.listen), (name, f"http://{name}.aib.svc:8080", "introspection", "0.0.0.0"))
+            self.assertEqual(container["env"][0]["valueFrom"]["secretKeyRef"], {"name": "aib", "key": name})
+
+    def test_every_service_selects_the_pods_it_is_named_after(self):
+        labels = {d["metadata"]["name"]: d["spec"]["template"]["metadata"]["labels"]
+                  for path in MANIFESTS for d in documents(path) if d["kind"] == "Deployment"}
+        services = [d for path in MANIFESTS for d in documents(path) if d["kind"] == "Service"]
+        self.assertEqual({s["metadata"]["name"] for s in services}, set(labels))
+        for service in services:
+            self.assertLessEqual(service["spec"]["selector"].items(), labels[service["metadata"]["name"]].items())
+
+
+class GatewayTests(unittest.TestCase):
+    def test_it_exchanges_as_the_planner_for_the_records_tool(self):
+        config = yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"])
+        backend = config["binds"][0]["listeners"][0]["routes"][0]["backends"][0]
+        exchange = backend["policies"]["backendAuth"]["oauthTokenExchange"]
+        self.assertEqual(backend["host"], "records.aib.svc:8080")
+        self.assertEqual(exchange["path"], f"/realms/{keycloak.REALM}/protocol/openid-connect/token")
+        self.assertEqual((exchange["clientAuth"]["clientId"], exchange["audiences"], exchange["scopes"]), ("planner", ["records"], ["records.read"]))
+        self.assertEqual(exchange["actorToken"]["tokenType"], keycloak.ACCESS_TOKEN)
+        self.assertNotIn("enforceMayAct", exchange["actorToken"])
+
+    def test_the_secret_it_reads_is_mounted_there(self):
+        config = yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"])
+        secret = config["binds"][0]["listeners"][0]["routes"][0]["backends"][0]["policies"]["backendAuth"]["oauthTokenExchange"]["clientAuth"]
+        pod = one("gateway.yaml", "Deployment", "gateway")["spec"]["template"]["spec"]
+        mounts = {m["name"]: m["mountPath"] for m in pod["containers"][0]["volumeMounts"]}
+        self.assertEqual(secret["clientSecret"]["file"], f"{mounts['secrets']}/planner")
+
+
+class SpireTests(unittest.TestCase):
+    def test_server_agent_and_registration_agree(self):
+        server = one("spire-server.yaml", "ConfigMap", "spire-server")["data"]["server.conf"]
+        agent = one("spire-agent.yaml", "ConfigMap", "spire-agent")["data"]["agent.conf"]
+        script = (SCRIPTS / "spire.sh").read_text()
+        for conf in (server, agent):
+            self.assertIn('trust_domain = "aib.local"', conf)
+        self.assertIn('"aib" = { service_account_allow_list = ["spire:spire-agent"] }', server)
+        self.assertIn('cluster = "aib"', agent)
+        self.assertIn("-selector k8s_psat:cluster:aib", script)
+        self.assertIn("spiffe://aib.local/ns/aib/sa/planner", script)
+        job = one("svid.yaml", "Job", "svid")["spec"]["template"]["spec"]
+        self.assertEqual(job["serviceAccountName"], "planner")
+        socket = re.search(r'socket_path = "(.*)"', agent)[1]
+        self.assertIn(socket, job["containers"][0]["command"])
+
+
+class ScriptTests(unittest.TestCase):
+    """The scripts with stand-ins for kubectl, kind and docker, which write down how they were called."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
+        (self.tmp / "bin").mkdir()
+        for name in ("kubectl", "kind", "docker"):
+            self.command(name, "exit 97")
+
+    def command(self, name, body):
+        path = self.tmp / "bin" / name
+        path.write_text(f'#!/bin/bash\necho "{name} $*" >> "$CALLS"\n{body}\n')
+        path.chmod(0o755)
+
+    def run_script(self, name, *args, **env):
+        calls = self.tmp / "calls"
+        calls.write_text("")
+        done = subprocess.run(["bash", str(SCRIPTS / name), *map(str, args)], capture_output=True, text=True, timeout=60, env={
+            **os.environ, "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "CALLS": str(calls), "KUBECONFIG": "/dev/null",
+            "GITHUB_RUN_ID": "", **env})
+        return done, calls.read_text().splitlines()
+
+    def test_every_script_is_valid_and_stops_at_the_first_error(self):
+        for path in SCRIPTS.glob("*.sh"):
+            self.assertEqual(subprocess.run(["bash", "-n", str(path)]).returncode, 0, path.name)
+            if path.name != "lib.sh":
+                self.assertIn("\nset -euo pipefail\n. \"$(dirname \"$0\")/lib.sh\"\n", path.read_text(), path.name)
+                self.assertTrue(os.access(path, os.X_OK), path.name)
+
+    def test_no_script_acts_on_another_cluster(self):
+        self.command("kubectl", 'if [ "$1 $2" = "config current-context" ]; then echo production; else exit 97; fi')
+        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "gateway.sh", "spire.sh"):
+            with self.subTest(script=name):
+                done, calls = self.run_script(name, "delegation", 1, "introspection", self.tmp)
+                self.assertEqual((done.returncode, calls), (1, ["kubectl config current-context"]), done.stderr)
+                self.assertIn("refusing to run: kubectl context is 'production'", done.stderr)
+
+    def test_every_placeholder_is_one_render_fills_in(self):
+        listed = set(re.findall(r"\$\{(\w+)\}", re.search(r"envsubst '(.*)'", (SCRIPTS / "lib.sh").read_text())[1]))
+        used = {name for path in MANIFESTS for name in re.findall(r"\$\{(\w+)\}", path.read_text())}
+        self.assertEqual(listed, used)
+        self.assertLessEqual(listed, set(FILLED))
+
+    KUBECTL = r'''
+case "$*" in
+  "config current-context") echo kind-aib ;;
+  *"get deployment records"*) echo '["tool","records","--validation","introspection"]' ;;
+  "version -o json") echo '{"serverVersion": {"gitVersion": "v1.37.0"}}' ;;
+  "apply -f -") cat > "$MANIFEST" ;;
+  *"get job"*) echo "$CONDITIONS" ;;
+  *"logs job/checks") cat "$LOG" ;;
+esac'''
+
+    def measured(self, conditions, log, validation="introspection"):
+        self.command("kubectl", self.KUBECTL)
+        (self.tmp / "log").write_text(log)
+        return self.run_script("run.sh", "delegation", 1, validation, self.tmp / "out", 2, CONDITIONS=conditions, LOG=str(self.tmp / "log"),
+                               MANIFEST=str(self.tmp / "manifest"), GITHUB_RUN_ID="7", GITHUB_SERVER_URL="https://ci.invalid", GITHUB_REPOSITORY="o/r")
+
+    def test_a_run_becomes_one_result_file(self):
+        example = (ROOT / "examples/reference/delegation-1.json").read_text()
+        done, _ = self.measured("SuccessCriteriaMet Complete", example)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([p.name for p in (self.tmp / "out").iterdir()], ["delegation-1-introspection-r2.json"])
+        job = yaml.safe_load((self.tmp / "manifest").read_text())
+        args = parser().parse_args(job["spec"]["template"]["spec"]["containers"][0]["args"])
+        self.assertEqual((args.mode, args.hops, args.validation, args.lifetime), ("delegation", 1, "introspection", 60))
+        self.assertEqual(dict(args.component), {"keycloak": "26.8.4", "kubernetes": "v1.37.0"})
+        self.assertEqual(args.run_url, "https://ci.invalid/o/r/actions/runs/7")
+        self.assertEqual(str(args.output), "-")
+
+    def test_a_failed_run_leaves_no_result_and_shows_what_was_said(self):
+        done, _ = self.measured("FailureTarget Failed", "aib: http://keycloak: refused\n")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("aib: http://keycloak: refused", done.stderr)
+        self.assertEqual(list((self.tmp / "out").glob("*.json")), [])
+
+    def test_a_run_is_not_labelled_with_a_validation_the_tools_do_not_use(self):
+        done, _ = self.measured("Complete", "{}", validation="offline")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the tools do not run with offline", done.stderr)
+
+
+class IgnoreTests(unittest.TestCase):
+    def test_what_the_runs_write_is_neither_committed_nor_built_in(self):
+        for name in (".gitignore", ".dockerignore"):
+            lines = [line.strip("/") for line in (ROOT / name).read_text().splitlines()]
+            self.assertLessEqual({"out", "runs"}, set(lines), name)
+        self.assertTrue(json.loads(FILLED["ARGS"]))

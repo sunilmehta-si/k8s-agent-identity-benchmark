@@ -1,0 +1,10 @@
+.git
+.github
+**/__pycache__
+*.egg-info
+examples/
+results/
+out/
+runs/
+tests/
+docs/
