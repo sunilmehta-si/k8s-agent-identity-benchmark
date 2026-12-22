@@ -1,0 +1,120 @@
+# What the products do today, from their own source
+
+Read on 22 December 2026, before any code was written. Each statement links to the source it was read from, at a fixed
+release or commit where there is one. Nothing here was measured: it says what the code and the documents say, and it is
+the list of expectations the first cluster run will confirm or contradict.
+
+## RFC 8693, OAuth 2.0 Token Exchange
+
+- `sub` at the top of the token is the subject: the user on whose behalf the call is made. `act` names the current
+  actor. An `act` nested inside `act` is an earlier actor, so the outermost is the most recent and the least recent is
+  nested deepest ([section 4.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-4.1)).
+- For access control a consumer must consider only the token's top-level claims and the current actor. The nested prior
+  actors are informational
+  ([section 4.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-4.1)). So a complete chain is a question for the
+  audit log, not a reason to allow a call.
+- `may_act` in the subject token names who may become the actor. The RFC lets the server use it and does not oblige it
+  to ([section 4.4](https://www.rfc-editor.org/rfc/rfc8693.html#section-4.4)).
+- Whether a composite token (one naming both parties) is issued at all is at the server's discretion
+  ([section 1.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-1.1)). A server can support token exchange and
+  never add `act`.
+
+A published example shows how easily the order is lost:
+[Red Hat's Kagenti walk-through](https://next.redhat.com/2026/06/10/wiring-zero-trust-identity-for-ai-agents-spiffe-token-exchange-and-kagenti/)
+has the agent in `sub` and the user in `act.sub`, the reverse of the RFC.
+
+## Keycloak
+
+Latest stable release: [26.8.4](https://github.com/keycloak/keycloak/releases/tag/26.8.4) (21 December 2026).
+
+- Standard token exchange is on by default. Delegation, the kind that writes `act`, is a **preview** feature and needs
+  parameterized scopes as well
+  ([Profile.java](https://github.com/keycloak/keycloak/blob/26.8.4/common/src/main/java/org/keycloak/common/Profile.java)).
+- Sending an `actor_token` selects delegation. Without one, the standard exchange **rejects** a subject token that
+  carries `may_act` or `act`
+  ([StandardTokenExchangeProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/StandardTokenExchangeProvider.java)).
+- Delegation needs `may_act` in the subject token, naming the actor. The token it returns carries `act` and no
+  `may_act`, so in 26.8.4 **a delegated token cannot be delegated again**: user → agent works, user → agent →
+  sub-agent does not
+  ([TokenExchangeDelegationProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/TokenExchangeDelegationProvider.java)).
+- 26.8.4 does nest one chain: an `act` found in the *actor* token is copied under the new actor. That is the actor's
+  own history, not the subject token's.
+- Chaining from the subject token was merged to `main` on 2 December 2026
+  ([PR 53285](https://github.com/keycloak/keycloak/pull/53285), for
+  [issue 53040](https://github.com/keycloak/keycloak/issues/53040), labelled `release/27.0.0`). On `main` it is off
+  until a client policy allows it, at most eight actors deep, and the `delegate` permission is checked again on every
+  hop ([documentation on main](https://github.com/keycloak/keycloak/blob/main/docs/guides/securing-apps/token-exchange.adoc)).
+  It is in no stable release yet.
+- By default an exchange may ask for scopes and audiences the subject token did not have; only the
+  `downscope-assertion-grant-enforcer` client policy stops it
+  ([documentation](https://github.com/keycloak/keycloak/blob/26.8.4/docs/guides/securing-apps/token-exchange.adoc)).
+- Revoking the subject's access token does not revoke the token exchanged from it (same document). A delegated token
+  also carries no session identifier.
+- A user has to be shown a consent screen, and a fine-grained admin permission has to exist. Without the permission
+  the delegation scope is dropped, the login succeeds, and the token has no `may_act` (same document).
+- The delegation event records the actor (`actor`, `actor_type`, `actor_id`) and the client the subject token was
+  issued for, not the subject token's own identifier.
+
+An earlier note of mine said Keycloak delegation is "single-hop only". For chaining a delegated token that is right
+for 26.8.4 and already wrong for `main`.
+
+## agentgateway
+
+Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.1) (1 December 2026).
+
+- The `backendAuth.oauthTokenExchange` policy exchanges the caller's token at an OAuth server and forwards the result.
+  It can send an `actor_token` taken from a header
+  ([example](https://github.com/agentgateway/agentgateway/blob/v1.8.1/examples/traffic-token-exchange/oauth-rfc8693/README.md)).
+  The gateway does not write `act` itself; that is up to the server.
+- `enforceMayAct` compares the subject's `may_act` with the actor token before the exchange. It is off by default, and
+  unless a JWT policy has already validated the subject token it reads both tokens without checking their signatures;
+  the source says it is not a trust boundary
+  ([oauth/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/mod.rs)).
+- Exchanged tokens are cached, keyed by a digest of the subject token, the actor token and the extra parameters. An
+  entry lives until 15 seconds before the token expires, or for 300 seconds when the server gives no lifetime
+  ([cache.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/cache.rs)).
+  So a revocation that the server applies to new exchanges is not seen behind the gateway until the entry runs out.
+
+## SPIRE
+
+Latest stable release: [v1.17.0](https://github.com/spiffe/spire/releases/tag/v1.17.0) (21 December 2026).
+
+- The `sub` of a JWT-SVID must be the SPIFFE ID of the workload
+  ([JWT-SVID, section 3.1](https://github.com/spiffe/spiffe/blob/main/standards/JWT-SVID.md#31-subject)). It says which
+  agent is calling and has no place for the user.
+- No token exchange endpoint: a code search of the repository finds neither `token-exchange` nor `may_act`.
+- The [Delegated Identity API](https://github.com/spiffe/spire/blob/v1.16.0/doc/spire_agent.md#delegated-identity-api)
+  is not on-behalf-of in this sense. It lets a trusted process fetch other workloads' identities, and its own
+  documentation calls that impersonation.
+- WIT-SVIDs (workload tokens bound to a key) exist and are off by default, under `experimental` (same document).
+
+SPIRE therefore answers "which agent is this", and something else has to answer "for whom".
+
+## Transaction Tokens
+
+[draft-ietf-oauth-transaction-tokens-11](https://datatracker.ietf.org/doc/draft-ietf-oauth-transaction-tokens/)
+(21 August 2026) is an active OAuth working group draft, not an RFC.
+
+- One token service per trust domain issues a short-lived signed token that keeps `txn`, `sub` and `aud` unchanged when
+  it is replaced, and a replacement must not widen the scope (section 13.15).
+- It requires the chain of workloads that asked for replacements to be kept, and says the mechanism is out of scope
+  (section 13.15).
+- It says plainly that such a token "is not resistant to replay attacks" (section 13.1) and relies on short lifetimes.
+
+## Related work in progress
+
+| Document | State on 22 December 2026 |
+|---|---|
+| [OAuth identity and authorization chaining across domains](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-chaining/) | published as an RFC on 16 December 2026 |
+| [Identity assertion authorization grant](https://datatracker.ietf.org/doc/draft-ietf-oauth-identity-assertion-authz-grant/) | OAuth working group draft 06 |
+| [WIMSE: agent identity](https://datatracker.ietf.org/doc/draft-ietf-wimse-aims/) | WIMSE working group draft 01 |
+| [Attenuating agent tokens](https://datatracker.ietf.org/doc/draft-niyikiza-oauth-attenuating-agent-tokens/) | individual draft 02 |
+| [Credential delegation](https://datatracker.ietf.org/doc/draft-sweeney-wimse-credential-delegation/) | individual draft 01, with a section on splicing chains |
+
+## What this means for the benchmark
+
+- The idea stands: the parts exist, they answer different questions, and no single one answers all five.
+- The first run against stable Keycloak has to use one agent for a full pass and is expected to be refused at the
+  second. That refusal is a result to record, not a reason to skip the case.
+- Revoking a session, waiting for a token to expire and clearing a gateway cache are three different clocks. The
+  revocation checks have to say which one they timed.
