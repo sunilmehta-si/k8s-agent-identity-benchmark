@@ -1,0 +1,209 @@
+"""A stand-in that speaks the Keycloak endpoints the adapter uses, on top of the reference issuer.
+
+It exists to test the adapter's plumbing: pages, forms, field names, error shapes. It is written from the same reading
+of Keycloak's source as the adapter, so it cannot show that the reading is right. Only a run against Keycloak can.
+"""
+import json
+import urllib.parse
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from agent_identity_bench.clock import SimulatedClock
+from agent_identity_bench.jose import claims_unverified
+from agent_identity_bench.reference import Issuer
+from agent_identity_bench.system import AGENTS, Refused
+from tests.keys import key
+
+
+def identifier(name: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
+
+
+class FakeKeycloak(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, clock=None, single_hop=True, link_events=False):
+        self.clock = clock or SimulatedClock()
+        self.single_hop, self.link_events = single_hop, link_events
+        self.created = []                           # (path, body) of every admin POST, in order
+        self.realm = None
+        self.clients, self.users, self.codes, self.sessions = {}, {}, {}, {}
+        self.permission = False
+        self.sign_in_fields = []
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server_address[1]}"
+        self.issuer = Issuer(key("issuer"), self.clock, 60, url=f"{self.url}/realms/aib",
+                             ids={name: identifier(f"service-account-{name}") for name in (*AGENTS, "outsider")})
+
+    # The token endpoint, in Keycloak's terms: scopes choose audiences, and the scope string is longer than what it means.
+    def grant(self, form):
+        kind = form["grant_type"]
+        if kind == "password":
+            return {"access_token": "admin", "expires_in": 60}
+        client = self.clients.get(form["client_id"])
+        if client is None or client["secret"] != form.get("client_secret"):
+            return self.error(401, "invalid_client", "Invalid client or Invalid client credentials")
+        if kind == "client_credentials":
+            return {"access_token": self.issuer.own_token(form["client_id"])}
+        if kind == "authorization_code":
+            user, scope = self.codes.pop(form["code"])
+            asked = scope.split()
+            delegated = [s.rpartition(":")[2] for s in asked if s.startswith("delegation:client:")]
+            handed = delegated or [s[4:] for s in asked if s.startswith("for-")]
+            audience = handed[0] if handed else "records"
+            token = self.issuer.login(identifier(user), "portal", audience, [s for s in asked if "." in s],
+                                      bool(delegated) and self.permission)
+            session = str(uuid.uuid4())
+            self.sessions[session] = token
+            return {"access_token": self.with_session(token, session)}
+        if client["attributes"].get("standard.token.exchange.enabled") != "true":
+            return self.error(400, "unauthorized_client", "Standard token exchange is not enabled for the requested client")
+        subject = form["subject_token"]
+        if self.single_hop and "act" in claims_unverified(subject):
+            return self.error(400, "invalid_request", "Invalid may_act claim in the subject_token")
+        try:
+            token = self.issuer.exchange(form["client_id"], subject, form.get("actor_token"), form["audience"],
+                                         [s for s in form["scope"].split() if "." in s], self.thumbprint)
+        except Refused as refusal:
+            return self.error(400, refusal.code, refusal.reason)
+        return {"access_token": token}
+
+    thumbprint = None                               # set per request from the DPoP header
+
+    def with_session(self, token, session):
+        """The reference has no sessions, so the user's token is signed again with one."""
+        from agent_identity_bench.jose import sign_jwt
+        return sign_jwt({**claims_unverified(token), "sid": session}, self.issuer.key, {"kid": self.issuer.kid})
+
+    @staticmethod
+    def error(status, code, reason):
+        return status, {"error": code, "error_description": reason}
+
+    def events(self):
+        kinds = {"login": "CODE_TO_TOKEN", "exchange": "TOKEN_EXCHANGE"}
+        out = []
+        for event in reversed(self.issuer.events):
+            if event["type"] in kinds:
+                details = {"token_id": event["token_id"], "actor_id": event["actor"]}
+                if self.link_events:
+                    details["subject_token_id"] = event["parent_id"]
+                failed = event["outcome"] != "ok"
+                out.append({"time": int(event["at"] * 1000), "type": kinds[event["type"]] + ("_ERROR" if failed else ""),
+                            "userId": event["subject"], "clientId": event["client"], "details": details,
+                            **({"error": event["outcome"]} if failed else {})})
+        return out
+
+
+LOGIN_PAGE = """<html><form method="get" action="/search"><input name="q"></form>
+<form id="kc-form-login" action="{action}" method="post"><input name="username"><input name="password" type="password">
+<input type="hidden" name="credentialId"/><button name="login" type="submit">Sign In</button></form></html>"""
+CONSENT_PAGE = """<form class="x" action="{action}" method="POST"><input type="hidden" name="session_code" value="sc-1">
+<button name="accept" type="submit" value="Yes">Yes</button><button name="cancel" type="submit">No</button></form>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: FakeKeycloak
+
+    def answer(self, status, body=b"", **headers):
+        content = body if isinstance(body, bytes) else body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def do_GET(self):
+        self.handle_any(None)
+
+    def do_DELETE(self):
+        self.handle_any(None)
+
+    def do_POST(self):
+        self.handle_any(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+
+    def handle_any(self, body):
+        parts = urllib.parse.urlsplit(self.path)
+        query = dict(urllib.parse.parse_qsl(parts.query))
+        if parts.path.startswith("/admin/realms"):
+            return self.admin(parts.path[len("/admin/realms"):], query, body)
+        endpoint = parts.path.rpartition("/")[2]
+        form = dict(urllib.parse.parse_qsl(body.decode())) if body else {}
+        return getattr(self, f"on_{endpoint}")(query, form)
+
+    def on_certs(self, _query, _form):
+        self.answer(200, {"keys": [{**self.server.issuer.key.public.jwk(), "kid": self.server.issuer.kid, "use": "sig", "alg": "RS256"}]})
+
+    def on_introspect(self, _query, form):
+        self.answer(200, {"active": self.server.issuer.active(form["token"])})
+
+    def on_token(self, _query, form):
+        proof = self.headers.get("DPoP")
+        if proof:
+            from agent_identity_bench.jose import PublicKey, split
+            self.server.thumbprint = PublicKey.from_jwk(split(proof)[0]["jwk"]).thumbprint
+        else:
+            self.server.thumbprint = None
+        granted = self.server.grant(form)
+        self.answer(*granted) if isinstance(granted, tuple) else self.answer(200, granted)
+
+    # Signing in: a page, a post, a redirect to the consent page, a post, a redirect with the code.
+    def on_auth(self, query, _form):
+        if query["client_id"] not in self.server.clients:
+            return self.answer(400, "<html>Client not found.</html>")
+        action = f"{self.server.url}/realms/aib/login-actions/authenticate?{urllib.parse.urlencode(query)}".replace("&", "&amp;")
+        self.answer(200, LOGIN_PAGE.format(action=action), Set_Cookie="AUTH_SESSION_ID=1; Path=/realms/aib/; HttpOnly")
+
+    def on_authenticate(self, query, form):
+        self.server.sign_in_fields.append(sorted(form))
+        if self.headers.get("Cookie") != "AUTH_SESSION_ID=1" or self.server.users.get(form["username"]) != form["password"]:
+            return self.answer(200, LOGIN_PAGE.format(action="/realms/aib/login-actions/authenticate"))
+        self.answer(302, Location=f"/realms/aib/login-actions/consent?{urllib.parse.urlencode({**query, 'user': form['username']})}")
+
+    def on_consent(self, query, form):
+        if "accept" not in form:
+            return self.answer(200, CONSENT_PAGE.format(action="?" + urllib.parse.urlencode(query).replace("&", "&amp;")))
+        assert form["session_code"] == "sc-1"
+        code = str(uuid.uuid4())
+        self.server.codes[code] = (query["user"], query["scope"])
+        self.answer(302, Location=f"{query['redirect_uri']}?{urllib.parse.urlencode({'state': query['state'], 'code': code})}")
+
+    def admin(self, path, query, body):
+        server = self.server
+        if self.headers.get("Authorization") != "Bearer admin":
+            return self.answer(401, {"error": "HTTP 401 Unauthorized"})
+        if self.command == "DELETE":
+            token = server.sessions.pop(path.rpartition("/")[2], None)
+            if token is None:
+                return self.answer(404, {"error": "Sesssion not found"})
+            server.issuer.revoke(token)
+            return self.answer(204)
+        if self.command == "POST":
+            document = json.loads(body)
+            server.created.append((path, document))
+            if path == "":
+                server.issuer.lifetime = document["accessTokenLifespan"]
+            elif path.endswith("/clients"):
+                server.clients[document["clientId"]] = {"attributes": {}, **document}
+            elif path.endswith("/users"):
+                server.users[document["username"]] = document["credentials"][0]["value"]
+            elif path.endswith("/permission/scope"):
+                server.permission = True
+            return self.answer(201)
+        if path.endswith("/clients"):
+            # A search answers with whatever contains the name, as Keycloak's user search does.
+            return self.answer(200, [{"id": identifier(n), "clientId": n} for n in [*server.clients, "admin-permissions", "planner-2"]])
+        if path.endswith("/users"):
+            return self.answer(200, [{"id": identifier(n), "username": n} for n in server.users])
+        if path.endswith("/service-account-user"):
+            wanted = path.split("/")[3]
+            name = next(n for n in server.clients if identifier(n) == wanted)
+            return self.answer(200, {"id": identifier(f"service-account-{name}")})
+        if path.endswith("/events"):
+            return self.answer(200, server.events())
+        return self.answer(404, {"error": "HTTP 404 Not Found"})
+
+    def log_message(self, *_args):
+        pass
+
+

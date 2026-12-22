@@ -1,0 +1,321 @@
+"""Keycloak as a system under test: the realm the checks need, and the requests that go to it.
+
+Written from Keycloak 26.8.4's source and documentation (docs/facts.md). Until the cluster workflow has run, nothing
+here has spoken to a real Keycloak; the tests use a stand-in that speaks the same endpoints.
+"""
+from __future__ import annotations
+
+import secrets
+import urllib.parse
+from collections.abc import Iterable
+from html.parser import HTMLParser
+
+from . import web
+from .clock import Clock, RealClock
+from .dpop import make_proof
+from .jose import PrivateKey, claims_unverified
+from .system import AGENTS, OTHER_TOOL, OUTSIDER, TOOL, USERS, Refused, Request, SystemFailure
+from .tool import ACTIONS, Reply, scope_for
+
+REALM = "aib"
+PORTAL = "portal"                                   # the application the user signs in to
+REDIRECT = "http://portal.invalid/callback"         # never opened: the code is read from the redirect itself
+TOOLS = (TOOL, OTHER_TOOL)
+WORKLOADS = (*AGENTS, OUTSIDER)
+TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"
+ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"
+BUILTIN_SCOPES = ["acr", "basic", "profile", "roles", "web-origins"]
+EVENT_TYPES = ("CODE_TO_TOKEN", "TOKEN_EXCHANGE")
+EVENT_CAP = 10_000
+# What the token endpoint answers when the setup is wrong rather than the request refused.
+SETUP_ERRORS = {"invalid_client", "unauthorized_client", "unsupported_grant_type"}
+
+
+def new_secrets() -> dict[str, str]:
+    """One random secret per client and user, for one run of a throwaway cluster."""
+    return {name: secrets.token_urlsafe(24) for name in (PORTAL, *WORKLOADS, *TOOLS, *USERS)}
+
+
+def for_agent(agent: str) -> str:
+    """The scope whose only effect is to put `agent` in the token's audience, so that it may exchange it."""
+    return f"for-{agent}"
+
+
+def _audience_scope(name: str, audience: str) -> dict:
+    return {"name": name, "protocol": "openid-connect",
+            "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "true"},
+            "protocolMappers": [{"name": f"audience {audience}", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+                                 "config": {"included.client.audience": audience, "access.token.claim": "true",
+                                            "id.token.claim": "false"}}]}
+
+
+def realm_settings(lifetime: int) -> dict:
+    return {"realm": REALM, "enabled": True, "sslRequired": "none", "adminPermissionsEnabled": True,
+            "accessTokenLifespan": lifetime, "eventsEnabled": True, "eventsExpiration": 7200,
+            "enabledEventTypes": [f"{t}{e}" for t in EVENT_TYPES for e in ("", "_ERROR")]}
+
+
+def client_scopes() -> list[dict]:
+    return [_audience_scope(scope_for(tool, action), tool) for tool in TOOLS for action in ACTIONS] \
+        + [_audience_scope(for_agent(agent), agent) for agent in AGENTS]
+
+
+def clients(secret: dict[str, str]) -> list[dict]:
+    """Every agent may ask for every tool scope on its own behalf: whether a delegation holds it back is the question."""
+    common = {"protocol": "openid-connect", "enabled": True, "publicClient": False, "fullScopeAllowed": False,
+              "directAccessGrantsEnabled": False}
+    asked = [s["name"] for s in client_scopes()]
+    portal = {**common, "clientId": PORTAL, "secret": secret[PORTAL], "standardFlowEnabled": True, "consentRequired": True,
+              "redirectUris": [REDIRECT], "defaultClientScopes": BUILTIN_SCOPES, "optionalClientScopes": [*asked, "delegation:client"]}
+    agents = [{**common, "clientId": name, "secret": secret[name], "standardFlowEnabled": False, "serviceAccountsEnabled": True,
+               "attributes": {"standard.token.exchange.enabled": "true"},
+               "defaultClientScopes": BUILTIN_SCOPES, "optionalClientScopes": asked} for name in WORKLOADS]
+    tools = [{**common, "clientId": name, "secret": secret[name], "standardFlowEnabled": False} for name in TOOLS]
+    return [*tools, *agents, portal]                # the audience mappers name the tools, so those come first
+
+
+def user(name: str, password: str) -> dict:
+    """With a complete profile and nothing left to do, or the sign-in would stop at a form asking for the rest."""
+    return {"username": name, "enabled": True, "email": f"{name}@example.invalid", "emailVerified": True, "firstName": name.title(),
+            "lastName": "Example", "requiredActions": [], "credentials": [{"type": "password", "value": password, "temporary": False}]}
+
+
+class Admin:
+    """The Admin REST API, signed in again before the short-lived admin token ends."""
+
+    def __init__(self, base: str, username: str, password: str, clock: Clock) -> None:
+        self.base, self._username, self._password, self.clock = base.rstrip("/"), username, password, clock
+        self._token, self._until = "", 0.0
+
+    def _authorization(self) -> dict[str, str]:
+        if self.clock.now() >= self._until:
+            answer = web.request("POST", f"{self.base}/realms/master/protocol/openid-connect/token", form={
+                "grant_type": "password", "client_id": "admin-cli", "username": self._username, "password": self._password})
+            document = answer.json()
+            if answer.status != 200 or not isinstance(document, dict) or "access_token" not in document:
+                raise SystemFailure(f"{answer.where}: the administrator could not sign in ({answer.status})")
+            self._token, self._until = document["access_token"], self.clock.now() + document.get("expires_in", 60) / 2
+        return {"Authorization": f"Bearer {self._token}"}
+
+    def send(self, method: str, path: str, body: object = None) -> web.Response:
+        answer = web.request(method, f"{self.base}/admin/realms{path}", body=body, headers=self._authorization())
+        if not 200 <= answer.status < 300:
+            raise SystemFailure(f"{method} {answer.where}: answered {answer.status}: {answer.text[:300]}")
+        return answer
+
+    def get(self, path: str) -> object:
+        return self.send("GET", path).json()
+
+    def one(self, path: str, key: str, value: str) -> dict:
+        """The one object at `path` whose `key` is exactly `value`: Keycloak's own searches also match parts of names."""
+        listed = self.get(path)
+        found = [item for item in listed if isinstance(item, dict) and item.get(key) == value] if isinstance(listed, list) else []
+        if len(found) != 1:
+            raise SystemFailure(f"{path.partition('?')[0]}: {len(found)} entries with {key} {value}")
+        return found[0]
+
+    def client_id(self, name: str) -> str:
+        return self.one(f"/{REALM}/clients?clientId={urllib.parse.quote(name)}", "clientId", name)["id"]
+
+
+def set_up(admin: Admin, secret: dict[str, str], lifetime: int) -> None:
+    """A fresh realm. Built through the API and not by import: an import that lists client scopes leaves out the built-in
+    ones, and `delegation:client` is one of those."""
+    admin.send("POST", "", realm_settings(lifetime))
+    for scope in client_scopes():
+        admin.send("POST", f"/{REALM}/client-scopes", scope)
+    for client in clients(secret):
+        admin.send("POST", f"/{REALM}/clients", client)
+    for name in USERS:
+        admin.send("POST", f"/{REALM}/users", user(name, secret[name]))
+    # Who may act for whom: without this Keycloak drops the delegation scope and says so only in its own log.
+    permissions = f"/{REALM}/clients/{admin.client_id('admin-permissions')}/authz/resource-server"
+    admin.send("POST", f"{permissions}/policy/client", {"name": "agents", "logic": "POSITIVE",
+                                                        "clients": [admin.client_id(agent) for agent in AGENTS]})
+    admin.send("POST", f"{permissions}/permission/scope", {"name": "agents may act for users", "resourceType": "Users",
+                                                           "scopes": ["delegate"], "policies": ["agents"]})
+
+
+class _Form(HTMLParser):
+    """The first form on a page that is sent with POST: where it goes, what it carries, what it asks for."""
+
+    def __init__(self, page: str) -> None:
+        super().__init__()
+        self.action: str | None = None
+        self.hidden: dict[str, str] = {}
+        self.names: set[str] = set()
+        self._inside = False
+        self.feed(page)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {name: value or "" for name, value in attrs}
+        if tag == "form" and self.action is None and values.get("method", "").lower() == "post":
+            self.action, self._inside = values.get("action", ""), True
+        elif self._inside and tag in ("input", "button") and "name" in values:
+            self.names.add(values["name"])
+            if values.get("type") == "hidden":
+                self.hidden[values["name"]] = values.get("value", "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self._inside = False
+
+
+class KeycloakSystem:
+    evidence = "measured"
+
+    def __init__(self, base: str, tools: dict[str, str], secret: dict[str, str], admin: Admin, *, mode: str, lifetime: float,
+                 sender_constrained: bool = True, clock: Clock | None = None) -> None:
+        self.base, self.tools, self.mode, self.lifetime = base.rstrip("/"), tools, mode, lifetime
+        self.clock = clock or RealClock()
+        self.sender_constrained = sender_constrained
+        self._secret, self._admin = secret, admin
+        self._keys = {name: PrivateKey.generate() for name in WORKLOADS} if sender_constrained else {}
+        self._endpoint = f"{self.base}/realms/{REALM}/protocol/openid-connect"
+        self.names = {name: name for name in WORKLOADS}
+        for name in USERS:
+            self.names[admin.one(f"/{REALM}/users?exact=true&username={name}", "username", name)["id"]] = name
+        for name in WORKLOADS:
+            account = admin.get(f"/{REALM}/clients/{admin.client_id(name)}/service-account-user")
+            self.names[account["id"]] = name
+
+    # --- signing in ---------------------------------------------------------------------------------------------------
+
+    def login(self, user: str, audience: str, scope: Iterable[str], delegate: bool) -> str:
+        wanted = ["openid", *scope]
+        if audience in AGENTS:
+            wanted.append(f"delegation:client:{audience}" if delegate else for_agent(audience))
+        code = self._sign_in(user, " ".join(wanted))
+        return self._token({"grant_type": "authorization_code", "client_id": PORTAL, "client_secret": self._secret[PORTAL],
+                            "code": code, "redirect_uri": REDIRECT})
+
+    def _sign_in(self, user: str, scope: str) -> str:
+        """The browser part of the code flow: sign in, agree to the consent screen, read the code off the redirect."""
+        browser, state = web.Browser(), secrets.token_urlsafe(16)
+        answer = browser.request("GET", f"{self._endpoint}/auth?" + urllib.parse.urlencode({
+            "client_id": PORTAL, "response_type": "code", "redirect_uri": REDIRECT, "scope": scope, "state": state}))
+        signed_in = False
+        for _ in range(8):
+            location = answer.headers.get("Location")
+            if location and 300 <= answer.status < 400:
+                target = urllib.parse.urljoin(answer.url, location)
+                if target.startswith(REDIRECT):
+                    return _code(target, state)
+                answer = browser.request("GET", self._own(target))
+                continue
+            form = _Form(answer.text)
+            if form.action is None:
+                raise SystemFailure(f"{answer.where}: answered {answer.status} without a form while signing in {user}")
+            if "password" in form.names:
+                if signed_in:
+                    raise SystemFailure(f"{answer.where}: the password of {user} was not accepted")
+                fields, signed_in = {**form.hidden, "username": user, "password": self._secret[user]}, True
+            elif "accept" in form.names:
+                fields = {**form.hidden, "accept": "Yes"}
+            else:
+                raise SystemFailure(f"{answer.where}: an unexpected page while signing in {user}, asking for {sorted(form.names)}")
+            answer = browser.request("POST", self._own(urllib.parse.urljoin(answer.url, form.action)), form=fields)
+        raise SystemFailure(f"signing in {user} did not end")
+
+    def _own(self, url: str) -> str:
+        """A page may only send the password on to the Keycloak it came from."""
+        if not url.startswith(f"{self.base}/"):
+            raise SystemFailure(f"the sign-in page leads to another host: {url.split('?', 1)[0]}")
+        return url
+
+    # --- tokens -------------------------------------------------------------------------------------------------------
+
+    def _token(self, form: dict[str, str], proof_key: PrivateKey | None = None) -> str:
+        url = f"{self._endpoint}/token"
+        headers = {"DPoP": make_proof(proof_key, "POST", url, self.clock.now())} if proof_key else {}
+        answer = web.request("POST", url, form=form, headers=headers)
+        document = answer.json()
+        if not isinstance(document, dict):
+            raise SystemFailure(f"{answer.where}: answered {answer.status} with something that is not an object")
+        if answer.status == 200 and isinstance(document.get("access_token"), str):
+            return document["access_token"]
+        error, reason = str(document.get("error")), str(document.get("error_description", ""))
+        if 400 <= answer.status < 500 and "error" in document and error not in SETUP_ERRORS:
+            raise Refused(error, reason)
+        raise SystemFailure(f"{answer.where}: answered {answer.status}: {error}: {reason}")
+
+    def own_token(self, agent: str) -> str:
+        return self._token({"grant_type": "client_credentials", "client_id": agent, "client_secret": self._secret[agent]})
+
+    def exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: Iterable[str]) -> str:
+        wanted = [*scope, *([for_agent(audience)] if audience in AGENTS else [])]
+        form = {"grant_type": TOKEN_EXCHANGE, "client_id": client, "client_secret": self._secret[client],
+                "subject_token": subject_token, "subject_token_type": ACCESS_TOKEN, "requested_token_type": ACCESS_TOKEN,
+                "audience": audience, "scope": " ".join(wanted)}
+        if actor_token is not None:
+            form |= {"actor_token": actor_token, "actor_token_type": ACCESS_TOKEN}
+        # Only the token a tool will see is bound to its holder's key: one handed on has to work for the next agent.
+        return self._token(form, self._keys.get(client) if audience in TOOLS else None)
+
+    # --- tools --------------------------------------------------------------------------------------------------------
+
+    def prepare(self, caller: str, tool: str, action: str, token: str) -> Request:
+        proof = None
+        if "cnf" in claims_unverified(token):
+            proof = make_proof(self._keys[caller], "POST", f"{self.tools[tool]}/{action}", self.clock.now(), token)
+        return Request(tool, action, token, proof)
+
+    def send(self, request: Request) -> Reply:
+        headers = {"Authorization": f"{'DPoP' if request.proof else 'Bearer'} {request.token}"}
+        if request.proof:
+            headers["DPoP"] = request.proof
+        answer = web.request("POST", f"{self.tools[request.tool]}/{request.action}", headers=headers)
+        document = answer.json()
+        if not isinstance(document, dict) or not isinstance(document.get("entry"), dict):
+            raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
+        return Reply(answer.status, str(document.get("reason")), document["entry"])
+
+    # --- revocation and logs ------------------------------------------------------------------------------------------
+
+    def revoke(self, user: str, login_token: str) -> None:
+        """The user's session is ended, as signing out does. Tokens already issued are left to Keycloak's own rules."""
+        session = claims_unverified(login_token).get("sid")
+        if not isinstance(session, str):
+            raise SystemFailure("the user's token names no session to end")
+        self._admin.send("DELETE", f"/{REALM}/sessions/{urllib.parse.quote(session, safe='')}")
+
+    def tool_log(self) -> list[dict]:
+        entries: list[dict] = []
+        for url in self.tools.values():
+            answer = web.request("GET", f"{url}/log")
+            listed = answer.json()
+            if answer.status != 200 or not isinstance(listed, list):
+                raise SystemFailure(f"{answer.where}: answered {answer.status} without a log")
+            entries += listed
+        return entries
+
+    def issuer_log(self) -> list[dict]:
+        """Keycloak's events, oldest first. `parent_id` stays empty: the exchange event names the client the subject token
+        was issued for and not the token, so nothing here pretends otherwise."""
+        types = "&".join(f"type={t}{e}" for t in EVENT_TYPES for e in ("", "_ERROR"))
+        listed = self._admin.get(f"/{REALM}/events?{types}&max={EVENT_CAP}")
+        if not isinstance(listed, list):
+            raise SystemFailure("the event log is not a list")
+        if len(listed) >= EVENT_CAP:
+            raise SystemFailure(f"more than {EVENT_CAP} events: the log can no longer be read whole")
+        return [_event(raw) for raw in sorted(reversed(listed), key=lambda e: e.get("time", 0))]
+
+
+def _event(raw: dict) -> dict:
+    kind, details = str(raw.get("type")), raw.get("details") or {}
+    failed = kind.endswith("_ERROR")
+    return {"at": raw.get("time", 0) / 1000, "type": "exchange" if kind.startswith("TOKEN_EXCHANGE") else "login",
+            "outcome": raw.get("error") or "error" if failed else "ok", "token_id": details.get("token_id"),
+            "parent_id": details.get("subject_token_id"), "subject": raw.get("userId"), "client": raw.get("clientId"),
+            "actor": details.get("actor_id")}
+
+
+def _code(target: str, state: str) -> str:
+    query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(target).query))
+    if query.get("state") != state:
+        raise SystemFailure("the redirect does not belong to this sign-in")
+    if "error" in query:
+        raise Refused(query["error"], query.get("error_description", ""))
+    if "code" not in query:
+        raise SystemFailure("the redirect carries no code")
+    return query["code"]
