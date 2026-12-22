@@ -4,11 +4,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 from agent_identity_bench import results, web
 from agent_identity_bench.clock import RealClock
+from agent_identity_bench.keycloak import TOKEN_EXCHANGE
 from agent_identity_bench.system import SystemFailure
 from tests.fake_keycloak import FakeKeycloak
 from tests.test_cli import aib
@@ -64,6 +66,42 @@ class KeycloakCommandTests(unittest.TestCase):
                             "--hops", 1, "--validation", "offline", "--component", "keycloak=stand-in")
         self.assertEqual(code, 1)
         self.assertIn("  error       user-kept:", text)
+
+    def through_a_gateway(self, exchanged_as):
+        """A gateway as deploy/gateway.yaml sets it up: user's token and agent's token in, the exchanged one out."""
+        secrets, records = json.loads(self.secrets.read_text()), self.start_tool("records")
+        seen = {}
+
+        class Gateway(BaseHTTPRequestHandler):
+            def do_POST(self):
+                form = {"grant_type": TOKEN_EXCHANGE, "client_id": "planner", "client_secret": secrets["planner"], "audience": "records",
+                        "subject_token": self.headers["Authorization"].removeprefix("Bearer "), "scope": "records.read",
+                        **({"actor_token": self.headers["X-Actor-Token"]} if exchanged_as == "delegation" else {})}
+                seen["path"] = self.path
+                token = web.request("POST", f"{server.kc}/realms/aib/protocol/openid-connect/token", form=form).json().get("access_token", "x")
+                answer = web.request("POST", records + self.path, headers={"Authorization": f"Bearer {token}"})
+                self.send_response(answer.status)
+                self.send_header("Content-Length", str(len(answer.body)))
+                self.end_headers()
+                self.wfile.write(answer.body)
+
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+        server.kc = self.url
+        return aib("keycloak", "gateway", "--url", self.url, "--secrets", self.secrets, "--gateway", serve(self, server)), seen
+
+    def test_the_gateway_command_says_whom_the_tool_saw(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[0], 0)
+        (code, out, err), seen = self.through_a_gateway("delegation")
+        self.assertEqual((code, out, seen["path"]), (0, "through the gateway the tool saw: alice via planner\n", "/read"), err)
+
+    def test_a_gateway_that_loses_the_agent_is_an_error(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[0], 0)
+        (code, _, err), _ = self.through_a_gateway("exchange")
+        self.assertEqual(code, 2)
+        self.assertIn("answered 401", err)
 
     def test_what_is_missing_is_named_before_anything_is_sent(self):
         with mock.patch.dict(os.environ, {"AIB_ADMIN_PASSWORD": ""}):

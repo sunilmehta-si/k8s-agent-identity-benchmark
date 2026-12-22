@@ -17,7 +17,7 @@ from .clock import RealClock
 from .jose import TokenError, split
 from .reference import FAULTS, ReferenceSystem
 from .server import ToolServer, remote_tool
-from .system import AGENTS, MODES, OTHER_TOOL, TOOL, SystemFailure
+from .system import AGENTS, MODES, OTHER_TOOL, TOOL, USERS, SystemFailure
 
 
 VALIDATIONS = ("introspection", "offline")
@@ -102,6 +102,12 @@ def _versions(args: argparse.Namespace) -> int:
     else:
         print(text, end="")
     return 0 if listed else 1
+
+
+def _keycloak_gateway(args: argparse.Namespace) -> int:
+    seen = keycloak.through_gateway(_admin(args), args.gateway.rstrip("/"), _secrets(args.secrets))
+    print(f"through the gateway the tool saw: {describe(seen['subject'], seen['actors'])}")
+    return 0 if (seen["subject"], seen["actors"]) == (USERS[0], [AGENTS[0]]) else 1
 
 
 def _tool(args: argparse.Namespace) -> int:
@@ -204,12 +210,16 @@ def parser() -> argparse.ArgumentParser:
     steps = kc.add_subparsers(dest="step", required=True)
     steps.add_parser("secrets", help="print random secrets for one run").set_defaults(func=_keycloak_secrets)
     setup, measure = steps.add_parser("setup", help="create the realm"), steps.add_parser("run", help="run the checks")
-    for step in (setup, measure):
+    gateway = steps.add_parser("gateway", help="one call through a gateway that does the exchange")
+    for step in (setup, measure, gateway):
         step.add_argument("--url", required=True, help="Keycloak's address, the same for everything that talks to it")
         step.add_argument("--admin", default="admin", help="administrator; the password is read from AIB_ADMIN_PASSWORD")
         step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
+    for step in (setup, measure):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
     setup.set_defaults(func=_keycloak_setup)
+    gateway.add_argument("--gateway", required=True, help="the gateway's address")
+    gateway.set_defaults(func=_keycloak_gateway)
     add_run_options(measure)
     measure.add_argument("--records", required=True, help="address of the records tool")
     measure.add_argument("--billing", required=True, help="address of the billing tool")
