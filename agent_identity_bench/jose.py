@@ -13,6 +13,7 @@ import hmac
 import json
 import secrets
 from dataclasses import dataclass
+from functools import cached_property
 
 # DER for "SHA-256 digest follows" (RFC 8017, section 9.2, note 1).
 _SHA256_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
@@ -107,7 +108,8 @@ class PublicKey:
 @dataclass(frozen=True)
 class PrivateKey:
     public: PublicKey
-    d: int
+    p: int
+    q: int
 
     @classmethod
     def generate(cls, bits: int = 2048) -> PrivateKey:
@@ -116,13 +118,21 @@ class PrivateKey:
         q = _prime(bits // 2, e)
         while q == p:
             q = _prime(bits // 2, e)
-        return cls(PublicKey(p * q, e), pow(e, -1, (p - 1) * (q - 1)))
+        return cls(PublicKey(p * q, e), p, q)
 
-    def __repr__(self) -> str:                      # the default would print the private exponent into a traceback
+    def __repr__(self) -> str:                      # the default would print the primes into a traceback
         return f"PrivateKey({self.public.thumbprint})"
 
     def sign(self, message: bytes) -> bytes:
-        return pow(_encode(message, self.public.size), self.d, self.public.n).to_bytes(self.public.size, "big")
+        value, (p, q, dp, dq, q_inverse) = _encode(message, self.public.size), self._crt
+        # Chinese remainder theorem: two powers modulo the half-length primes, about four times faster than one modulo n.
+        a, b = pow(value % p, dp, p), pow(value % q, dq, q)
+        return (b + q * ((a - b) * q_inverse % p)).to_bytes(self.public.size, "big")
+
+    @cached_property
+    def _crt(self) -> tuple[int, int, int, int, int]:
+        p, q, e = self.p, self.q, self.public.e
+        return p, q, pow(e, -1, p - 1), pow(e, -1, q - 1), pow(q, -1, p)
 
 
 def sign_jwt(claims: dict, key: PrivateKey, header: dict | None = None) -> str:

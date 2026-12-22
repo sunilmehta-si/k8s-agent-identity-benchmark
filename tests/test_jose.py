@@ -97,7 +97,8 @@ class TokenTests(unittest.TestCase):
                 PublicKey.from_jwk(jwk)
 
     def test_a_private_key_does_not_print_its_secret(self):
-        self.assertNotIn(str(self.key.d), repr(self.key))
+        for secret in (self.key.p, self.key.q):
+            self.assertNotIn(str(secret), repr(self.key))
         self.assertIn(self.key.public.thumbprint, repr(self.key))
 
     def test_a_generated_key_has_the_length_asked_for(self):
