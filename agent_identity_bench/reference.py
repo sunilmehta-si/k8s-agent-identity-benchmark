@@ -117,7 +117,7 @@ class Issuer:
         self._event("revoke", "ok", token_id=claims["jti"], subject=claims["sub"], client=claims["azp"])
 
     def exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: Iterable[str],
-                 thumbprint: str) -> str:
+                 thumbprint: str | None) -> str:
         seen: dict = {"client": client}
         try:
             token = self._exchange(client, subject_token, actor_token, audience, list(scope), thumbprint, seen)
@@ -128,7 +128,7 @@ class Issuer:
         return token
 
     def _exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: list[str],
-                  thumbprint: str, seen: dict) -> str:
+                  thumbprint: str | None, seen: dict) -> str:
         subject = self._read(subject_token, "subject_token")
         seen |= {"parent_id": subject["jti"], "subject": subject["sub"]}
         holder = client
@@ -148,7 +148,7 @@ class Issuer:
         body = {"sub": subject["sub"], "azp": client, "aud": audience, "scope": " ".join(scope), "act": act,
                 "may_act": {"sub": self._id(audience)} if actor_token is not None and audience in AGENTS else None,
                 # A token for the next agent has to be usable by it, so only the one presented to a tool is bound.
-                "cnf": {"jkt": thumbprint} if audience not in AGENTS and "unbound-tokens" not in self.faults else None}
+                "cnf": {"jkt": thumbprint} if thumbprint and audience not in AGENTS and "unbound-tokens" not in self.faults else None}
         if "swap-subject-and-actor" in self.faults and act is not None:
             body |= {"sub": act["sub"], "act": chain.nest(subject["sub"], subject.get("act"))}
         return self._issue(body, subject["serial"], expires)
