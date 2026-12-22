@@ -1,0 +1,90 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Monday 05:17 UTC, for the versions job: the tests do not change between pushes, upstream's releases do.
+    - cron: "17 5 * * 1"
+
+# `shell: bash` runs steps with -eo pipefail; the default (-e only) lets `script | tee` pass when the script fails.
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[test]"
+      - run: python -W error::SyntaxWarning -m unittest discover -s tests -t . -v
+
+  image:
+    # The cluster workflow runs on main only, so without this a Dockerfile change would meet its first build after the merge.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image on the pinned base
+        run: |
+          . deploy/versions.env
+          docker build -q --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" -t aib:dev . >/dev/null
+      - name: Run it as the cluster does, read-only and not as root
+        run: |
+          [ "$(docker run --rm --entrypoint id aib:dev -u)" = 10001 ]
+          docker run --rm --read-only aib:dev run --mode delegation --hops 1 -o - | diff - examples/reference/delegation-1.json
+          docker run --rm --entrypoint pip aib:dev list --format=freeze | sed 's/==.*//' | sort | tee /dev/stderr \
+            | diff - <(printf '%s\n' k8s-agent-identity-benchmark pip setuptools)
+
+  gateway-config:
+    # agentgateway reads its own configuration here, so a key it does not know is found before a cluster is started.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the configuration with the pinned gateway
+        run: |
+          . deploy/versions.env
+          mkdir -p "$RUNNER_TEMP/config" "$RUNNER_TEMP/secrets"
+          printf placeholder > "$RUNNER_TEMP/secrets/planner"
+          sed -n '/^  config.yaml: |$/,/^---$/p' deploy/gateway.yaml | sed '1d;$d;s/^    //' > "$RUNNER_TEMP/config/config.yaml"
+          docker run --rm -v "$RUNNER_TEMP/config:/config:ro" -v "$RUNNER_TEMP/secrets:/secrets:ro" "$AGENTGATEWAY_IMAGE" \
+            --validate-only -f /config/config.yaml
+
+  versions:
+    # Which pinned releases have newer ones upstream, in the run's summary. It reports and does not fail the build: a
+    # new upstream release, or the API being unreachable, is not a defect in this repository.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the pins with upstream releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m agent_identity_bench versions -o "$GITHUB_STEP_SUMMARY"
