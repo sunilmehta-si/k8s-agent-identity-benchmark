@@ -1,0 +1,75 @@
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from agent_identity_bench import results
+from agent_identity_bench.checks import Context, Finding, run_all
+from agent_identity_bench.reference import ReferenceSystem
+from tests.keys import key
+
+
+def reference_result(mode="exchange", hops=1, *faults):
+    system = ReferenceSystem(mode, faults, lifetime=30, keys=key)
+    ctx = Context(system, hops)
+    return results.build(ctx, run_all(ctx), name="reference", components=system.components(),
+                         validation=system.validation, faults=list(faults))
+
+
+class ResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.good = reference_result()
+
+    def test_a_reference_run_says_in_the_file_that_it_is_no_result_for_a_product(self):
+        self.assertEqual(self.good["evidence"], "reference")
+        self.assertIn("not a result for any product", self.good["note"])
+
+    def test_a_result_survives_the_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "new" / "r.json"
+            results.save(self.good, path)
+            self.assertEqual(results.load(path), self.good)
+
+    def broken(self, why, **changes):
+        bad = {**copy.deepcopy(self.good), **changes}
+        with self.assertRaisesRegex(results.ResultError, why):
+            results.validate(bad)
+
+    def test_what_a_report_could_misread_is_refused(self):
+        checks = self.good["checks"]
+        self.broken("schema 2", schema=2)
+        self.broken("evidence", evidence="real")
+        self.broken("must carry its note", note=None)
+        self.broken("unknown mode", mode="typo")
+        self.broken("hops", hops=3)
+        self.broken("hops", hops=True)
+        self.broken("components", components={})
+        self.broken("system is missing", system="")
+        self.broken("objective_seconds", objective_seconds=float("nan"))
+        self.broken("not the ones this version knows", checks={k: v for k, v in checks.items() if k != "user-kept"})
+        self.broken("user-kept has no usable outcome", checks={**checks, "user-kept": {"outcome": "ok", "detail": "x"}})
+        self.broken("unusable time", checks={**checks, "user-kept": {"outcome": "pass", "detail": "x", "seconds": -1}})
+        with self.assertRaisesRegex(results.ResultError, "not a JSON object"):
+            results.validate([])
+
+    def test_a_token_never_reaches_a_result_file(self):
+        self.assertNotIn("eyJ", results.dump(self.good))
+        leaked = {**self.good["checks"], "user-kept": {"outcome": "pass", "detail": "got eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhIn0.x"}}
+        self.broken("looks like a token", checks=leaked)
+
+    def test_files_that_are_not_results_raise_one_kind_of_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.json"
+            for content in (b"", b"{", b"\xff\xfe", json.dumps({"schema": 1}).encode()):
+                path.write_bytes(content)
+                with self.subTest(content=content[:5]), self.assertRaises(results.ResultError):
+                    results.load(path)
+            with self.assertRaises(results.ResultError):
+                results.load(Path(tmp) / "missing.json")
+
+    def test_a_time_is_kept_and_its_absence_is_not_a_zero(self):
+        self.assertEqual(self.good["checks"]["revocation-stops-calls"]["seconds"], 0)
+        self.assertNotIn("seconds", self.good["checks"]["user-kept"])
+        self.assertIsNone(Finding("pass", "x").seconds)

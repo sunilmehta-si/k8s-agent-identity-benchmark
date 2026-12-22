@@ -1,0 +1,101 @@
+"""The result of one run, as a JSON file: what was checked, on which releases, and whether anything real was measured."""
+from __future__ import annotations
+
+import json
+import math
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import __version__
+from .checks import CHECKS, OUTCOMES, Context, Finding
+from .system import AGENTS, MODES
+
+SCHEMA = 1
+EVIDENCE = ("reference", "measured")
+REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product."
+_TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+")
+_CHECK_IDS = {item.id for item in CHECKS}
+
+
+class ResultError(ValueError):
+    pass
+
+
+def build(ctx: Context, findings: dict[str, Finding], *, name: str, components: dict[str, str], validation: str,
+          faults: list[str] | None = None, run_url: str | None = None, started: float | None = None) -> dict:
+    system = ctx.system
+    result = {
+        "schema": SCHEMA,
+        "tool_version": __version__,
+        "evidence": system.evidence,
+        "system": name,
+        "components": dict(sorted(components.items())),
+        "mode": system.mode,
+        "hops": ctx.hops,
+        "validation": validation,
+        "token_lifetime_seconds": system.lifetime,
+        "objective_seconds": ctx.objective,
+        "resolution_seconds": ctx.every,
+        "started_at": datetime.fromtimestamp(system.clock.now() if started is None else started, timezone.utc)
+        .strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_url": run_url,
+        "checks": {name: {"outcome": f.outcome, "detail": f.detail, **({} if f.seconds is None else {"seconds": f.seconds})}
+                   for name, f in findings.items()},
+    }
+    if system.evidence == "reference":
+        result["note"] = REFERENCE_NOTE
+        result["faults"] = sorted(faults or [])
+    validate(result)
+    return result
+
+
+def _is_number(value: object, minimum: float = 0) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= minimum
+
+
+def validate(result: object, source: str = "result") -> dict:
+    """The result itself if it can be trusted to mean what a report would make of it, or ResultError."""
+    def need(good: bool, what: str) -> None:
+        if not good:
+            raise ResultError(f"{source}: {what}")
+    need(isinstance(result, dict), "not a JSON object")
+    need(result.get("schema") == SCHEMA, f"schema {result.get('schema')!r}, expected {SCHEMA}")
+    need(result.get("evidence") in EVIDENCE, f"evidence must be one of {', '.join(EVIDENCE)}")
+    need(result.get("mode") in MODES, f"unknown mode {result.get('mode')!r}")
+    hops = result.get("hops")
+    need(isinstance(hops, int) and not isinstance(hops, bool) and 1 <= hops <= len(AGENTS), f"hops {hops!r}")
+    for key in ("system", "validation", "started_at", "tool_version"):
+        need(isinstance(result.get(key), str) and bool(result[key]), f"{key} is missing")
+    for key in ("token_lifetime_seconds", "objective_seconds", "resolution_seconds"):
+        need(_is_number(result.get(key)), f"{key} is not a number of seconds")
+    components = result.get("components")
+    need(isinstance(components, dict) and bool(components) and all(isinstance(v, str) and v for v in components.values()),
+         "components must name what ran")
+    if result["evidence"] == "reference":
+        need(result.get("note") == REFERENCE_NOTE, "a reference run must carry its note")
+    checks = result.get("checks")
+    need(isinstance(checks, dict) and set(checks) == _CHECK_IDS, "the checks are not the ones this version knows")
+    for name, finding in checks.items():
+        need(isinstance(finding, dict) and finding.get("outcome") in OUTCOMES and isinstance(finding.get("detail"), str)
+             and bool(finding["detail"]), f"{name} has no usable outcome")
+        need("seconds" not in finding or _is_number(finding["seconds"]), f"{name} has an unusable time")
+    need(not _TOKEN.search(json.dumps(result)), "contains something that looks like a token")
+    return result
+
+
+def dump(result: dict) -> str:
+    return json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
+
+
+def save(result: dict, path: Path) -> None:
+    validate(result, str(path))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(dump(result), encoding="utf-8")
+
+
+def load(path: Path) -> dict:
+    try:
+        return validate(json.loads(path.read_text(encoding="utf-8")), str(path))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ResultError(f"{path}: {exc}") from exc
