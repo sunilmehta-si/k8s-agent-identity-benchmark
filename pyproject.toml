@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "k8s-agent-identity-benchmark"
+dynamic = ["version"]
+description = "Does the tool still know who asked, and through which agents? Checks agent identity through a delegation chain on Kubernetes."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "Sunil Mehta" }]
+# The checks run on the standard library alone; PyYAML is only for the tests that read the manifests and workflows.
+dependencies = []
+
+[project.optional-dependencies]
+test = ["PyYAML>=6.0"]
+
+[project.urls]
+Homepage = "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark"
+
+[project.scripts]
+aib = "agent_identity_bench.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "agent_identity_bench.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["agent_identity_bench*"]
