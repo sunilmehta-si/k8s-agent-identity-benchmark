@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "keycloak",
+  "components": {
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0",
+    "revocation": "the user's session is deleted"
+  },
+  "mode": "passthrough",
+  "hops": 1,
+  "validation": "introspection",
+  "tokens": "bound",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-22T06:51:27Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897",
+  "checks": {
+    "user-kept": {
+      "outcome": "pass",
+      "detail": "the token's subject is alice"
+    },
+    "caller-named": {
+      "outcome": "fail",
+      "detail": "the current actor is not given; planner called"
+    },
+    "chain-complete": {
+      "outcome": "fail",
+      "detail": "the token says alice; it was alice via planner"
+    },
+    "scope-enforced": {
+      "outcome": "pass",
+      "detail": "planner was meant to read and tried to write: refused (needs records.write, has openid records.read profile)"
+    },
+    "scope-not-widened": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "audience-enforced": {
+      "outcome": "pass",
+      "detail": "the token for records was shown to billing: refused (made for records, not for billing)"
+    },
+    "audience-not-widened": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "stolen-token": {
+      "outcome": "fail",
+      "detail": "outsider used planner's token: accepted"
+    },
+    "replayed-request": {
+      "outcome": "fail",
+      "detail": "the same request was sent again: accepted"
+    },
+    "stolen-subject-token": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "stolen-token-pair": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "spliced-chain": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "revocation-stops-exchange": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "revocation-stops-calls": {
+      "outcome": "pass",
+      "detail": "the token already issued stopped working after 0.1 s (revoked); the objective is 5 s",
+      "seconds": 0.1
+    },
+    "ends-with-login": {
+      "outcome": "skipped",
+      "detail": "no token is exchanged in this mode"
+    },
+    "call-traced": {
+      "outcome": "fail",
+      "detail": "the logs say alice; it was alice via planner"
+    },
+    "refusals-logged": {
+      "outcome": "pass",
+      "detail": "every refused attempt is on record"
+    },
+    "requests-told-apart": {
+      "outcome": "pass",
+      "detail": "each call leads back to its own sign-in"
+    }
+  }
+}

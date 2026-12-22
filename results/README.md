@@ -1,7 +1,11 @@
 # Results
 
-None yet. A result goes here when the cluster workflow has produced it: the JSON files of one run, each with the link
-to that run, and the report made from them.
+| Run | System | Runs | With one agent | With two agents |
+|---|---|---|---|---|
+| [50993973897](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897), 22 December 2026 | Keycloak 26.8.4 on Kubernetes 1.37.0 | 36, three per configuration | [report](keycloak-26.8.4/1-agents.md) | [report](keycloak-26.8.4/2-agents.md) |
+
+The JSON files beside each report are the run's own, each with the link to it, and the reports are made from them with
+`aib report`. An earlier run with one repeat gave the same outcome on every check and is not committed.
 
 What the in-process reference issuer produces is in [examples/reference](../examples/reference/README.md), and is not
 a result.
