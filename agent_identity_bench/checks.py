@@ -331,28 +331,28 @@ def refusals_logged(ctx: Context) -> Finding:
     system = ctx.system
     journey = ctx.walk()
     legitimate_call(system, journey)
-    calls, events = len(_refused(system.tool_log())), len(_refused(system.issuer_log()))
+    # Counted before and after: two logs, or two events of the same millisecond, have no order to rely on.
+    calls, events = _refused(system.tool_log(), "subject", ctx, journey.user), _refused(system.issuer_log(), "client", ctx, OUTSIDER)
     reply = system.send(system.prepare(journey.caller, OTHER_TOOL, OPEN_ACTION, journey.final))
     if reply.accepted:
         raise Blocked(f"{OTHER_TOOL} accepted a token made for {TOOL}, so there was no refusal to log")
     missing = []
-    logged = _refused(system.tool_log())[calls:]
-    if not any(ctx.name(e["subject"]) == journey.user for e in logged):
+    if _refused(system.tool_log(), "subject", ctx, journey.user) <= calls:
         missing.append(f"the call {OTHER_TOOL} refused")
     if system.mode != "passthrough":
         actor = system.own_token(OUTSIDER) if system.mode == "delegation" else None
         try:
             system.exchange(OUTSIDER, journey.handed, actor, TOOL, [READ])
         except Refused:
-            if not any(ctx.name(e["client"]) == OUTSIDER for e in _refused(system.issuer_log())[events:]):
+            if _refused(system.issuer_log(), "client", ctx, OUTSIDER) <= events:
                 missing.append(f"the exchange {OUTSIDER} was refused")
         else:
             raise Blocked(f"the issuer let {OUTSIDER} exchange the token, so there was no refusal to log")
     return verdict(not missing, f"not on record: {'; '.join(missing)}" if missing else "every refused attempt is on record")
 
 
-def _refused(log: list[dict]) -> list[dict]:
-    return [e for e in log if e.get("outcome", "ok") != "ok" or e.get("status", 200) != 200]
+def _refused(log: list[dict], who: str, ctx: Context, name: str) -> int:
+    return sum((e.get("outcome", "ok") != "ok" or e.get("status", 200) != 200) and ctx.name(e[who]) == name for e in log)
 
 
 @check("requests-told-apart", "audit", "Two requests by one user through the same agents can be told apart")
