@@ -1,8 +1,9 @@
 # What the products do today, from their own source
 
-Read on 22 December 2026, before any code was written. Each statement links to the source it was read from, at a fixed
+Read on 22 December 2026, before anything had run. Each statement links to the source it was read from, at a fixed
 release or commit where there is one. Nothing here was measured: it says what the code and the documents say, and it is
-the list of expectations the first cluster run will confirm or contradict.
+the list of expectations the cluster runs confirm or contradict. What they said about Keycloak is
+[at the end](#what-the-runs-said).
 
 ## RFC 8693, OAuth 2.0 Token Exchange
 
@@ -118,3 +119,15 @@ SPIRE therefore answers "which agent is this", and something else has to answer 
   second. That refusal is a result to record, not a reason to skip the case.
 - Revoking a session, waiting for a token to expire and clearing a gateway cache are three different clocks. The
   revocation checks have to say which one they timed.
+
+## What the runs said
+
+[Three repeats](../results/README.md) against Keycloak 26.8.4, on the day this was read:
+
+- As expected: the second agent is refused, a wider scope and another audience are granted by default, and no log leads
+  from the call back to the user.
+- Not drawn from the source beforehand: a delegated token goes on passing introspection after the user signs out, until
+  it expires. The source has the reason. Every delegation gets a transient session of its own, with the comment "always
+  create a transient session for delegation"
+  ([TokenExchangeDelegationProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/TokenExchangeDelegationProvider.java)),
+  so ending the user's session does not reach it.

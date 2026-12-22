@@ -2,7 +2,7 @@ import re
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import __version__, results
+from agent_identity_bench import __version__, report, results
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -16,23 +16,66 @@ DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/
 WORDS = {18: "eighteen", 19: "nineteen"}
 
 
-class NoResultsTests(unittest.TestCase):
-    """Until a run has been committed, the README says there is none. The day one is, this fails and the README changes."""
+class ResultTests(unittest.TestCase):
+    """What the README says about Keycloak is what the committed runs hold."""
 
-    def test_the_readme_says_there_are_no_product_results_because_there_are_none(self):
-        self.assertEqual([p.name for p in ROOT.glob("results/**/*") if p.is_file()], ["README.md"])
-        self.assertIn("**There are no results for any product here yet.** The cluster workflow is written and has never run.", README.replace("\n> ", " "))
-        self.assertIn("None yet.", (ROOT / "results/README.md").read_text())
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/keycloak-26.8.4"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("*.json"))]
+        cls.section = README.split("## What Keycloak 26.8.4 does")[1].split("\n## ")[0]
 
-    def test_every_committed_run_is_a_reference_run(self):
+    def outcomes(self, check, mode, hops=1, validation="introspection"):
+        return [r["checks"][check] for r in self.runs
+                if (r["mode"], r["hops"], r["validation"]) == (mode, hops, validation)]
+
+    def test_the_runs_are_measured_on_the_release_named_three_per_configuration(self):
+        self.assertEqual({r["evidence"] for r in self.runs}, {"measured"})
+        self.assertEqual({r["components"]["keycloak"] for r in self.runs}, {"26.8.4"})
+        self.assertEqual(len({r["run_url"] for r in self.runs}), 1)
+        self.assertIn(self.runs[0]["run_url"], (ROOT / "results/README.md").read_text())
+        for mode in MODES:
+            for hops in (1, 2):
+                for validation in ("introspection", "offline"):
+                    self.assertEqual(len(self.outcomes("user-kept", mode, hops, validation)), 3)
+        self.assertEqual(len(self.runs), 36)
+
+    def test_the_repeats_agree_on_every_check_and_none_is_an_error(self):
+        for check in CHECKS:
+            for mode in MODES:
+                for hops in (1, 2):
+                    for validation in ("introspection", "offline"):
+                        seen = {f["outcome"] for f in self.outcomes(check.id, mode, hops, validation)}
+                        self.assertEqual(len(seen), 1, (check.id, mode, hops, validation))
+                        self.assertNotIn("error", seen)
+
+    def test_the_table_is_the_runs(self):
+        rows = re.findall(r"^\| `([\w-]+)` \| (\w+) \| (\w+) \| (\w+) \|$", self.section, re.M)
+        self.assertEqual(len(rows), 5)
+        for check, *cells in rows:
+            self.assertEqual(cells, [self.outcomes(check, mode)[0]["outcome"] for mode in ("passthrough", "exchange", "delegation")], check)
+
+    def test_the_claims_below_the_table(self):
+        for check in CHECKS:
+            for finding in self.outcomes(check.id, "delegation", 2):
+                self.assertEqual(finding["outcome"], "unsupported")
+                self.assertIn("Invalid may_act claim in the subject_token", finding["detail"])
+        kept = [f["seconds"] for f in self.outcomes("revocation-stops-calls", "delegation")]
+        self.assertIn(f"{min(kept):g} to {max(kept):g} seconds", self.section)
+        self.assertLessEqual(max(f["seconds"] for f in self.outcomes("revocation-stops-calls", "exchange")), 0.1)
+        self.assertEqual({r["token_lifetime_seconds"] for r in self.runs}, {60})
+        for mode in MODES:
+            for hops in (1, 2):
+                self.assertNotIn("pass", {f["outcome"] for f in self.outcomes("call-traced", mode, hops)})
+
+    def test_the_reports_are_made_from_the_files_beside_them(self):
+        for hops in (1, 2):
+            runs = [r for mode in ("passthrough", "exchange", "delegation") for r in self.runs if (r["mode"], r["hops"]) == (mode, hops)]
+            self.assertEqual((self.dir / f"{hops}-agents.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+    def test_the_examples_are_reference_runs(self):
         runs = [results.load(path) for path in ROOT.glob("examples/**/*.json")]
         self.assertEqual({run["evidence"] for run in runs}, {"reference"})
-
-    def test_what_is_expected_is_not_told_as_measured(self):
-        section = README.split("## What the first run is expected to show")[1].split("\n## ")[0]
-        self.assertIn("not measurements", section)
-        self.assertRegex(README, r"Keycloak 26\.8\.4")
-        self.assertEqual(pinned_version(read_pins()["KEYCLOAK_IMAGE"]), (26, 8, 4))
 
 
 class ClaimTests(unittest.TestCase):

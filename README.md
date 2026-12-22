@@ -4,10 +4,9 @@ A user asks an agent, the agent asks a sub-agent, and the sub-agent calls a tool
 and through which agents?** This project asks that of the software that is supposed to keep it true (Keycloak first, on
 a kind cluster), with eighteen checks that each pass or fail. The agents are scripts: no LLM, no paid API, no GPU.
 
-> **There are no results for any product here yet.** The cluster workflow is written and has never run. What exists is
-> the checks, a small reference issuer that shows each of them can both pass and fail, and everything the first run
-> needs. The tables in [examples/reference](examples/reference/README.md) come from that reference issuer and say
-> nothing about Keycloak, agentgateway or SPIRE.
+> **Keycloak 26.8.4 is measured, and nothing else is yet.** agentgateway and SPIRE run beside it but are not under
+> test. The tables in [examples/reference](examples/reference/README.md) come from a small reference issuer that shows
+> each check can both pass and fail, and say nothing about any product.
 
 ## The five questions
 
@@ -50,16 +49,31 @@ To see whom a token names, without verifying it:
 python3 -m agent_identity_bench inspect token.txt
 ```
 
-## What the first run is expected to show
+## What Keycloak 26.8.4 does
 
-These are expectations from reading the source of the pinned releases, not measurements. [docs/facts.md](docs/facts.md)
-has the links, and the run will confirm or contradict them.
+Every mode ran three times, with tools that ask Keycloak about each token and with tools that check it offline, on 18
+kind clusters. The three repeats agreed on every check. With one agent, and a tool that asks Keycloak about every token:
 
-- Keycloak 26.8.4 delegates to one agent and refuses the second: a token that already names an agent cannot be delegated
-  again. The two-agent runs should end as `unsupported`, in Keycloak's own words.
-- `call-traced` should fail: the exchange event names the client the user's token was issued for, and not the token.
-- By default an exchange may ask for more than the token it presents allows, so `scope-not-widened` and
-  `audience-not-widened` may fail.
+| Check | passthrough | exchange | delegation |
+|---|---|---|---|
+| `caller-named` | fail | fail | pass |
+| `scope-not-widened` | skipped | fail | fail |
+| `stolen-token` | fail | pass | pass |
+| `revocation-stops-calls` | pass | pass | fail |
+| `call-traced` | fail | fail | fail |
+
+- **Only delegation names the agent, and only one agent.** With a second agent Keycloak refuses the exchange (`Invalid
+  may_act claim in the subject_token`), so the two-agent runs end as `unsupported`.
+- **A delegated token outlives the sign-out.** After the user's session ended it worked for 59.3 to 60.2 seconds, its
+  whole 60-second life, although the tool asked Keycloak on every call. A token from a plain exchange stopped within
+  0.1 seconds. Keycloak gives a delegated token a session of its own, on purpose, so short lifetimes are the only limit.
+- **An agent can ask for more than it was given.** This is Keycloak's default, in a realm where every agent may ask for
+  every scope on its own behalf. The `downscope-assertion-grant-enforcer` client policy exists to stop it and was off.
+- **The logs do not lead back to the user in any mode.** After an exchange, Keycloak's event does not say which token
+  the new one came from.
+
+Delegation is a preview feature in this release. All eighteen checks, with one agent and with two, are in
+[results](results/README.md), and what was expected from reading the source is in [docs/facts.md](docs/facts.md).
 
 ## Run it on a cluster
 

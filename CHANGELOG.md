@@ -4,9 +4,10 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
-First stage. Nothing has been measured yet: the cluster workflow has not run.
+First stage, with Keycloak 26.8.4 measured. agentgateway and SPIRE run and are not under test yet.
 
 ### Added
+- Results for Keycloak 26.8.4: every mode, with one agent and with two, three repeats on clusters of their own.
 - Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
   three modes (`passthrough`, `exchange`, `delegation`).
 - An in-process reference issuer with nineteen faults, which shows that every check can pass and can fail.
