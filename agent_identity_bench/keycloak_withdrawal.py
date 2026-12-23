@@ -46,9 +46,10 @@ def _sign_out_everywhere(system: KeycloakSystem, journey: Walk) -> None:
 def _everywhere_same_second(system: KeycloakSystem, journey: Walk) -> Withdrawn:
     """Keycloak does not say when in a second it acted, so this tries until the two times it recorded are the same."""
     for _ in range(TRIES):
-        _let_the_second_pass(system, journey.login)
-        final = system.exchange(journey.caller, journey.handed, actor_token(system, journey.caller), TOOL, [READ]) \
-            if system.mode != "passthrough" else journey.final
+        final = journey.final                       # the user's own token is as new as the sign-in, and cannot be renewed
+        if system.mode != "passthrough":
+            _let_the_second_pass(system, journey.login)
+            final = system.exchange(journey.caller, journey.handed, actor_token(system, journey.caller), TOOL, [READ])
         _sign_out_everywhere(system, journey)
         user = system.admin.get(system.user_path(journey.user))
         if isinstance(user, dict) and user.get("notBefore") == claims_unverified(final)["iat"]:

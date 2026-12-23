@@ -79,6 +79,12 @@ class WithdrawalTests(unittest.TestCase):
     def test_signing_out_everywhere_misses_a_token_of_the_same_second(self):
         self.assertEqual(self.tried("everywhere-same-second"), {"exchange": "withdrawal", "call": "expiry"})
 
+    def test_every_way_can_be_tried_on_every_mode(self):
+        for mode in ("passthrough", "exchange", "delegation"):
+            with self.subTest(mode=mode):
+                found = withdrawal.try_all(Context(Bench(self, mode, own_session=True).system, 1))
+                self.assertEqual({way: end["outcome"] for way, end in found.items()}, dict.fromkeys(withdrawal.WAYS, "timed"), found)
+
     def test_a_same_second_that_is_never_hit_is_no_answer(self):
         bench = Bench(self)
         with mock.patch.object(bench.system.admin, "get", return_value={"notBefore": 0}), self.assertRaisesRegex(SystemFailure, "in 20 tries"):
