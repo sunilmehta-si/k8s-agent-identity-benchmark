@@ -1,5 +1,6 @@
 import re
 import unittest
+from collections import Counter
 from pathlib import Path
 
 from agent_identity_bench import __version__, gateway, report, results
@@ -77,6 +78,32 @@ class ResultTests(unittest.TestCase):
     def test_the_examples_are_reference_runs(self):
         runs = [results.load(path) for path in ROOT.glob("examples/**/*.json")]
         self.assertEqual({run["evidence"] for run in runs}, {"reference"})
+
+
+class DownscopedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/keycloak-26.8.4"
+        cls.before, cls.after = ([results.load(path) for path in sorted(side.glob("*.json"))] for side in (cls.dir, cls.dir / "downscoped"))
+
+    def test_the_runs_are_three_per_configuration_on_a_downscoped_realm(self):
+        self.assertEqual({(r["evidence"], r["realm"], r["components"]["keycloak"], r["validation"]) for r in self.after},
+                         {("measured", "downscoped", "26.8.4", "introspection")})
+        self.assertEqual(Counter((r["mode"], r["hops"]) for r in self.after), {(m, h): 3 for m in ("exchange", "delegation") for h in (1, 2)})
+        self.assertIn(self.after[0]["run_url"], (ROOT / "results/README.md").read_text())
+
+    def test_the_policy_changes_two_checks_and_no_other(self):
+        text = report.comparison(self.before, self.after)
+        titles = {c.title for c in CHECKS if c.id in ("scope-not-widened", "audience-not-widened")}
+        rows = re.findall(r"^\| (\w+, \d agents?), introspection \| (.*?) \| \*\*fail\*\* \| pass \|$", text, re.M)
+        self.assertEqual({title for _, title in rows}, titles)
+        self.assertEqual({where for where, _ in rows}, {"delegation, 1 agent", "exchange, 1 agent", "exchange, 2 agents"})
+        self.assertIn(f"4 configurations on both sides, {len(rows)} checks changed.", text)
+
+    def test_the_reports_are_made_from_the_files_beside_them(self):
+        for hops in (1, 2):
+            runs = [r for mode in ("exchange", "delegation") for r in self.after if (r["mode"], r["hops"]) == (mode, hops)]
+            self.assertEqual((self.dir / f"downscoped/{hops}-agents.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
 class ClaimTests(unittest.TestCase):

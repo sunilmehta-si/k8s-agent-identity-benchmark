@@ -4,6 +4,8 @@
 |---|---|---|---|---|
 | [50993973897](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897), 22 December 2026 | Keycloak 26.8.4 on Kubernetes 1.37.0 | 36, three per configuration | [report](keycloak-26.8.4/1-agents.md) | [report](keycloak-26.8.4/2-agents.md) |
 
+| [51257578197](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51257578197), 23 December 2026 | the same, with the downscoping client policy on | 12, three per configuration | [report](keycloak-26.8.4/downscoped/1-agents.md) | [report](keycloak-26.8.4/downscoped/2-agents.md) |
+
 The JSON files beside each report are the run's own, each with the link to it, and the reports are made from them with
 `aib report`. An earlier run with one repeat gave the same outcome on every check and is not committed.
 
