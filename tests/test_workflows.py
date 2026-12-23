@@ -64,6 +64,19 @@ class ClusterTests(unittest.TestCase):
         report = self.JOBS["report"]["steps"][-2]["run"]
         self.assertIn(f"for mode in {' '.join(MODES)};", report)
 
+    def test_withdrawals_are_tried_wherever_there_is_something_to_exchange(self):
+        job = self.JOBS["withdrawals"]
+        self.assertEqual(set(job["strategy"]["matrix"]["mode"]), set(MODES) - {"passthrough"})
+        self.assertTrue(any(s.get("run", "").startswith("scripts/withdraw.sh") for s in job["steps"]))
+
+    def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
+        parts = set(self.JOBS) - {"report"}
+        options = PARSED["cluster.yml"][True]["workflow_dispatch"]["inputs"]["what"]["options"]       # YAML reads `on` as True
+        self.assertEqual(set(options), parts | {"everything"})
+        for name in parts:
+            self.assertIn(f"""fromJSON('["", "everything", "{name}"]')""", self.JOBS[name]["if"])
+        self.assertEqual(set(self.JOBS["report"]["needs"]), parts - {"pieces"})
+
     def test_the_runner_is_pinned(self):
         self.assertEqual({job["runs-on"] for job in self.JOBS.values()}, {"ubuntu-24.04"})
 

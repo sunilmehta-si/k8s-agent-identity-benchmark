@@ -5,7 +5,7 @@ MODE ?= delegation
 HOPS ?= 1
 VALIDATION ?= introspection
 
-.PHONY: test reference cluster versions clean
+.PHONY: test reference cluster withdrawals versions clean
 
 test:  ## run the unit tests
 	$(PY) -W error::SyntaxWarning -m unittest discover -s tests -t .
@@ -18,6 +18,9 @@ cluster:  ## run the checks against Keycloak on a local kind cluster (context ki
 	scripts/keycloak-up.sh
 	scripts/tools-up.sh $(VALIDATION)
 	scripts/run.sh $(MODE) $(HOPS) $(VALIDATION) runs
+
+withdrawals:  ## on the cluster `make cluster` left: withdraw a request in every way, and time what goes on working
+	scripts/withdraw.sh $(MODE) $(VALIDATION) runs
 
 versions:  ## which pins in deploy/versions.env have a newer release upstream, and from when it can be taken
 	$(PY) -m agent_identity_bench versions
