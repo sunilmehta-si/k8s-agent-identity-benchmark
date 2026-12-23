@@ -9,8 +9,10 @@ from pathlib import Path
 
 import yaml
 
-from agent_identity_bench import keycloak
+from agent_identity_bench import keycloak, results, withdrawal
+from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
+from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.versions import read_pins
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -175,7 +177,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_no_script_acts_on_another_cluster(self):
         self.command("kubectl", 'if [ "$1 $2" = "config current-context" ]; then echo production; else exit 97; fi')
-        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "gateway.sh", "spire.sh", "diagnose.sh"):
+        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "spire.sh", "diagnose.sh"):
             with self.subTest(script=name):
                 done, calls = self.run_script(name, "delegation", 1, "introspection", self.tmp)
                 self.assertEqual((done.returncode, calls), (1, ["kubectl config current-context"]), done.stderr)
@@ -247,10 +249,11 @@ case "$*" in
   *"logs job/checks") cat "$LOG" ;;
 esac'''
 
-    def measured(self, conditions, log, validation="introspection"):
+    def measured(self, conditions, log, validation="introspection", script=None):
         self.command("kubectl", self.KUBECTL)
         (self.tmp / "log").write_text(log)
-        return self.run_script("run.sh", "delegation", 1, validation, self.tmp / "out", 2, CONDITIONS=conditions, LOG=str(self.tmp / "log"),
+        script = script or ("run.sh", "delegation", 1, validation, self.tmp / "out", 2)
+        return self.run_script(*script, CONDITIONS=conditions, LOG=str(self.tmp / "log"),
                                MANIFEST=str(self.tmp / "manifest"), GITHUB_RUN_ID="7", GITHUB_SERVER_URL="https://ci.invalid", GITHUB_REPOSITORY="o/r")
 
     def test_a_run_becomes_one_result_file(self):
@@ -264,6 +267,17 @@ esac'''
         self.assertEqual(dict(args.component), {"keycloak": "26.8.4", "kubernetes": "v1.37.0"})
         self.assertEqual(args.run_url, "https://ci.invalid/o/r/actions/runs/7")
         self.assertEqual(str(args.output), "-")
+
+    def test_a_withdrawal_run_is_one_file_with_one_agent(self):
+        system = ReferenceSystem("exchange", lifetime=30)
+        ctx = Context(system, 1)
+        log = results.dump(results.build_withdrawals(ctx, withdrawal.try_all(ctx, ["sign-out"]), name="reference", validation="introspection",
+                                                     components=system.components()))
+        done, _ = self.measured("Complete", log, script=("withdraw.sh", "exchange", "introspection", self.tmp / "out", 3))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([p.name for p in (self.tmp / "out").iterdir()], ["withdrawals-exchange-introspection-r3.json"])
+        args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+        self.assertEqual((args.step, args.mode, args.hops, args.way), ("withdraw", "exchange", 1, None))
 
     def test_a_failed_run_leaves_no_result_and_shows_what_was_said(self):
         done, _ = self.measured("FailureTarget Failed", "aib: http://keycloak: refused\n")
