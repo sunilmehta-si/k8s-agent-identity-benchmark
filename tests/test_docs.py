@@ -106,6 +106,31 @@ class DownscopedTests(unittest.TestCase):
             self.assertEqual((self.dir / f"downscoped/{hops}-agents.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
+class GatewayResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/agentgateway-1.8.1"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("*.json"))]
+
+    def found(self, check, cache):
+        return [r["checks"][check] for r in self.runs if r["cache"] == cache]
+
+    def test_the_runs_are_three_per_setting_on_the_release_named(self):
+        self.assertEqual(Counter(r["cache"] for r in self.runs), {"on": 3, "off": 3})
+        self.assertEqual({(r["evidence"], r["components"]["agentgateway"], r["components"]["keycloak"], r["validation"], r["token_lifetime_seconds"])
+                          for r in self.runs}, {("measured", "v1.8.1", "26.8.4", "introspection", 60)})
+        self.assertIn(self.runs[0]["run_url"], (ROOT / "results/README.md").read_text())
+
+    def test_the_repeats_agree_and_only_these_fail(self):
+        for cache, failed in (("on", {"stolen-pair", "withdrawal-stops-calls", "each-call-exchanged"}), ("off", {"stolen-pair"})):
+            for item in gateway.CHECKS:
+                self.assertEqual({f["outcome"] for f in self.found(item.id, cache)}, {"fail" if item.id in failed else "pass"}, (item.id, cache))
+
+    def test_the_report_is_made_from_the_files_beside_it(self):
+        runs = sorted(self.runs, key=lambda r: r["cache"])
+        self.assertEqual((self.dir / "gateway.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
 class ClaimTests(unittest.TestCase):
     def test_the_questions_and_checks_are_the_ones_that_run(self):
         rows = dict(re.findall(r"^\| ([^|]*\?) \| ([^|]*) \|$", README, re.M))
