@@ -17,6 +17,7 @@ WAYS = {
     "nothing": "nothing is withdrawn: the control",
     "sign-out": "the user's session is ended",
     "sign-out-everywhere": "an administrator ends all of the user's sessions",
+    "everywhere-same-second": "the same, in the second in which the token was issued",
     "consent": "the user takes back the consent given to the portal",
     "login-token": "the portal revokes the token the sign-in gave it (RFC 7009)",
     "tool-token": "the agent revokes the token it shows the tool (RFC 7009)",

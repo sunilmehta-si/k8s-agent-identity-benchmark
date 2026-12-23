@@ -261,7 +261,8 @@ class Handler(BaseHTTPRequestHandler):
             key, names = ("username", server.users) if "/users/" in path else ("clientId", server.clients)
             wanted = path.rpartition("/")[2]
             name = next(n for n in names if identifier(n) == wanted)
-            return self.answer(200, {"id": wanted, key: name, "enabled": not {name, wanted} & server.issuer.disabled})
+            return self.answer(200, {"id": wanted, key: name, "enabled": not {name, wanted} & server.issuer.disabled,
+                                     "notBefore": server.issuer.not_before.get(wanted, 0)})
         if path.endswith("/users"):
             return self.answer(200, [{"id": identifier(n), "username": n} for n in server.users])
         if path.endswith("/service-account-user"):

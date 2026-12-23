@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from agent_identity_bench import keycloak_withdrawal, withdrawal
 from agent_identity_bench.checks import Context
@@ -74,6 +75,14 @@ class WithdrawalTests(unittest.TestCase):
         bench.system.revoke_token(journey.login)
         with self.assertRaisesRegex(SystemFailure, "answered 200 to portal: .*Invalid token"):
             bench.system.revoke_token(journey.login)
+
+    def test_signing_out_everywhere_misses_a_token_of_the_same_second(self):
+        self.assertEqual(self.tried("everywhere-same-second"), {"exchange": "withdrawal", "call": "expiry"})
+
+    def test_a_same_second_that_is_never_hit_is_no_answer(self):
+        bench = Bench(self)
+        with mock.patch.object(bench.system.admin, "get", return_value={"notBefore": 0}), self.assertRaisesRegex(SystemFailure, "in 20 tries"):
+            bench.system.withdraw("everywhere-same-second", Context(bench.system, 1).walk())
 
     def test_a_withdrawal_waits_for_the_next_second(self):
         bench = Bench(self)

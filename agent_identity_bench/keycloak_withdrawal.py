@@ -4,20 +4,24 @@ What each is expected to reach, and where in the source that comes from, is in d
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from .jose import claims_unverified
-from .scenario import Walk
-from .system import Refused, Withdrawn
+from .scenario import READ, Walk, actor_token, walk
+from .system import TOOL, Refused, SystemFailure, Withdrawn
 
 if TYPE_CHECKING:
     from .keycloak import KeycloakSystem
+
+TRIES = 20
 
 
 def withdraw(system: KeycloakSystem, way: str, journey: Walk) -> Withdrawn:
     if way not in _WAYS:
         raise Refused("unsupported_way", f"Keycloak cannot withdraw by {way}")
-    _let_the_second_pass(system, journey.final)
+    if way != "everywhere-same-second":
+        _let_the_second_pass(system, journey.final)
     return _WAYS[way](system, journey) or Withdrawn(journey)
 
 
@@ -37,6 +41,20 @@ def _sign_out(system: KeycloakSystem, journey: Walk) -> None:
 
 def _sign_out_everywhere(system: KeycloakSystem, journey: Walk) -> None:
     system.admin.send("POST", f"{system.user_path(journey.user)}/logout")
+
+
+def _everywhere_same_second(system: KeycloakSystem, journey: Walk) -> Withdrawn:
+    """Keycloak does not say when in a second it acted, so this tries until the two times it recorded are the same."""
+    for _ in range(TRIES):
+        _let_the_second_pass(system, journey.login)
+        final = system.exchange(journey.caller, journey.handed, actor_token(system, journey.caller), TOOL, [READ]) \
+            if system.mode != "passthrough" else journey.final
+        _sign_out_everywhere(system, journey)
+        user = system.admin.get(system.user_path(journey.user))
+        if isinstance(user, dict) and user.get("notBefore") == claims_unverified(final)["iat"]:
+            return Withdrawn(replace(journey, final=final))
+        journey = walk(system, len(journey.agents), journey.user)
+    raise SystemFailure(f"in {TRIES} tries no token was issued in the second of the sign-out")
 
 
 def _consent(system: KeycloakSystem, journey: Walk) -> None:
@@ -77,6 +95,7 @@ _WAYS = {
     "nothing": _nothing,
     "sign-out": _sign_out,
     "sign-out-everywhere": _sign_out_everywhere,
+    "everywhere-same-second": _everywhere_same_second,
     "consent": _consent,
     "login-token": _login_token,
     "tool-token": _tool_token,
