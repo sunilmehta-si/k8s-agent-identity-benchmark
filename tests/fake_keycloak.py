@@ -41,7 +41,7 @@ class FakeIssuer(Issuer):
 class FakeKeycloak(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, clock=None, single_hop=True, link_events=False, own_session=False):
+    def __init__(self, clock=None, single_hop=True, link_events=False, own_session=False, faults=()):
         self.clock = clock or SimulatedClock()
         self.single_hop, self.link_events, self.own_session = single_hop, link_events, own_session
         self.created = []                           # (path, body) of every admin POST, in order
@@ -51,7 +51,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.sign_in_fields = []
         super().__init__(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
-        self.issuer = FakeIssuer(key("issuer"), self.clock, 60, url=f"{self.url}/realms/aib",
+        self.issuer = FakeIssuer(key("issuer"), self.clock, 60, frozenset(faults), url=f"{self.url}/realms/aib",
                              ids={name: identifier(f"service-account-{name}") for name in (*AGENTS, "outsider")})
         self.issuer.not_before, self.issuer.revoked, self.issuer.disabled = {}, set(), set()
 
