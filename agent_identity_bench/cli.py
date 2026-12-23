@@ -10,14 +10,14 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import __version__, keycloak, report, results, versions, withdrawal
+from . import __version__, gateway, keycloak, report, results, versions, withdrawal
 from .chain import ChainError, actors, describe
-from .checks import CHECKS, QUESTIONS, Context, run_all
+from .checks import CHECKS, QUESTIONS, Check, Context, run_all
 from .clock import RealClock
 from .jose import TokenError, split
 from .reference import FAULTS, ReferenceSystem
 from .server import ToolServer, remote_tool
-from .system import AGENTS, MODES, OTHER_TOOL, TOOL, USERS, SystemFailure
+from .system import AGENTS, MODES, OTHER_TOOL, TOOL, SystemFailure
 
 
 VALIDATIONS = ("introspection", "offline")
@@ -126,9 +126,14 @@ def _versions(args: argparse.Namespace) -> int:
 
 
 def _keycloak_gateway(args: argparse.Namespace) -> int:
-    seen = keycloak.through_gateway(_admin(args), args.gateway.rstrip("/"), _secrets(args.secrets))
-    print(f"through the gateway the tool saw: {describe(seen['subject'], seen['actors'])}")
-    return 0 if (seen["subject"], seen["actors"]) == (USERS[0], [AGENTS[0]]) else 1
+    admin = _admin(args)
+    system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/")}, _secrets(args.secrets), admin, mode="delegation",
+                                     lifetime=int(args.lifetime), sender_constrained=False, downscoped=admin.is_downscoped())
+    ctx = gateway.Behind(system, 1, args.objective, args.every, gateway=args.gateway.rstrip("/"))
+    about = {**_about(args, ctx), "tokens": "bearer"}       # the tokens the gateway hands on are bound to no key
+    result = results.build_gateway(ctx, gateway.run_all(ctx), cache=args.cache, components=dict(args.component), **about)
+    _finish(result, args.output, gateway.CHECKS)
+    return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
 
 
 def _tool(args: argparse.Namespace) -> int:
@@ -152,7 +157,7 @@ def _tool(args: argparse.Namespace) -> int:
     return 0
 
 
-def _finish(result: dict, output: Path | None) -> None:
+def _finish(result: dict, output: Path | None, asked: list[Check] = CHECKS) -> None:
     """The file if one was asked for, and a summary a person can read; with `-`, the JSON alone."""
     if str(output) == "-":                          # a cluster Job has only its log to hand a result over in
         print(results.dump(result), end="")
@@ -163,7 +168,7 @@ def _finish(result: dict, output: Path | None) -> None:
         print(results.REFERENCE_NOTE)
     for question, text in QUESTIONS.items():
         print(f"\n{text}")
-        for item in CHECKS:
+        for item in asked:
             if item.question == question:
                 finding = result["checks"][item.id]
                 print(f"  {finding['outcome']:<11} {item.id}: {finding['detail']}")
@@ -227,6 +232,9 @@ def parser() -> argparse.ArgumentParser:
         run.add_argument("--mode", choices=MODES, default="delegation", help="how the request is passed on (default: %(default)s)")
         run.add_argument("--hops", type=int, choices=range(1, len(AGENTS) + 1), default=2,
                          help="agents in the chain (default: %(default)s)")
+        add_timing_options(run)
+
+    def add_timing_options(run: argparse.ArgumentParser) -> None:
         run.add_argument("--objective", type=seconds, default=5, help="seconds a revocation may take (default: %(default)s)")
         run.add_argument("--every", type=seconds, default=1, help="seconds between two attempts (default: %(default)s)")
         run.add_argument("--run-url", help="the CI run this came from")
@@ -244,23 +252,27 @@ def parser() -> argparse.ArgumentParser:
     steps.add_parser("secrets", help="print random secrets for one run").set_defaults(func=_keycloak_secrets)
     setup, measure = steps.add_parser("setup", help="create the realm"), steps.add_parser("run", help="run the checks")
     withdraw = steps.add_parser("withdraw", help="withdraw a request in every way there is, and time what goes on working")
-    gateway = steps.add_parser("gateway", help="one call through a gateway that does the exchange")
-    for step in (setup, measure, withdraw, gateway):
+    through = steps.add_parser("gateway", help="ask a gateway that makes the exchange itself")
+    for step in (setup, measure, withdraw, through):
         step.add_argument("--url", required=True, help="Keycloak's address, the same for everything that talks to it")
         step.add_argument("--admin", default="admin", help="administrator; the password is read from AIB_ADMIN_PASSWORD")
         step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
-    for step in (setup, measure, withdraw):
+    for step in (setup, measure, withdraw, through):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
     setup.add_argument("--downscope", action="store_true", help="have the realm refuse an exchange for more than the subject token has")
     setup.set_defaults(func=_keycloak_setup)
-    gateway.add_argument("--gateway", required=True, help="the gateway's address")
-    gateway.set_defaults(func=_keycloak_gateway)
+    through.add_argument("--gateway", required=True, help="the gateway's address")
+    through.add_argument("--records", required=True, help="address of the records tool behind it, for its log")
+    through.add_argument("--cache", choices=results.CACHE, required=True, help="whether the gateway was told to remember exchanged tokens")
+    through.set_defaults(func=_keycloak_gateway, bearer=True)
+    add_timing_options(through)
     for step in (measure, withdraw):
         add_run_options(step)
         step.add_argument("--records", required=True, help="address of the records tool")
         step.add_argument("--billing", required=True, help="address of the billing tool")
-        step.add_argument("--validation", choices=VALIDATIONS, required=True, help="how the tools were started")
         step.add_argument("--bearer", action="store_true", help="ask for plain bearer tokens, not ones bound to the agent's key")
+    for step in (measure, withdraw, through):
+        step.add_argument("--validation", choices=VALIDATIONS, required=True, help="how the tools were started")
         step.add_argument("--name", default="keycloak")
         step.add_argument("--component", type=component, action="append", required=True, metavar="NAME=RELEASE",
                           help="what ran, for the result; may be repeated")

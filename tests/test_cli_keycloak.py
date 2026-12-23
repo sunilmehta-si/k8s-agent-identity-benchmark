@@ -114,18 +114,22 @@ class KeycloakCommandTests(unittest.TestCase):
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
         server.kc = self.url
-        return aib("keycloak", "gateway", "--url", self.url, "--secrets", self.secrets, "--gateway", serve(self, server)), seen
+        out = self.tmp / "gateway.json"
+        done = aib("keycloak", "gateway", "--url", self.url, "--secrets", self.secrets, "--gateway", serve(self, server), "--records", records,
+                   "--cache", "off", "--validation", "introspection", "--lifetime", 3, "--every", 0.2, "--component", "keycloak=stand-in", "-o", out)
+        return done, seen, results.load(out)
 
-    def test_the_gateway_command_says_whom_the_tool_saw(self):
-        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[0], 0)
-        (code, out, err), seen = self.through_a_gateway("delegation")
-        self.assertEqual((code, out, seen["path"]), (0, "through the gateway the tool saw: alice via planner\n", "/read"), err)
+    def test_a_gateway_is_asked_and_its_answers_kept(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
+        (code, out, err), seen, result = self.through_a_gateway("delegation")
+        self.assertEqual((code, err, seen["path"]), (0, "", "/read"), out)
+        self.assertEqual((result["kind"], result["cache"], result["tokens"]), ("gateway", "off", "bearer"))
+        self.assertIn("  pass        names-kept: the tool saw alice via planner\n", out)
 
-    def test_a_gateway_that_loses_the_agent_is_an_error(self):
-        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[0], 0)
-        (code, _, err), _ = self.through_a_gateway("exchange")
-        self.assertEqual(code, 2)
-        self.assertIn("answered 401", err)
+    def test_a_gateway_nothing_gets_through_has_no_answers(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
+        _, _, result = self.through_a_gateway("exchange")
+        self.assertEqual({f["outcome"] for f in result["checks"].values()}, {"unsupported"})
 
     def test_what_is_missing_is_named_before_anything_is_sent(self):
         with mock.patch.dict(os.environ, {"AIB_ADMIN_PASSWORD": ""}):

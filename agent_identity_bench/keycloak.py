@@ -370,21 +370,6 @@ class KeycloakSystem:
         return [_event(raw) for raw in sorted(reversed(listed), key=lambda e: e.get("time", 0))]
 
 
-def through_gateway(admin: Admin, gateway: str, secret: dict[str, str]) -> dict:
-    """One call to the records tool through a gateway that makes the exchange itself, and whom the tool then saw."""
-    system = KeycloakSystem(admin.base, {TOOL: gateway}, secret, admin, mode="delegation", lifetime=0, sender_constrained=False,
-                            clock=admin.clock)
-    login = system.login(USERS[0], AGENTS[0], [scope_for(TOOL, "read")], True)
-    answer = web.request("POST", f"{gateway}/read", headers={"Authorization": f"Bearer {login}",
-                                                             "X-Actor-Token": system.own_token(AGENTS[0])})
-    document = answer.json()
-    entry = document.get("entry") if isinstance(document, dict) else None
-    if answer.status != 200 or not isinstance(entry, dict):
-        raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
-    return {"subject": system.names.get(entry["subject"], entry["subject"]),
-            "actors": [system.names.get(actor, actor) for actor in entry["actors"]]}
-
-
 def _event(raw: dict) -> dict:
     kind, details = str(raw.get("type")), raw.get("details") or {}
     failed = kind.endswith("_ERROR")
