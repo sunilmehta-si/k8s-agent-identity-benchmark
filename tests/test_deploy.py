@@ -312,6 +312,17 @@ esac'''
         self.assertIn("the tools do not run with offline", done.stderr)
 
 
+class MakefileTests(unittest.TestCase):
+    def commands(self, *arguments):
+        return subprocess.run(["make", "--dry-run", *arguments], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+
+    def test_a_target_runs_the_script_with_what_it_was_given(self):
+        self.assertIn("scripts/keycloak-up.sh 60 ", self.commands("cluster"))
+        self.assertIn("scripts/keycloak-up.sh 60 downscoped", self.commands("cluster", "REALM=downscoped"))
+        self.assertEqual(self.commands("withdrawals", "MODE=exchange"), ["scripts/withdraw.sh exchange introspection runs"])
+        self.assertEqual(self.commands("gateway", "CACHE=off"), ["scripts/gateway.sh off introspection runs"])
+
+
 class IgnoreTests(unittest.TestCase):
     def test_what_the_runs_write_is_neither_committed_nor_built_in(self):
         for name in (".gitignore", ".dockerignore"):

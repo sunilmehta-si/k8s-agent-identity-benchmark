@@ -4,8 +4,11 @@ PY ?= python3
 MODE ?= delegation
 HOPS ?= 1
 VALIDATION ?= introspection
+# REALM: empty for a realm as Keycloak sets it up, or downscoped. CACHE: whether the gateway remembers tokens, on or off.
+REALM ?=
+CACHE ?= on
 
-.PHONY: test reference cluster withdrawals versions clean
+.PHONY: test reference cluster withdrawals gateway versions clean
 
 test:  ## run the unit tests
 	$(PY) -W error::SyntaxWarning -m unittest discover -s tests -t .
@@ -15,12 +18,15 @@ reference:  ## run the checks against the in-process reference issuer; no cluste
 
 cluster:  ## run the checks against Keycloak on a local kind cluster (context kind-aib only); results in runs/
 	scripts/cluster-up.sh
-	scripts/keycloak-up.sh
+	scripts/keycloak-up.sh 60 $(REALM)
 	scripts/tools-up.sh $(VALIDATION)
 	scripts/run.sh $(MODE) $(HOPS) $(VALIDATION) runs
 
 withdrawals:  ## on the cluster `make cluster` left: withdraw a request in every way, and time what goes on working
 	scripts/withdraw.sh $(MODE) $(VALIDATION) runs
+
+gateway:  ## on the same cluster: ask agentgateway the same questions, CACHE=on or CACHE=off
+	scripts/gateway.sh $(CACHE) $(VALIDATION) runs
 
 versions:  ## which pins in deploy/versions.env have a newer release upstream, and from when it can be taken
 	$(PY) -m agent_identity_bench versions
