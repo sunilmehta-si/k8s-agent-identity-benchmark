@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, withdrawal
+from . import __version__, gateway, withdrawal
 from .checks import CHECKS, OUTCOMES, Context, Finding
 from .system import AGENTS, MODES
 
@@ -18,7 +18,9 @@ REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the ch
 _TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+")
 _CHECK_IDS = {item.id for item in CHECKS}
 # What was asked. A file without a kind is from before there were others, and holds the eighteen checks.
-CHECKS_KIND, WITHDRAWALS_KIND = "checks", "withdrawals"
+CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND = "checks", "withdrawals", "gateway"
+_GATEWAY_IDS = {item.id for item in gateway.CHECKS}
+CACHE = ("on", "off")                               # whether the gateway remembers the tokens it exchanged
 
 
 class ResultError(ValueError):
@@ -68,6 +70,10 @@ def build(ctx: Context, findings: dict[str, Finding], **run) -> dict:
 
 def build_withdrawals(ctx: Context, found: dict[str, dict], **run) -> dict:
     return build_any(ctx, {"kind": WITHDRAWALS_KIND, "ways": found}, **run)
+
+
+def build_gateway(ctx: Context, findings: dict[str, Finding], *, cache: str, **run) -> dict:
+    return build_any(ctx, {"kind": GATEWAY_KIND, "cache": cache, "checks": as_json(findings)}, **run)
 
 
 def kind(result: dict) -> str:
@@ -135,6 +141,9 @@ def validate(result: object, source: str = "result") -> dict:
     _validate_run(result, source)
     if kind(result) == WITHDRAWALS_KIND:
         _validate_ways(result, source)
+    elif kind(result) == GATEWAY_KIND:
+        _need(result.get("cache") in CACHE, source, f"cache must be one of {', '.join(CACHE)}")
+        _validate_checks(result, source, _GATEWAY_IDS)
     else:
         _need(kind(result) == CHECKS_KIND, source, f"unknown kind {kind(result)!r}")
         _validate_checks(result, source, _CHECK_IDS)

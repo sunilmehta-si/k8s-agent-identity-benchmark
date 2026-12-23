@@ -1,11 +1,12 @@
 import unittest
 
-from agent_identity_bench import checks, gateway
+from agent_identity_bench import checks, gateway, report, results
 from agent_identity_bench.jose import claims_unverified
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.system import SystemFailure
-from tests.fake_gateway import behind
+from tests.fake_gateway import FakeGateway, behind
 from tests.keys import key
+from tests.test_results import reference_result
 from tests.test_server import StubIssuer, serve
 
 
@@ -54,3 +55,35 @@ class GatewayTests(unittest.TestCase):
     def test_the_questions_are_the_ones_the_checks_ask(self):
         self.assertEqual({item.question for item in gateway.CHECKS}, set(checks.QUESTIONS))
         self.assertEqual(len({item.id for item in gateway.CHECKS}), len(gateway.CHECKS))
+
+
+class GatewayResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.results = {}
+        for cache in results.CACHE:
+            system = ReferenceSystem("delegation", ["tool-checks-offline"], lifetime=30, keys=key)
+            server = FakeGateway(system, cache == "on")
+            case = unittest.TestCase()
+            ctx = gateway.Behind(system, 1, gateway=serve(case, server))
+            cls.addClassCleanup(case.doCleanups)
+            cls.results[cache] = results.build_gateway(ctx, gateway.run_all(ctx), cache=cache, name="reference", components=system.components(),
+                                                       validation="offline", faults=["tool-checks-offline"])
+
+    def test_the_two_settings_stand_side_by_side(self):
+        text = report.markdown(list(self.results.values()))
+        self.assertIn("reference, delegation, 1 agent, offline, cache on, fault: tool-checks-offline |", text)
+        self.assertIn("| After the user signs out, the agent gets no further through the gateway | **fail (15 s)** | pass (0 s) |", text)
+        self.assertIn("- `each-call-exchanged` fail: two calls, 1 exchange on record", text)
+
+    def test_the_file_has_to_say_which_setting_it_was_and_answer_every_question(self):
+        good = self.results["on"]
+        for why, broken in (("cache must be one of on, off", {**good, "cache": "maybe"}),
+                            ("not the ones this version knows", {**good, "checks": {}}),
+                            ("not the ones this version knows", {**good, "kind": "checks"})):
+            with self.subTest(why), self.assertRaisesRegex(results.ResultError, why):
+                results.validate(broken)
+
+    def test_it_is_not_put_in_a_table_with_the_checks(self):
+        with self.assertRaisesRegex(results.ResultError, "different things: checks and gateway"):
+            report.markdown([self.results["on"], reference_result()])

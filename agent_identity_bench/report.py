@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from statistics import median
 
-from .checks import CHECKS, QUESTIONS
-from .results import REFERENCE_NOTE, WITHDRAWALS_KIND, ResultError, kind
+from . import gateway
+from .checks import CHECKS, QUESTIONS, Check
+from .results import CHECKS_KIND, GATEWAY_KIND, REFERENCE_NOTE, WITHDRAWALS_KIND, ResultError, kind
 from .withdrawal import PROBES, WAYS
 
 # Runs that share all of these are repeats of one configuration, and get one column.
@@ -23,7 +24,7 @@ def _group(results: list[dict]) -> dict[tuple, list[dict]]:
             raise ResultError(f"these runs are not comparable: {key} is {' and '.join(sorted(map(str, values)))}")
     groups: dict[tuple, list[dict]] = {}
     for result in results:
-        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), tuple(result.get("faults", [])),), []).append(result)
+        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("cache"), tuple(result.get("faults", [])),), []).append(result)
     for group in groups.values():
         if len({tuple(r["components"].items()) for r in group}) > 1:
             raise ResultError(f"repeats of {group[0]['system']} ran different releases")
@@ -67,7 +68,7 @@ def comparison(before: list[dict], after: list[dict]) -> str:
     """The checks that came out differently, for the configurations both sides have. A changed time alone is not listed."""
     old, new = ({(r["system"], r["mode"], r["hops"], r["validation"], r["tokens"]): group for group in _group(side).values() for r in group[:1]}
                 for side in (before, after))
-    if WITHDRAWALS_KIND in {kind(r) for r in before + after}:
+    if {kind(r) for r in before + after} != {CHECKS_KIND}:
         raise ResultError("only runs of the checks can be compared")
     _group([group[0] for group in (*old.values(), *new.values())])          # the two sides have to be comparable as well
     if not (shared := [key for key in old if key in new]):
@@ -89,6 +90,8 @@ def _title(result: dict) -> str:
         name += f", {result['validation']}"
     if result["tokens"] != "bound":
         name += f", {result['tokens']} tokens"
+    if "cache" in result:
+        name += f", cache {result['cache']}"
     if "realm" in result:
         name += f", {result['realm']} realm"
     return name + (f", fault: {', '.join(result['faults'])}" if result.get("faults") else "")
@@ -96,7 +99,8 @@ def _title(result: dict) -> str:
 
 def markdown(results: list[dict]) -> str:
     groups = _group(results)
-    asked = _withdrawals(groups) if kind(results[0]) == WITHDRAWALS_KIND else _checks(groups)
+    asked = _withdrawals(groups) if kind(results[0]) == WITHDRAWALS_KIND \
+        else _checks(groups, gateway.CHECKS if kind(results[0]) == GATEWAY_KIND else CHECKS)
     return "\n".join([*_head(results, groups), *asked, *_what_ran(groups)]) + "\n"
 
 
@@ -126,17 +130,17 @@ def _withdrawals(groups: dict[tuple, list[dict]]) -> list[str]:
     return lines
 
 
-def _checks(groups: dict[tuple, list[dict]]) -> list[str]:
+def _checks(groups: dict[tuple, list[dict]], asked: list[Check]) -> list[str]:
     lines = []
     for question, text in QUESTIONS.items():
         lines += [f"## {text}", "", "| Check | " + " | ".join(_title(g[0]) for g in groups.values()) + " |",
                   "|---|" + "---|" * len(groups)]
-        for item in CHECKS:
+        for item in asked:
             if item.question == question:
                 cells = (cell([r["checks"][item.id] for r in group]) for group in groups.values())
                 lines.append(f"| {item.title} | " + " | ".join(cells) + " |")
         lines.append("")
-    return lines + _reasons(groups)
+    return lines + _reasons(groups, asked)
 
 
 def _what_ran(groups: dict[tuple, list[dict]]) -> list[str]:
@@ -149,12 +153,12 @@ def _what_ran(groups: dict[tuple, list[dict]]) -> list[str]:
     return lines
 
 
-def _reasons(groups: dict[tuple, list[dict]]) -> list[str]:
+def _reasons(groups: dict[tuple, list[dict]], asked: list[Check]) -> list[str]:
     """Why each check that did not pass did not, in the system's own words, once per distinct reason."""
     lines = []
     for group in groups.values():
         found: dict[str, str] = {}
-        for item in CHECKS:
+        for item in asked:
             for result in group:
                 finding = result["checks"][item.id]
                 if finding["outcome"] not in ("pass", "skipped"):
