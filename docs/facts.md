@@ -76,6 +76,12 @@ Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/rel
   server gives no lifetime, 300 seconds stand in for it
   ([cache.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/cache.rs)).
   So a revocation that the server applies to new exchanges is not seen behind the gateway until the entry runs out.
+- The cache is on unless `cache: {maxEntries: 0}` turns it off, and then every call is an exchange
+  ([oauth/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/mod.rs)).
+- The gateway answers 400 when the server refuses an exchange or the request brings no actor token, and 5xx when the
+  server could not be asked
+  ([transport.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/transport.rs)).
+  A refusal and an outage can therefore be told apart.
 
 ## SPIRE
 
