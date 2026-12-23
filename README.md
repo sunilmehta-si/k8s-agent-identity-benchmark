@@ -2,7 +2,8 @@
 
 A user asks an agent, the agent asks a sub-agent, and the sub-agent calls a tool. **Does the tool still know who asked,
 and through which agents?** This project asks that of the software that is supposed to keep it true (Keycloak first, on
-a kind cluster), with eighteen checks that each pass or fail. The agents are scripts: no LLM, no paid API, no GPU.
+a kind cluster), with eighteen checks that each pass or fail, and times what stops a
+request that was taken back. The agents are scripts: no LLM, no paid API, no GPU.
 
 > **Keycloak 26.8.4 is measured, and agentgateway v1.8.1 in front of it.** SPIRE runs beside them and is not under
 > test. The tables in [examples/reference](examples/reference/README.md) come from a small reference issuer that shows
