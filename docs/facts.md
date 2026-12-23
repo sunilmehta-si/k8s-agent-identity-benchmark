@@ -72,7 +72,8 @@ Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/rel
   the source says it is not a trust boundary
   ([oauth/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/mod.rs)).
 - Exchanged tokens are cached, keyed by a digest of the subject token, the actor token and the extra parameters. An
-  entry lives until 15 seconds before the token expires, or for 300 seconds when the server gives no lifetime
+  entry lives until 15 seconds before the exchanged token or the subject token expires, whichever is first. Where the
+  server gives no lifetime, 300 seconds stand in for it
   ([cache.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/cache.rs)).
   So a revocation that the server applies to new exchanges is not seen behind the gateway until the entry runs out.
 
