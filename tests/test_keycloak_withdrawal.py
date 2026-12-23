@@ -23,6 +23,11 @@ class WithdrawalTests(unittest.TestCase):
     def test_signing_out_ends_a_plainly_exchanged_one(self):
         self.assertEqual(self.tried("sign-out", "exchange"), {"exchange": "withdrawal", "call": "withdrawal"})
 
+    def test_signing_out_everywhere_ends_both(self):
+        for mode in ("delegation", "exchange"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.tried("sign-out-everywhere", mode), {"exchange": "withdrawal", "call": "withdrawal"})
+
     def test_a_withdrawal_waits_for_the_next_second(self):
         bench = Bench(self)
         journey = Context(bench.system, 1).walk()

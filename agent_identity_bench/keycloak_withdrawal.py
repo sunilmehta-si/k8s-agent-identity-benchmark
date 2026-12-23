@@ -35,7 +35,12 @@ def _sign_out(system: KeycloakSystem, journey: Walk) -> None:
     system.revoke(journey.user, journey.login)
 
 
+def _sign_out_everywhere(system: KeycloakSystem, journey: Walk) -> None:
+    system.admin.send("POST", f"{system.user_path(journey.user)}/logout")
+
+
 _WAYS = {
     "nothing": _nothing,
     "sign-out": _sign_out,
+    "sign-out-everywhere": _sign_out_everywhere,
 }

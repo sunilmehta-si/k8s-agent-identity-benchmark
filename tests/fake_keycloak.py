@@ -24,6 +24,15 @@ class FakeIssuer(Issuer):
         """From here on this token does not end with the ones it came from."""
         self._parents[claims_unverified(token)["serial"]] = None
 
+    not_before = {}                                 # user -> the second before which a token counts as stale
+
+    def active(self, token):
+        return super().active(token) and self.stands(claims_unverified(token))
+
+    def stands(self, claims):
+        """What Keycloak looks at besides the session."""
+        return claims["iat"] >= self.not_before.get(claims["sub"], 0)
+
 
 class FakeKeycloak(ThreadingHTTPServer):
     daemon_threads = True
@@ -40,6 +49,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
         self.issuer = FakeIssuer(key("issuer"), self.clock, 60, url=f"{self.url}/realms/aib",
                              ids={name: identifier(f"service-account-{name}") for name in (*AGENTS, "outsider")})
+        self.issuer.not_before = {}
 
     # The token endpoint, in Keycloak's terms: scopes choose audiences, and the scope string is longer than what it means.
     def grant(self, form):
@@ -176,6 +186,11 @@ class Handler(BaseHTTPRequestHandler):
         self.server.codes[code] = (query["user"], query["scope"])
         self.answer(302, Location=f"{query['redirect_uri']}?{urllib.parse.urlencode({'state': query['state'], 'code': code})}")
 
+    def end_sessions(self, user):
+        for session, token in list(self.server.sessions.items()):
+            if claims_unverified(token)["sub"] == user:
+                self.server.issuer.revoke(self.server.sessions.pop(session))
+
     def admin(self, path, query, body):
         server = self.server
         if self.headers.get("Authorization") != "Bearer admin":
@@ -185,6 +200,11 @@ class Handler(BaseHTTPRequestHandler):
             if token is None:
                 return self.answer(404, {"error": "Sesssion not found"})
             server.issuer.revoke(token)
+            return self.answer(204)
+        if self.command == "POST" and path.endswith("/logout"):
+            user = path.split("/")[3]
+            server.issuer.not_before[user] = int(server.clock.now())
+            self.end_sessions(user)
             return self.answer(204)
         if self.command == "POST":
             document = json.loads(body)

@@ -180,6 +180,9 @@ class KeycloakSystem:
             account = admin.get(f"/{REALM}/clients/{admin.client_id(name)}/service-account-user")
             self.names[account["id"]] = name
 
+    def user_path(self, user: str) -> str:
+        return f"/{REALM}/users/{next(identifier for identifier, name in self.names.items() if name == user)}"
+
     # --- signing in ---------------------------------------------------------------------------------------------------
 
     def login(self, user: str, audience: str, scope: Iterable[str], delegate: bool) -> str:
