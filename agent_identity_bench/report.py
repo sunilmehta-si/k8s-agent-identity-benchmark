@@ -4,7 +4,8 @@ from __future__ import annotations
 from statistics import median
 
 from .checks import CHECKS, QUESTIONS
-from .results import REFERENCE_NOTE, ResultError
+from .results import REFERENCE_NOTE, WITHDRAWALS_KIND, ResultError, kind
+from .withdrawal import PROBES, WAYS
 
 # Runs that share all of these are repeats of one configuration, and get one column.
 _CONFIGURATION = ("system", "mode", "hops", "validation", "tokens")
@@ -15,6 +16,8 @@ _COMPARABLE = ("evidence", "tool_version", "token_lifetime_seconds", "objective_
 def _group(results: list[dict]) -> dict[tuple, list[dict]]:
     if not results:
         raise ResultError("no results to report")
+    if len(kinds := {kind(r) for r in results}) > 1:
+        raise ResultError(f"these files hold different things: {' and '.join(sorted(kinds))}")
     for key in _COMPARABLE:
         if len(values := {r[key] for r in results}) > 1:
             raise ResultError(f"these runs are not comparable: {key} is {' and '.join(sorted(map(str, values)))}")
@@ -34,9 +37,30 @@ def cell(findings: list[dict]) -> str:
     text = kinds[0] if len(kinds) == 1 else ", ".join(f"{outcomes.count(k)} {k}" for k in kinds)
     times = [f["seconds"] for f in findings if "seconds" in f]
     if times:
-        text += f" ({median(times):g} s" + (f", {min(times):g}–{max(times):g}" if min(times) != max(times) else "")
-        text += ")" if len(times) == len(findings) else f" in {len(times)} of {len(findings)} runs)"
+        text += f" ({_spread(times)}" + (")" if len(times) == len(findings) else f" in {len(times)} of {len(findings)} runs)")
     return f"**{text}**" if set(outcomes) & {"fail", "error"} else text
+
+
+def _spread(times: list[float]) -> str:
+    return f"{median(times):g} s" + (f", {min(times):g}–{max(times):g}" if min(times) != max(times) else "")
+
+
+_ENDED = {"withdrawal": "stopped", "expiry": "went on until it expired", "neither": "went on past its expiry"}
+
+
+def ending(way: str, probe: str, found: list[dict]) -> str:
+    """One way of withdrawing over the repeats. What it did not stop stands out, except in the control, where that is the point."""
+    texts, plain = [], True
+    for name, text in _ENDED.items():
+        if times := [f[probe]["seconds"] for f in found if f.get(probe, {}).get("ended_by") == name]:
+            texts.append(f"{text} ({_spread(times)})" + ("" if len(times) == len(found) else f" in {len(times)} of {len(found)} runs"))
+            plain = plain and name == ("expiry" if way == "nothing" else "withdrawal")
+    for name in ("unsupported", "error"):
+        if count := sum(f["outcome"] == name for f in found):
+            texts.append(name + ("" if count == len(found) else f" in {count} of {len(found)} runs"))
+            plain = plain and name != "error"
+    text = "; ".join(texts) or "does not arise"
+    return text if plain else f"**{text}**"
 
 
 def _title(result: dict) -> str:
@@ -50,16 +74,38 @@ def _title(result: dict) -> str:
 
 def markdown(results: list[dict]) -> str:
     groups = _group(results)
+    asked = _withdrawals(groups) if kind(results[0]) == WITHDRAWALS_KIND else _checks(groups)
+    return "\n".join([*_head(results, groups), *asked, *_what_ran(groups)]) + "\n"
+
+
+def _head(results: list[dict], groups: dict[tuple, list[dict]]) -> list[str]:
     first = results[0]
     reference = first["evidence"] == "reference"
     lines = ["# Reference run" if reference else "# Agent identity through a chain of agents", ""]
     if reference:
         lines += [f"> **{REFERENCE_NOTE}**", ""]
     repeats = {len(g) for g in groups.values()}
-    lines += [f"{len(results)} run{'s' if len(results) > 1 else ''}, "
+    return lines + [f"{len(results)} run{'s' if len(results) > 1 else ''}, "
               + (f"{repeats.pop()} per column. " if len(repeats) == 1 else "columns with different numbers of repeats. ")
               + f"Tokens live {first['token_lifetime_seconds']:g} s; a withdrawn request should stop working within "
                 f"{first['objective_seconds']:g} s, measured every {first['resolution_seconds']:g} s.", ""]
+
+
+def _withdrawals(groups: dict[tuple, list[dict]]) -> list[str]:
+    lines, tried = [], [way for way in WAYS if any(way in r["ways"] for g in groups.values() for r in g)]
+    for probe, text in PROBES.items():
+        lines += [f"## After it was withdrawn: {text}", "", "| Withdrawn by | " + " | ".join(_title(g[0]) for g in groups.values()) + " |",
+                  "|---|" + "---|" * len(groups)]
+        for way in tried:
+            cells = (ending(way, probe, found) if (found := [r["ways"][way] for r in group if way in r["ways"]]) else "not tried"
+                     for group in groups.values())
+            lines.append(f"| `{way}`: {WAYS[way]} | " + " | ".join(cells) + " |")
+        lines.append("")
+    return lines
+
+
+def _checks(groups: dict[tuple, list[dict]]) -> list[str]:
+    lines = []
     for question, text in QUESTIONS.items():
         lines += [f"## {text}", "", "| Check | " + " | ".join(_title(g[0]) for g in groups.values()) + " |",
                   "|---|" + "---|" * len(groups)]
@@ -68,14 +114,17 @@ def markdown(results: list[dict]) -> str:
                 cells = (cell([r["checks"][item.id] for r in group]) for group in groups.values())
                 lines.append(f"| {item.title} | " + " | ".join(cells) + " |")
         lines.append("")
-    lines += _reasons(groups)
-    lines += ["## What ran", ""]
+    return lines + _reasons(groups)
+
+
+def _what_ran(groups: dict[tuple, list[dict]]) -> list[str]:
+    lines = ["## What ran", ""]
     for group in groups.values():
         parts = "; ".join(f"{name}: {version}" for name, version in group[0]["components"].items())
         lines.append(f"- {_title(group[0])}: {parts}")
         for url in sorted({r["run_url"] for r in group if r["run_url"]}):
             lines.append(f"  - {url}")
-    return "\n".join(lines) + "\n"
+    return lines
 
 
 def _reasons(groups: dict[tuple, list[dict]]) -> list[str]:
