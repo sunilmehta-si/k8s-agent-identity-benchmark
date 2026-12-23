@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__
+from . import __version__, withdrawal
 from .checks import CHECKS, OUTCOMES, Context, Finding
 from .system import AGENTS, MODES
 
@@ -17,6 +17,8 @@ TOKENS = {"bound": "a token for a tool works only with a proof of the agent's ke
 REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product."
 _TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+")
 _CHECK_IDS = {item.id for item in CHECKS}
+# What was asked. A file without a kind is from before there were others, and holds the eighteen checks.
+CHECKS_KIND, WITHDRAWALS_KIND = "checks", "withdrawals"
 
 
 class ResultError(ValueError):
@@ -59,6 +61,14 @@ def build(ctx: Context, findings: dict[str, Finding], **run) -> dict:
     return build_any(ctx, {"checks": as_json(findings)}, **run)
 
 
+def build_withdrawals(ctx: Context, found: dict[str, dict], **run) -> dict:
+    return build_any(ctx, {"kind": WITHDRAWALS_KIND, "ways": found}, **run)
+
+
+def kind(result: dict) -> str:
+    return result.get("kind", CHECKS_KIND)
+
+
 def _is_number(value: object, minimum: float = 0) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= minimum
 
@@ -97,11 +107,31 @@ def _validate_checks(result: dict, source: str, known: set[str]) -> None:
         _need("seconds" not in finding or _is_number(finding["seconds"]), source, f"{name} has an unusable time")
 
 
+def _validate_ways(result: dict, source: str) -> None:
+    ways = result.get("ways")
+    _need(isinstance(ways, dict) and bool(ways) and set(ways) <= set(withdrawal.WAYS), source, "the ways are not ones this version knows")
+    probes = {"call"} if result["mode"] == "passthrough" else set(withdrawal.PROBES)
+    for way, found in ways.items():
+        _need(isinstance(found, dict), source, f"{way} is not an object")
+        if found.get("outcome") != "timed":
+            _need(found.get("outcome") in ("unsupported", "error") and bool(found.get("reason")), source, f"{way} has no usable outcome")
+            continue
+        _need(set(found) == {"outcome", *probes}, source, f"{way} does not say when each of {', '.join(sorted(probes))} ended")
+        for probe in probes:
+            end = found[probe]
+            _need(isinstance(end, dict) and end.get("ended_by") in withdrawal.ENDINGS and _is_number(end.get("seconds"))
+                  and bool(end.get("reason")), source, f"{way} has an unusable time for {probe}")
+
+
 def validate(result: object, source: str = "result") -> dict:
     """The result itself if it can be trusted to mean what a report would make of it, or ResultError."""
     _need(isinstance(result, dict), source, "not a JSON object")
     _validate_run(result, source)
-    _validate_checks(result, source, _CHECK_IDS)
+    if kind(result) == WITHDRAWALS_KIND:
+        _validate_ways(result, source)
+    else:
+        _need(kind(result) == CHECKS_KIND, source, f"unknown kind {kind(result)!r}")
+        _validate_checks(result, source, _CHECK_IDS)
     _need(not _TOKEN.search(json.dumps(result)), source, "contains something that looks like a token")
     return result
 
