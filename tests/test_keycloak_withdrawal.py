@@ -1,0 +1,35 @@
+import unittest
+
+from agent_identity_bench import keycloak_withdrawal, withdrawal
+from agent_identity_bench.checks import Context
+from agent_identity_bench.jose import claims_unverified
+from tests.test_keycloak import Bench
+from tests.test_withdrawal import endings
+
+
+class WithdrawalTests(unittest.TestCase):
+    """Each way against the stand-in, which does what docs/facts.md says Keycloak's source does."""
+
+    def tried(self, way, mode="delegation", **options):
+        self.bench = Bench(self, mode, own_session=True, **options)
+        found = withdrawal.try_all(Context(self.bench.system, 1), ["nothing", way])
+        self.assertEqual({name: end["outcome"] for name, end in found.items()}, {"nothing": "timed", way: "timed"}, found)
+        self.assertEqual(set(endings(found["nothing"]).values()), {"expiry"})
+        return endings(found[way])
+
+    def test_signing_out_leaves_a_delegated_token_working(self):
+        self.assertEqual(self.tried("sign-out"), {"exchange": "withdrawal", "call": "expiry"})
+
+    def test_signing_out_ends_a_plainly_exchanged_one(self):
+        self.assertEqual(self.tried("sign-out", "exchange"), {"exchange": "withdrawal", "call": "withdrawal"})
+
+    def test_a_withdrawal_waits_for_the_next_second(self):
+        bench = Bench(self)
+        journey = Context(bench.system, 1).walk()
+        bench.system.withdraw("sign-out", journey)
+        self.assertGreater(int(bench.fake.clock.now()), claims_unverified(journey.final)["iat"])
+
+
+class WayTests(unittest.TestCase):
+    def test_every_way_there_is_can_be_tried_on_keycloak(self):
+        self.assertEqual(list(keycloak_withdrawal._WAYS), list(withdrawal.WAYS))

@@ -1,0 +1,41 @@
+"""The ways Keycloak has to withdraw a request, each one call to its API, and how each is put back.
+
+What each is expected to reach, and where in the source that comes from, is in docs/facts.md.
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .jose import claims_unverified
+from .scenario import Walk
+from .system import Refused, Withdrawn
+
+if TYPE_CHECKING:
+    from .keycloak import KeycloakSystem
+
+
+def withdraw(system: KeycloakSystem, way: str, journey: Walk) -> Withdrawn:
+    if way not in _WAYS:
+        raise Refused("unsupported_way", f"Keycloak cannot withdraw by {way}")
+    _let_the_second_pass(system, journey.final)
+    return _WAYS[way](system, journey) or Withdrawn(journey)
+
+
+def _let_the_second_pass(system: KeycloakSystem, token: str) -> None:
+    """Keycloak compares whole seconds, and a token from the second of the withdrawal counts as newer than it."""
+    while int(system.clock.now()) <= claims_unverified(token)["iat"]:
+        system.clock.sleep(0.1)
+
+
+def _nothing(_system: KeycloakSystem, _journey: Walk) -> None:
+    pass
+
+
+def _sign_out(system: KeycloakSystem, journey: Walk) -> None:
+    system.revoke(journey.user, journey.login)
+
+
+_WAYS = {
+    "nothing": _nothing,
+    "sign-out": _sign_out,
+}

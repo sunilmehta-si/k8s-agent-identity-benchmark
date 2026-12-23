@@ -10,11 +10,12 @@ import urllib.parse
 from collections.abc import Iterable
 from html.parser import HTMLParser
 
-from . import web
+from . import keycloak_withdrawal, web
 from .clock import Clock, RealClock
 from .dpop import make_proof
 from .jose import PrivateKey, claims_unverified
-from .system import AGENTS, OTHER_TOOL, OUTSIDER, TOOL, USERS, Refused, Request, SystemFailure
+from .scenario import Walk
+from .system import AGENTS, OTHER_TOOL, OUTSIDER, TOOL, USERS, Refused, Request, SystemFailure, Withdrawn
 from .tool import ACTIONS, Reply, scope_for
 
 REALM = "aib"
@@ -169,7 +170,7 @@ class KeycloakSystem:
         self.base, self.tools, self.mode, self.lifetime = base.rstrip("/"), tools, mode, lifetime
         self.clock = clock or RealClock()
         self.sender_constrained = sender_constrained
-        self._secret, self._admin = secret, admin
+        self._secret, self.admin = secret, admin
         self._keys = {name: PrivateKey.generate() for name in WORKLOADS} if sender_constrained else {}
         self._endpoint = f"{self.base}/realms/{REALM}/protocol/openid-connect"
         self.names = {name: name for name in WORKLOADS}
@@ -277,7 +278,10 @@ class KeycloakSystem:
         session = claims_unverified(login_token).get("sid")
         if not isinstance(session, str):
             raise SystemFailure("the user's token names no session to end")
-        self._admin.send("DELETE", f"/{REALM}/sessions/{urllib.parse.quote(session, safe='')}")
+        self.admin.send("DELETE", f"/{REALM}/sessions/{urllib.parse.quote(session, safe='')}")
+
+    def withdraw(self, way: str, journey: Walk) -> Withdrawn:
+        return keycloak_withdrawal.withdraw(self, way, journey)
 
     def tool_log(self) -> list[dict]:
         entries: list[dict] = []
@@ -293,7 +297,7 @@ class KeycloakSystem:
         """Keycloak's events, oldest first. `parent_id` stays empty: the exchange event names the client the subject token
         was issued for and not the token, so nothing here pretends otherwise."""
         types = "&".join(f"type={t}{e}" for t in EVENT_TYPES for e in ("", "_ERROR"))
-        listed = self._admin.get(f"/{REALM}/events?{types}&max={EVENT_CAP}")
+        listed = self.admin.get(f"/{REALM}/events?{types}&max={EVENT_CAP}")
         if not isinstance(listed, list):
             raise SystemFailure("the event log is not a list")
         if len(listed) >= EVENT_CAP:

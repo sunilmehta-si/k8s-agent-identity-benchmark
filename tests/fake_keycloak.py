@@ -19,12 +19,18 @@ def identifier(name: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
 
 
+class FakeIssuer(Issuer):
+    def detach(self, token):
+        """From here on this token does not end with the ones it came from."""
+        self._parents[claims_unverified(token)["serial"]] = None
+
+
 class FakeKeycloak(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, clock=None, single_hop=True, link_events=False):
+    def __init__(self, clock=None, single_hop=True, link_events=False, own_session=False):
         self.clock = clock or SimulatedClock()
-        self.single_hop, self.link_events = single_hop, link_events
+        self.single_hop, self.link_events, self.own_session = single_hop, link_events, own_session
         self.created = []                           # (path, body) of every admin POST, in order
         self.realm = None
         self.clients, self.users, self.codes, self.sessions = {}, {}, {}, {}
@@ -32,7 +38,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.sign_in_fields = []
         super().__init__(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
-        self.issuer = Issuer(key("issuer"), self.clock, 60, url=f"{self.url}/realms/aib",
+        self.issuer = FakeIssuer(key("issuer"), self.clock, 60, url=f"{self.url}/realms/aib",
                              ids={name: identifier(f"service-account-{name}") for name in (*AGENTS, "outsider")})
 
     # The token endpoint, in Keycloak's terms: scopes choose audiences, and the scope string is longer than what it means.
@@ -66,6 +72,8 @@ class FakeKeycloak(ThreadingHTTPServer):
                                          [s for s in form["scope"].split() if "." in s], self.thumbprint)
         except Refused as refusal:
             return self.error(400, refusal.code, refusal.reason)
+        if self.own_session and "act" in claims_unverified(token):
+            self.issuer.detach(token)               # "always create a transient session for delegation"
         return {"access_token": token}
 
     thumbprint = None                               # set per request from the DPoP header
