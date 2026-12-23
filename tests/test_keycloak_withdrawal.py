@@ -28,6 +28,9 @@ class WithdrawalTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertEqual(self.tried("sign-out-everywhere", mode), {"exchange": "withdrawal", "call": "withdrawal"})
 
+    def test_taking_back_the_consent_signs_out_of_the_portal_and_no_more(self):
+        self.assertEqual(self.tried("consent"), {"exchange": "withdrawal", "call": "expiry"})
+
     def test_a_withdrawal_waits_for_the_next_second(self):
         bench = Bench(self)
         journey = Context(bench.system, 1).walk()

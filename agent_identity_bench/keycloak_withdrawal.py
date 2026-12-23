@@ -39,8 +39,13 @@ def _sign_out_everywhere(system: KeycloakSystem, journey: Walk) -> None:
     system.admin.send("POST", f"{system.user_path(journey.user)}/logout")
 
 
+def _consent(system: KeycloakSystem, journey: Walk) -> None:
+    system.admin.send("DELETE", f"{system.user_path(journey.user)}/consents/{system.portal}")
+
+
 _WAYS = {
     "nothing": _nothing,
     "sign-out": _sign_out,
     "sign-out-everywhere": _sign_out_everywhere,
+    "consent": _consent,
 }

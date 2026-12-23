@@ -195,6 +195,11 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         if self.headers.get("Authorization") != "Bearer admin":
             return self.answer(401, {"error": "HTTP 401 Unauthorized"})
+        if self.command == "DELETE" and "/consents/" in path:
+            if path.rpartition("/")[2] != "portal":
+                return self.answer(404, {"error": "Consent nor offline token not found"})
+            self.end_sessions(path.split("/")[3])
+            return self.answer(204)
         if self.command == "DELETE":
             token = server.sessions.pop(path.rpartition("/")[2], None)
             if token is None:

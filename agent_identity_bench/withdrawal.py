@@ -17,6 +17,7 @@ WAYS = {
     "nothing": "nothing is withdrawn: the control",
     "sign-out": "the user's session is ended",
     "sign-out-everywhere": "an administrator ends all of the user's sessions",
+    "consent": "the user takes back the consent given to the portal",
 }
 PROBES = {"exchange": "obtaining a new token", "call": "using the token in hand"}
 ENDINGS = ("withdrawal", "expiry", "neither")

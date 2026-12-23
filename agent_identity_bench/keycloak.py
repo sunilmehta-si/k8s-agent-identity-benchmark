@@ -164,6 +164,7 @@ class _Form(HTMLParser):
 
 class KeycloakSystem:
     evidence = "measured"
+    portal = PORTAL
 
     def __init__(self, base: str, tools: dict[str, str], secret: dict[str, str], admin: Admin, *, mode: str, lifetime: float,
                  sender_constrained: bool = True, clock: Clock | None = None) -> None:
