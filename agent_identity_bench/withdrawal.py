@@ -22,6 +22,7 @@ WAYS = {
     "tool-token": "the agent revokes the token it shows the tool (RFC 7009)",
     "permission": "an administrator takes away the agents' permission to act for users",
     "disable-user": "an administrator disables the user",
+    "disable-agent": "an administrator disables the agent's client",
 }
 PROBES = {"exchange": "obtaining a new token", "call": "using the token in hand"}
 ENDINGS = ("withdrawal", "expiry", "neither")

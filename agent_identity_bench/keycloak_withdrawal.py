@@ -62,6 +62,17 @@ def _disable_user(system: KeycloakSystem, journey: Walk) -> Withdrawn:
     return Withdrawn(journey, lambda: system.admin.enable(path, True))
 
 
+def _disable_agent(system: KeycloakSystem, journey: Walk) -> Withdrawn:
+    path = system.client_path(journey.caller)
+
+    def undo() -> None:
+        system.admin.enable(path, True)
+        system.disabled.discard(journey.caller)
+    system.admin.enable(path, False)
+    system.disabled.add(journey.caller)
+    return Withdrawn(journey, undo)
+
+
 _WAYS = {
     "nothing": _nothing,
     "sign-out": _sign_out,
@@ -71,4 +82,5 @@ _WAYS = {
     "tool-token": _tool_token,
     "permission": _permission,
     "disable-user": _disable_user,
+    "disable-agent": _disable_agent,
 }

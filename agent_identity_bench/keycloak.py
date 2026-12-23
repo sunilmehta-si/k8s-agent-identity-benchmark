@@ -192,6 +192,7 @@ class KeycloakSystem:
         self.clock = clock or RealClock()
         self.sender_constrained = sender_constrained
         self._secret, self.admin = secret, admin
+        self.disabled: set[str] = set()             # clients this run disabled itself
         self._keys = {name: PrivateKey.generate() for name in WORKLOADS} if sender_constrained else {}
         self._endpoint = f"{self.base}/realms/{REALM}/protocol/openid-connect"
         self.names = {name: name for name in WORKLOADS}
@@ -203,6 +204,9 @@ class KeycloakSystem:
 
     def user_path(self, user: str) -> str:
         return f"/{REALM}/users/{next(identifier for identifier, name in self.names.items() if name == user)}"
+
+    def client_path(self, name: str) -> str:
+        return f"/{REALM}/clients/{self.admin.client_id(name)}"
 
     # --- signing in ---------------------------------------------------------------------------------------------------
 
@@ -260,7 +264,7 @@ class KeycloakSystem:
         if answer.status == 200 and isinstance(document.get("access_token"), str):
             return document["access_token"]
         error, reason = str(document.get("error")), str(document.get("error_description", ""))
-        if 400 <= answer.status < 500 and "error" in document and error not in SETUP_ERRORS:
+        if 400 <= answer.status < 500 and "error" in document and (error not in SETUP_ERRORS or form["client_id"] in self.disabled):
             raise Refused(error, reason)
         raise SystemFailure(f"{answer.where}: answered {answer.status}: {error}: {reason}")
 

@@ -63,6 +63,8 @@ class FakeKeycloak(ThreadingHTTPServer):
         client = self.clients.get(form["client_id"])
         if client is None or client["secret"] != form.get("client_secret"):
             return self.error(401, "invalid_client", "Invalid client or Invalid client credentials")
+        if form["client_id"] in self.issuer.disabled:
+            return self.error(401, "invalid_client", "Invalid client or Invalid client credentials")
         if kind == "client_credentials":
             return {"access_token": self.issuer.own_token(form["client_id"])}
         if kind == "authorization_code":
