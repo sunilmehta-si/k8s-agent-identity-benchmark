@@ -40,6 +40,13 @@ class GatewayTests(unittest.TestCase):
     def test_an_issuer_that_loses_the_agent_is_found(self):
         self.assertIn("names-kept", self.failed(self.ctx(cache=False, faults=["drop-actor"])))
 
+    def test_every_question_can_be_answered_wrongly(self):
+        """One stand-in after another gets something wrong; together they fail everything there is to ask."""
+        wrong = [self.ctx(faults=["tool-checks-offline"]), self.ctx(key=lambda login, actor: claims_unverified(actor)["sub"]),
+                 self.ctx(key=lambda login, actor: login), self.ctx(cache=False, faults=["drop-actor"]),
+                 self.ctx(cache=False, faults=["tool-ignores-scope"]), self.ctx(actor_optional=True)]
+        self.assertEqual(set().union(*map(self.failed, wrong)), {item.id for item in gateway.CHECKS})
+
     def test_a_refusal_is_no_outage_and_an_outage_no_refusal(self):
         found = gateway.run_all(self.ctx(down=True))
         self.assertEqual({f.outcome for f in found.values()}, {"error"})

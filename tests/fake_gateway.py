@@ -15,6 +15,7 @@ class FakeGateway(ThreadingHTTPServer):
     def __init__(self, system, cache=True):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.system, self.cache, self.entries, self.down = system, cache, {}, False
+        self.actor_optional = False                 # whether it fills in the agent's own token when none was sent
         self.key = lambda login, actor: (login, actor)
 
     def token(self, login, actor):
@@ -31,6 +32,8 @@ class _Handler(BaseHTTPRequestHandler):
         gateway, actor = self.server, self.headers.get("X-Actor-Token")
         if gateway.down:
             return self.answer(500, b"backend authentication failed")
+        if not actor and gateway.actor_optional:
+            actor = gateway.system.own_token(AGENTS[0])
         if not actor:
             return self.answer(400, b"actor token is missing")
         try:
