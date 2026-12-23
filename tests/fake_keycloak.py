@@ -8,6 +8,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from agent_identity_bench import keycloak
 from agent_identity_bench.clock import SimulatedClock
 from agent_identity_bench.jose import claims_unverified
 from agent_identity_bench.reference import Issuer
@@ -206,6 +207,9 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         if self.headers.get("Authorization") != "Bearer admin":
             return self.answer(401, {"error": "HTTP 401 Unauthorized"})
+        if self.command == "DELETE" and path.endswith(f"/permission/scope/{identifier('permission')}"):
+            server.permission = False
+            return self.answer(204)
         if self.command == "DELETE" and "/consents/" in path:
             if path.rpartition("/")[2] != "portal":
                 return self.answer(404, {"error": "Consent nor offline token not found"})
@@ -234,6 +238,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path.endswith("/permission/scope"):
                 server.permission = True
             return self.answer(201)
+        if path.endswith("/permission/scope/search"):
+            found = server.permission and query["name"] == keycloak.MAY_ACT
+            return self.answer(200, {"id": identifier("permission"), "name": query["name"]}) if found else self.answer(204)
         if path.endswith("/clients"):
             # A search answers with whatever contains the name, as Keycloak's user search does.
             return self.answer(200, [{"id": identifier(n), "clientId": n} for n in [*server.clients, "admin-permissions", "planner-2"]])

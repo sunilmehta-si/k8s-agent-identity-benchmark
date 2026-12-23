@@ -51,6 +51,11 @@ def _tool_token(system: KeycloakSystem, journey: Walk) -> None:
     system.revoke_token(journey.final)
 
 
+def _permission(system: KeycloakSystem, journey: Walk) -> Withdrawn:
+    system.admin.forbid_delegation()
+    return Withdrawn(journey, system.admin.allow_delegation)
+
+
 _WAYS = {
     "nothing": _nothing,
     "sign-out": _sign_out,
@@ -58,4 +63,5 @@ _WAYS = {
     "consent": _consent,
     "login-token": _login_token,
     "tool-token": _tool_token,
+    "permission": _permission,
 }

@@ -21,6 +21,7 @@ from .tool import ACTIONS, Reply, scope_for
 REALM = "aib"
 PORTAL = "portal"                                   # the application the user signs in to
 REDIRECT = "http://portal.invalid/callback"         # never opened: the code is read from the redirect itself
+MAY_ACT = "agents may act for users"                # the permission that lets a delegation happen
 TOOLS = (TOOL, OTHER_TOOL)
 WORKLOADS = (*AGENTS, OUTSIDER)
 EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
@@ -118,6 +119,21 @@ class Admin:
     def client_id(self, name: str) -> str:
         return self.one(f"/{REALM}/clients?clientId={urllib.parse.quote(name)}", "clientId", name)["id"]
 
+    def permissions(self) -> str:
+        return f"/{REALM}/clients/{self.client_id('admin-permissions')}/authz/resource-server"
+
+    def allow_delegation(self) -> None:
+        """Who may act for whom: without this Keycloak drops the delegation scope and says so only in its own log."""
+        self.send("POST", f"{self.permissions()}/permission/scope", {"name": MAY_ACT, "resourceType": "Users", "scopes": ["delegate"],
+                                                                      "policies": ["agents"]})
+
+    def forbid_delegation(self) -> None:
+        at = f"{self.permissions()}/permission/scope"
+        found = self.get(f"{at}/search?{urllib.parse.urlencode({'name': MAY_ACT})}")
+        if not isinstance(found, dict) or "id" not in found:
+            raise SystemFailure(f"no permission named {MAY_ACT}")
+        self.send("DELETE", f"{at}/{found['id']}")
+
 
 def set_up(admin: Admin, secret: dict[str, str], lifetime: int) -> None:
     """A fresh realm. Built through the API and not by import: an import that lists client scopes leaves out the built-in
@@ -129,12 +145,9 @@ def set_up(admin: Admin, secret: dict[str, str], lifetime: int) -> None:
         admin.send("POST", f"/{REALM}/clients", client)
     for name in USERS:
         admin.send("POST", f"/{REALM}/users", user(name, secret[name]))
-    # Who may act for whom: without this Keycloak drops the delegation scope and says so only in its own log.
-    permissions = f"/{REALM}/clients/{admin.client_id('admin-permissions')}/authz/resource-server"
-    admin.send("POST", f"{permissions}/policy/client", {"name": "agents", "logic": "POSITIVE",
-                                                        "clients": [admin.client_id(agent) for agent in AGENTS]})
-    admin.send("POST", f"{permissions}/permission/scope", {"name": "agents may act for users", "resourceType": "Users",
-                                                           "scopes": ["delegate"], "policies": ["agents"]})
+    admin.send("POST", f"{admin.permissions()}/policy/client", {"name": "agents", "logic": "POSITIVE",
+                                                                 "clients": [admin.client_id(agent) for agent in AGENTS]})
+    admin.allow_delegation()
 
 
 class _Form(HTMLParser):

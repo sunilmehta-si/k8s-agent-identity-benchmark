@@ -40,6 +40,23 @@ class WithdrawalTests(unittest.TestCase):
     def test_an_agent_can_give_up_its_own_token_and_ask_for_another(self):
         self.assertEqual(self.tried("tool-token"), {"exchange": "expiry", "call": "withdrawal"})
 
+    def test_taking_away_the_permission_stops_nothing_that_has_begun_and_it_is_given_back(self):
+        self.assertEqual(self.tried("permission"), {"exchange": "expiry", "call": "expiry"})
+        self.assertTrue(self.bench.fake.permission)
+
+    def test_while_the_permission_is_gone_nobody_new_can_be_acted_for(self):
+        bench = Bench(self)
+        withdrawn = bench.system.withdraw("permission", Context(bench.system, 1).walk())
+        self.assertNotIn("may_act", claims_unverified(bench.system.login("bob", "planner", ["records.read"], True)))
+        withdrawn.undo()
+        self.assertIn("may_act", claims_unverified(bench.system.login("bob", "planner", ["records.read"], True)))
+
+    def test_a_permission_that_is_not_there_is_no_withdrawal(self):
+        bench = Bench(self)
+        bench.fake.permission = False
+        with self.assertRaises(SystemFailure):
+            bench.system.admin.forbid_delegation()
+
     def test_a_token_that_keycloak_did_not_take_is_not_taken_for_revoked(self):
         bench = Bench(self)
         journey = Context(bench.system, 1).walk()
