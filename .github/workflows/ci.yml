@@ -70,9 +70,12 @@ jobs:
           . deploy/versions.env
           mkdir -p "$RUNNER_TEMP/config" "$RUNNER_TEMP/secrets"
           printf placeholder > "$RUNNER_TEMP/secrets/planner"
-          sed -n '/^  config.yaml: |$/,/^---$/p' deploy/gateway.yaml | sed '1d;$d;s/^    //' > "$RUNNER_TEMP/config/config.yaml"
-          docker run --rm -v "$RUNNER_TEMP/config:/config:ro" -v "$RUNNER_TEMP/secrets:/secrets:ro" "$AGENTGATEWAY_IMAGE" \
-            --validate-only -f /config/config.yaml
+          for entries in 8192 0; do
+            export GATEWAY_CACHE_ENTRIES="$entries"
+            sed -n '/^  config.yaml: |$/,/^---$/p' deploy/gateway.yaml | sed '1d;$d;s/^    //' | envsubst '${GATEWAY_CACHE_ENTRIES}' > "$RUNNER_TEMP/config/config.yaml"
+            docker run --rm -v "$RUNNER_TEMP/config:/config:ro" -v "$RUNNER_TEMP/secrets:/secrets:ro" "$AGENTGATEWAY_IMAGE" \
+              --validate-only -f /config/config.yaml
+          done
 
   versions:
     # Which pinned releases have newer ones upstream, in the run's summary. It reports and does not fail the build: a

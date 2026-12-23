@@ -1,6 +1,7 @@
 # agentgateway in front of the records tool, doing the exchange itself: it takes the user's token from Authorization and
 # the agent's own from X-Actor-Token, exchanges the pair at Keycloak as the planner, and calls the tool with the result.
-# Standalone, configured by file. Its cache of exchanged tokens is on, as it is by default.
+# Standalone, configured by file. Whether it remembers the tokens it exchanged is what the runs compare: 8192 entries is
+# what it does by default, and 0 turns the cache off.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -29,6 +30,7 @@ data:
                             clientSecret: {file: /secrets/planner}
                           audiences: [records]
                           scopes: [records.read]
+                          cache: {maxEntries: ${GATEWAY_CACHE_ENTRIES}}
                           # Keycloak wants the actor token to be called an access token. The gateway's own may_act check
                           # (enforceMayAct) wants it called a JWT, so it cannot be turned on in front of Keycloak.
                           actorToken:

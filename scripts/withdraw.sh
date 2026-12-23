@@ -6,4 +6,4 @@ set -euo pipefail
 require_context
 mode="$1" validation="$2" out="$3" repeat="${4:-1}" lifetime="${5:-60}"
 
-measure withdraw "$out/withdrawals-$mode-$validation-r$repeat.json" "$mode" 1 "$validation" "$lifetime"
+measure withdraw "$out/withdrawals-$mode-$validation-r$repeat.json" "$validation" "$lifetime" --billing "$BILLING" --mode "$mode" --hops 1

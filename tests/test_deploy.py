@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPLOY, SCRIPTS = ROOT / "deploy", ROOT / "scripts"
 MANIFESTS = sorted(DEPLOY.glob("*.yaml"))
 PINS = read_pins()
-FILLED = {**PINS, "VALIDATION": "introspection", "JOB": "checks", "ARGS": '["versions"]'}
+FILLED = {**PINS, "VALIDATION": "introspection", "GATEWAY_CACHE_ENTRIES": "8192", "JOB": "checks", "ARGS": '["versions"]'}
 IMAGES = {PINS[f"{name}_IMAGE"] for name in ("KEYCLOAK", "AGENTGATEWAY", "SPIRE_SERVER", "SPIRE_AGENT")} | {"aib:dev"}
 
 
@@ -118,6 +118,11 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual((exchange["clientAuth"]["clientId"], exchange["audiences"], exchange["scopes"]), ("planner", ["records"], ["records.read"]))
         self.assertEqual(exchange["actorToken"]["tokenType"], keycloak.ACCESS_TYPE)
         self.assertNotIn("enforceMayAct", exchange["actorToken"])
+
+    def test_the_cache_is_a_setting_of_the_run(self):
+        config = yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"])
+        backend = config["binds"][0]["listeners"][0]["routes"][0]["backends"][0]
+        self.assertEqual(backend["policies"]["backendAuth"]["oauthTokenExchange"]["cache"], {"maxEntries": 8192})
 
     def test_the_secret_it_reads_is_mounted_there(self):
         config = yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"])
@@ -284,6 +289,16 @@ esac'''
         self.assertEqual([p.name for p in (self.tmp / "out").iterdir()], ["withdrawals-exchange-introspection-r3.json"])
         args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
         self.assertEqual((args.step, args.mode, args.hops, args.way), ("withdraw", "exchange", 1, None))
+
+    def test_a_gateway_run_names_the_gateway_and_its_setting(self):
+        log = json.dumps({"not": "a result"})
+        done, calls = self.measured("Complete", log, script=("gateway.sh", "off", "introspection", self.tmp / "out", 2))
+        self.assertEqual(done.returncode, 2, done.stderr)               # the stub's log is no result, and the report says so
+        self.assertTrue(any("rollout status deployment/gateway" in call for call in calls))
+        args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+        self.assertEqual((args.step, args.cache, args.name), ("gateway", "off", "agentgateway"))
+        self.assertEqual(dict(args.component)["agentgateway"], PINS["AGENTGATEWAY_IMAGE"].partition("@")[0].rpartition(":")[2])
+        self.assertEqual(self.measured("Complete", log, script=("gateway.sh", "maybe", "introspection", self.tmp / "out"))[0].returncode, 2)
 
     def test_a_failed_run_leaves_no_result_and_shows_what_was_said(self):
         done, _ = self.measured("FailureTarget Failed", "aib: http://keycloak: refused\n")

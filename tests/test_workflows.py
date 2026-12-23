@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 import unittest
@@ -99,8 +100,9 @@ class CiTests(unittest.TestCase):
 
     def test_the_gateway_step_cuts_out_the_configuration_the_cluster_uses(self):
         step = next(s["run"] for job, s in steps("ci.yml") if job == "gateway-config" and "run" in s)
-        line = next(part for part in step.splitlines() if part.startswith("sed"))
-        cut = subprocess.run(["bash", "-c", line.partition(" > ")[0]], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        line = next(part.strip() for part in step.splitlines() if part.strip().startswith("sed"))
+        cut = subprocess.run(["bash", "-c", line.partition(" > ")[0]], cwd=ROOT, capture_output=True, text=True, check=True,
+                             env={**os.environ, "GATEWAY_CACHE_ENTRIES": "8192"}).stdout
         self.assertEqual(yaml.safe_load(cut), yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"]))
 
 

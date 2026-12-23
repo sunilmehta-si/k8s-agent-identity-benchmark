@@ -9,6 +9,8 @@ set +a
 export PYTHONPATH="$ROOT"          # `python3 -m agent_identity_bench` from any directory; it needs nothing installed
 NS=aib
 KEYCLOAK=http://keycloak.aib.svc:8080
+RECORDS=http://records.aib.svc:8080
+BILLING=http://billing.aib.svc:8080
 
 require_context() {
   local current
@@ -22,7 +24,7 @@ require_context() {
 # render FILE: the manifest with its placeholders filled in. Only these names, so a $ in a configuration stays one.
 render() {
   # shellcheck disable=SC2016
-  envsubst '${KEYCLOAK_IMAGE} ${AGENTGATEWAY_IMAGE} ${SPIRE_SERVER_IMAGE} ${SPIRE_AGENT_IMAGE} ${VALIDATION} ${JOB} ${ARGS}' \
+  envsubst '${KEYCLOAK_IMAGE} ${AGENTGATEWAY_IMAGE} ${SPIRE_SERVER_IMAGE} ${SPIRE_AGENT_IMAGE} ${VALIDATION} ${GATEWAY_CACHE_ENTRIES} ${JOB} ${ARGS}' \
     < "$ROOT/deploy/$1"
 }
 
@@ -44,10 +46,10 @@ run_job() {
   case "$state" in *Complete*) ;; *) echo "job $JOB: ${state:-did not finish}" >&2; return 1 ;; esac
 }
 
-# measure COMMAND FILE MODE HOPS VALIDATION LIFETIME [OPTION...]: `aib keycloak COMMAND` against this cluster, into FILE.
+# measure COMMAND FILE VALIDATION LIFETIME [OPTION...]: `aib keycloak COMMAND` against this cluster, into FILE.
 measure() {
-  local command="$1" file="$2" mode="$3" hops="$4" validation="$5" lifetime="$6" serving kubernetes release="${KEYCLOAK_IMAGE%@*}"
-  shift 6
+  local command="$1" file="$2" validation="$3" lifetime="$4" serving kubernetes release="${KEYCLOAK_IMAGE%@*}"
+  shift 4
   serving="$(kubectl -n "$NS" get deployment records -o jsonpath='{.spec.template.spec.containers[0].args}')"
   case "$serving" in
     *"\"$validation\""*) ;;
@@ -60,8 +62,7 @@ measure() {
   mkdir -p "$(dirname "$file")"
   # Written under another name first: a run that broke off must not leave something that looks like a result.
   if ! run_job checks keycloak "$command" --url "$KEYCLOAK" --secrets /secrets/secrets.json --lifetime "$lifetime" \
-      --records http://records.aib.svc:8080 --billing http://billing.aib.svc:8080 \
-      --mode "$mode" --hops "$hops" --validation "$validation" --component "keycloak=${release##*:}" \
+      --records "$RECORDS" --validation "$validation" --component "keycloak=${release##*:}" \
       --component "kubernetes=$kubernetes" "$@" -o - > "$file.partial"; then
     cat "$file.partial" >&2
     return 1
