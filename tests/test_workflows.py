@@ -69,6 +69,13 @@ class ClusterTests(unittest.TestCase):
         self.assertEqual(set(job["strategy"]["matrix"]["mode"]), set(MODES) - {"passthrough"})
         self.assertTrue(any(s.get("run", "").startswith("scripts/withdraw.sh") for s in job["steps"]))
 
+    def test_the_downscoped_realm_is_measured_where_there_is_an_exchange_and_kept_apart(self):
+        job = self.JOBS["downscoped"]
+        self.assertEqual(set(job["strategy"]["matrix"]["mode"]), set(MODES) - {"passthrough"})
+        runs = "\n".join(s.get("run", "") for s in job["steps"])
+        self.assertIn('scripts/keycloak-up.sh "$LIFETIME" downscoped', runs)
+        self.assertEqual(runs.count("introspection out/downscoped "), runs.count("scripts/run.sh"))
+
     def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
         parts = set(self.JOBS) - {"report"}
         options = PARSED["cluster.yml"][True]["workflow_dispatch"]["inputs"]["what"]["options"]       # YAML reads `on` as True
