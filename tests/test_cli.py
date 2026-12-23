@@ -44,6 +44,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual(aib("report", path, "-o", self.tmp / "deep" / "r.md")[0], 0)
         self.assertEqual((self.tmp / "deep" / "r.md").read_text(encoding="utf-8"), out)
 
+    def test_two_directories_of_results_are_compared(self):
+        for side, fault in (("before", ("--fault", "widen-scope")), ("after", ())):
+            (self.tmp / side).mkdir()
+            aib("run", "--hops", 1, *fault, "-o", self.tmp / side / "r.json")
+        code, out, err = aib("compare", self.tmp / "before", self.tmp / "after")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn(", 1 agent, introspection | ", out)
+        code, _, err = aib("compare", self.tmp / "before", self.tmp / "nowhere")
+        self.assertEqual((code, err.count("\n")), (2, 1))
+
     def test_a_dash_prints_the_result_and_nothing_else(self):
         _, out, _ = aib("run", "--hops", 1, "-o", "-")
         self.assertEqual(results.validate(json.loads(out))["hops"], 1)

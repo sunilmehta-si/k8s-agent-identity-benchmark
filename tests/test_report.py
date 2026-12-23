@@ -82,6 +82,31 @@ def withdrawals(mode="delegation", *faults):
                                      components=system.components(), validation="introspection", faults=list(faults))
 
 
+class ComparisonTests(unittest.TestCase):
+    def setUp(self):
+        self.before = reference_result("exchange", 1, "widen-scope")
+        self.after = reference_result()
+
+    def test_only_the_checks_that_changed_are_listed(self):
+        changed = [name for name in self.after["checks"] if self.after["checks"][name]["outcome"] != self.before["checks"][name]["outcome"]]
+        self.assertIn("scope-not-widened", changed)
+        text = report.comparison([self.before], [self.after])
+        self.assertTrue(text.startswith(f"1 configuration on both sides, {len(changed)} check{'' if len(changed) == 1 else 's'} changed.\n"), text)
+        self.assertEqual(text.count("| **fail** | pass |"), len(changed))
+
+    def test_nothing_changed_is_said_in_one_line(self):
+        self.assertEqual(report.comparison([self.after], [self.after]), "1 configuration on both sides, 0 checks changed.\n")
+
+    def test_what_cannot_be_compared_is_refused(self):
+        for why, other in (("no configuration in common", {**self.after, "hops": 2 if self.after["hops"] == 1 else 1}),
+                           ("not comparable: token_lifetime", {**self.after, "token_lifetime_seconds": 1}),
+                           ("no results to report", None)):
+            with self.subTest(why), self.assertRaisesRegex(ResultError, why):
+                report.comparison([self.after], [other] if other else [])
+        with self.assertRaisesRegex(ResultError, "only runs of the checks"):
+            report.comparison([withdrawals()], [withdrawals()])
+
+
 class RealmTests(unittest.TestCase):
     def test_a_downscoped_realm_is_a_column_of_its_own(self):
         plain = reference_result()

@@ -63,6 +63,26 @@ def ending(way: str, probe: str, found: list[dict]) -> str:
     return text if plain else f"**{text}**"
 
 
+def comparison(before: list[dict], after: list[dict]) -> str:
+    """The checks that came out differently, for the configurations both sides have. A changed time alone is not listed."""
+    old, new = ({(r["system"], r["mode"], r["hops"], r["validation"], r["tokens"]): group for group in _group(side).values() for r in group[:1]}
+                for side in (before, after))
+    if WITHDRAWALS_KIND in {kind(r) for r in before + after}:
+        raise ResultError("only runs of the checks can be compared")
+    _group([group[0] for group in (*old.values(), *new.values())])          # the two sides have to be comparable as well
+    if not (shared := [key for key in old if key in new]):
+        raise ResultError("the two sides have no configuration in common")
+    lines, outcomes = ["| Configuration | Check | Before | After |", "|---|---|---|---|"], lambda found: sorted(f["outcome"] for f in found)
+    for key in shared:
+        for item in CHECKS:
+            was, now = ([r["checks"][item.id] for r in side[key]] for side in (old, new))
+            if set(outcomes(was)) != set(outcomes(now)):
+                lines.append(f"| {key[1]}, {key[2]} agent{'s' if key[2] > 1 else ''}, {key[3]} | {item.title} | {cell(was)} | {cell(now)} |")
+    changed = len(lines) - 2
+    head = f"{len(shared)} configuration{'s' if len(shared) > 1 else ''} on both sides, {changed} check{'' if changed == 1 else 's'} changed."
+    return "\n".join([head, *(["", *lines] if changed else [])]) + "\n"
+
+
 def _title(result: dict) -> str:
     name = f"{result['system']}, {result['mode']}, {result['hops']} agent{'s' if result['hops'] > 1 else ''}"
     if result["validation"] != "introspection":

@@ -179,6 +179,12 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _compare(args: argparse.Namespace) -> int:
+    before, after = ([results.load(path) for path in sorted(side.glob("*.json"))] for side in (args.before, args.after))
+    print(report.comparison(before, after), end="")
+    return 0
+
+
 def _checks(_args: argparse.Namespace) -> int:
     for question, text in QUESTIONS.items():
         print(text)
@@ -277,6 +283,11 @@ def parser() -> argparse.ArgumentParser:
     rep.add_argument("results", nargs="+", type=Path)
     rep.add_argument("-o", "--output", type=Path)
     rep.set_defaults(func=_report)
+
+    compare = commands.add_parser("compare", help="list the checks that came out differently in two directories of results")
+    compare.add_argument("before", type=Path)
+    compare.add_argument("after", type=Path)
+    compare.set_defaults(func=_compare)
 
     commands.add_parser("checks", help="list the five questions and their checks").set_defaults(func=_checks)
     commands.add_parser("faults", help="list what the reference can be made to get wrong").set_defaults(func=_faults)
