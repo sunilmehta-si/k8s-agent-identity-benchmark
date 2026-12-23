@@ -156,3 +156,15 @@ SPIRE therefore answers "which agent is this", and something else has to answer 
   create a transient session for delegation"
   ([TokenExchangeDelegationProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/TokenExchangeDelegationProvider.java)),
   so ending the user's session does not reach it.
+
+And [the runs of 23 December](../results/README.md), after the source had been read again for each of them:
+
+- As expected, every way of withdrawing a request: which of them reach the token in hand, which only stop new ones, and
+  that a sign-out everywhere misses a delegated token issued in the same second. A plainly exchanged token of that second
+  is stopped all the same, because it belongs to the session that ended.
+- As expected, the downscoping policy: both checks that failed by default pass, and nothing else changes.
+- As expected, agentgateway's cache: calls go on for 45 seconds after a sign-out, a 60-second token less the 15 seconds of
+  margin, and stop at once without it.
+- Overlooked in the first design of the checks: when an actor token does not belong to the agent named in the user's
+  token, the caller of the gateway gets a 500 and not a 400. The first run could not tell that from an outage. The check
+  now reads Keycloak's log to see that it was a refusal.
