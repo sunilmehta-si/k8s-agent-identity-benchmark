@@ -10,7 +10,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import __version__, keycloak, report, results, versions
+from . import __version__, keycloak, report, results, versions, withdrawal
 from .chain import ChainError, actors, describe
 from .checks import CHECKS, QUESTIONS, Context, run_all
 from .clock import RealClock
@@ -79,15 +79,35 @@ def _keycloak_setup(args: argparse.Namespace) -> int:
     return 0
 
 
-def _keycloak_run(args: argparse.Namespace) -> int:
+def _keycloak_context(args: argparse.Namespace) -> Context:
     system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/"), OTHER_TOOL: args.billing.rstrip("/")},
                                      _secrets(args.secrets), _admin(args), mode=args.mode, lifetime=int(args.lifetime),
                                      sender_constrained=not args.bearer)
-    ctx = Context(system, args.hops, args.objective, args.every)
-    started = system.clock.now()
-    components = dict(args.component) | {"revocation": "the user's session is deleted"}
-    result = results.build(ctx, run_all(ctx), name=args.name, components=components, validation=args.validation,
-                           tokens="bearer" if args.bearer else "bound", run_url=args.run_url, started=started)
+    return Context(system, args.hops, args.objective, args.every)
+
+
+def _about(args: argparse.Namespace, ctx: Context) -> dict:
+    return {"name": args.name, "validation": args.validation, "tokens": "bearer" if args.bearer else "bound", "run_url": args.run_url,
+            "started": ctx.system.clock.now()}
+
+
+def _keycloak_withdraw(args: argparse.Namespace) -> int:
+    ctx = _keycloak_context(args)
+    about = _about(args, ctx)
+    result = results.build_withdrawals(ctx, withdrawal.try_all(ctx, args.way), components=dict(args.component), **about)
+    if str(args.output) == "-":
+        print(results.dump(result), end="")
+    else:
+        if args.output:
+            results.save(result, args.output)
+        print(report.markdown([result]), end="")
+    return 1 if any(found["outcome"] == "error" for found in result["ways"].values()) else 0
+
+
+def _keycloak_run(args: argparse.Namespace) -> int:
+    ctx = _keycloak_context(args)
+    about = _about(args, ctx)
+    result = results.build(ctx, run_all(ctx), components=dict(args.component) | {"revocation": "the user's session is deleted"}, **about)
     _finish(result, args.output)
     # A failed check is a finding. A run in which a check got no usable answer is not one to keep.
     return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
@@ -173,6 +193,12 @@ def _faults(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _withdrawals(_args: argparse.Namespace) -> int:
+    for name, text in withdrawal.WAYS.items():
+        print(f"{name:<26} {text}")
+    return 0
+
+
 def _inspect(args: argparse.Namespace) -> int:
     """What a token says about who asked and who is acting. The signature is not printed, and nothing is verified."""
     token = (sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")).strip()
@@ -210,25 +236,30 @@ def parser() -> argparse.ArgumentParser:
     steps = kc.add_subparsers(dest="step", required=True)
     steps.add_parser("secrets", help="print random secrets for one run").set_defaults(func=_keycloak_secrets)
     setup, measure = steps.add_parser("setup", help="create the realm"), steps.add_parser("run", help="run the checks")
+    withdraw = steps.add_parser("withdraw", help="withdraw a request in every way there is, and time what goes on working")
     gateway = steps.add_parser("gateway", help="one call through a gateway that does the exchange")
-    for step in (setup, measure, gateway):
+    for step in (setup, measure, withdraw, gateway):
         step.add_argument("--url", required=True, help="Keycloak's address, the same for everything that talks to it")
         step.add_argument("--admin", default="admin", help="administrator; the password is read from AIB_ADMIN_PASSWORD")
         step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
-    for step in (setup, measure):
+    for step in (setup, measure, withdraw):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
     setup.set_defaults(func=_keycloak_setup)
     gateway.add_argument("--gateway", required=True, help="the gateway's address")
     gateway.set_defaults(func=_keycloak_gateway)
-    add_run_options(measure)
-    measure.add_argument("--records", required=True, help="address of the records tool")
-    measure.add_argument("--billing", required=True, help="address of the billing tool")
-    measure.add_argument("--validation", choices=VALIDATIONS, required=True, help="how the tools were started")
-    measure.add_argument("--bearer", action="store_true", help="ask for plain bearer tokens, not ones bound to the agent's key")
-    measure.add_argument("--name", default="keycloak")
-    measure.add_argument("--component", type=component, action="append", required=True, metavar="NAME=RELEASE",
-                         help="what ran, for the result; may be repeated")
+    for step in (measure, withdraw):
+        add_run_options(step)
+        step.add_argument("--records", required=True, help="address of the records tool")
+        step.add_argument("--billing", required=True, help="address of the billing tool")
+        step.add_argument("--validation", choices=VALIDATIONS, required=True, help="how the tools were started")
+        step.add_argument("--bearer", action="store_true", help="ask for plain bearer tokens, not ones bound to the agent's key")
+        step.add_argument("--name", default="keycloak")
+        step.add_argument("--component", type=component, action="append", required=True, metavar="NAME=RELEASE",
+                          help="what ran, for the result; may be repeated")
     measure.set_defaults(func=_keycloak_run)
+    withdraw.add_argument("--way", action="append", choices=withdrawal.WAYS, metavar="WAY",
+                          help="only this way (see `aib withdrawals`); may be repeated (default: all of them)")
+    withdraw.set_defaults(func=_keycloak_withdraw)
 
     tool = commands.add_parser("tool", help="serve one tool over HTTP")
     tool.add_argument("name", choices=(TOOL, OTHER_TOOL))
@@ -247,6 +278,7 @@ def parser() -> argparse.ArgumentParser:
 
     commands.add_parser("checks", help="list the five questions and their checks").set_defaults(func=_checks)
     commands.add_parser("faults", help="list what the reference can be made to get wrong").set_defaults(func=_faults)
+    commands.add_parser("withdrawals", help="list the ways a request can be withdrawn").set_defaults(func=_withdrawals)
     inspect = commands.add_parser("inspect", help="show whom a token names as user and agents, without verifying it")
     inspect.add_argument("file", nargs="?", default="-", help="a file holding the token (default: standard input)")
     inspect.set_defaults(func=_inspect)

@@ -59,6 +59,21 @@ class KeycloakCommandTests(unittest.TestCase):
         for secret in json.loads(self.secrets.read_text()).values():
             self.assertNotIn(secret, out.read_text() + text)
 
+    def test_withdrawals_are_timed_one_way_or_all_and_end_in_a_result(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
+        records = self.start_tool("records")
+        out = self.tmp / "w.json"
+        command = ("keycloak", "withdraw", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, "--records", records, "--billing", records,
+                   "--hops", 1, "--validation", "introspection", "--every", 0.2, "--component", "keycloak=stand-in", "--bearer")
+        code, text, err = aib(*command, "--way", "nothing", "--way", "disable-user", "-o", out)
+        self.assertEqual((code, err), (0, ""), text)
+        ways = results.load(out)["ways"]
+        self.assertEqual({way: ways[way]["call"]["ended_by"] for way in ways}, {"nothing": "expiry", "disable-user": "withdrawal"})
+        self.assertIn("| `disable-user`: an administrator disables the user | stopped (", text)
+        code, text, _ = aib(*command, "--way", "disable-agent", "-o", "-")
+        self.assertEqual((code, list(json.loads(text)["ways"])), (0, ["disable-agent"]))
+        self.assertEqual(aib(*[*command[:8], "--records", "http://127.0.0.1:1", *command[10:]], "--way", "nothing")[0], 1)
+
     def test_a_run_with_an_unusable_answer_exits_1(self):
         self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[0], 0)
         nowhere = "http://127.0.0.1:1"

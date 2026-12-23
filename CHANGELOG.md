@@ -14,7 +14,9 @@ First stage, with Keycloak 26.8.4 measured. agentgateway and SPIRE run and are n
 - Keycloak as a system under test: realm set-up through the Admin API, scripted sign-in with consent, standard and
   delegated exchange with DPoP, revocation by ending the session, and its events as the issuer's log.
 - The tool as an HTTP server that validates tokens by introspection or offline and logs whom each call named.
-- `aib`: `run`, `keycloak`, `tool`, `report`, `checks`, `faults`, `inspect` and `versions`.
+- `aib`: `run`, `keycloak`, `tool`, `report`, `checks`, `faults`, `withdrawals`, `inspect` and `versions`.
+- `aib keycloak withdraw`: a request withdrawn in nine ways and once not at all, each timed until neither the exchange nor
+  the token in hand works any more.
 - A results format that says whether a run is `reference` or `measured`, holds no tokens, and is never mixed in a table.
 - Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.
