@@ -8,6 +8,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from agent_identity_bench import keycloak
 from agent_identity_bench.clock import SimulatedClock
 from agent_identity_bench.jose import claims_unverified
 from agent_identity_bench.reference import Issuer
@@ -19,21 +20,40 @@ def identifier(name: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
 
 
+class FakeIssuer(Issuer):
+    def detach(self, token):
+        """From here on this token does not end with the ones it came from."""
+        self._parents[claims_unverified(token)["serial"]] = None
+
+    not_before = {}                                 # user -> the second before which a token counts as stale
+    disabled = set()                                # users, and clients by their name
+    revoked = set()                                 # one token at a time, and none that came from it
+
+    def active(self, token):
+        return super().active(token) and self.stands(claims_unverified(token))
+
+    def stands(self, claims):
+        """What Keycloak looks at besides the session."""
+        return claims["iat"] >= self.not_before.get(claims["sub"], 0) and claims["serial"] not in self.revoked \
+            and not {claims["sub"], claims["azp"]} & self.disabled
+
+
 class FakeKeycloak(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, clock=None, single_hop=True, link_events=False):
+    def __init__(self, clock=None, single_hop=True, link_events=False, own_session=False, faults=()):
         self.clock = clock or SimulatedClock()
-        self.single_hop, self.link_events = single_hop, link_events
+        self.single_hop, self.link_events, self.own_session = single_hop, link_events, own_session
         self.created = []                           # (path, body) of every admin POST, in order
         self.realm = None
         self.clients, self.users, self.codes, self.sessions = {}, {}, {}, {}
-        self.permission = False
+        self.permission, self.scopes, self.profiles, self.policies = False, [], [], []
         self.sign_in_fields = []
         super().__init__(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
-        self.issuer = Issuer(key("issuer"), self.clock, 60, url=f"{self.url}/realms/aib",
+        self.issuer = FakeIssuer(key("issuer"), self.clock, 60, frozenset(faults), url=f"{self.url}/realms/aib",
                              ids={name: identifier(f"service-account-{name}") for name in (*AGENTS, "outsider")})
+        self.issuer.not_before, self.issuer.revoked, self.issuer.disabled = {}, set(), set()
 
     # The token endpoint, in Keycloak's terms: scopes choose audiences, and the scope string is longer than what it means.
     def grant(self, form):
@@ -42,6 +62,8 @@ class FakeKeycloak(ThreadingHTTPServer):
             return {"access_token": "admin", "expires_in": 60}
         client = self.clients.get(form["client_id"])
         if client is None or client["secret"] != form.get("client_secret"):
+            return self.error(401, "invalid_client", "Invalid client or Invalid client credentials")
+        if form["client_id"] in self.issuer.disabled:
             return self.error(401, "invalid_client", "Invalid client or Invalid client credentials")
         if kind == "client_credentials":
             return {"access_token": self.issuer.own_token(form["client_id"])}
@@ -59,6 +81,11 @@ class FakeKeycloak(ThreadingHTTPServer):
         if client["attributes"].get("standard.token.exchange.enabled") != "true":
             return self.error(400, "unauthorized_client", "Standard token exchange is not enabled for the requested client")
         subject = form["subject_token"]
+        asked, reachable = form["scope"].split(), {s["name"]: s["protocolMappers"][0]["config"]["included.client.audience"] for s in self.scopes}
+        if self.policies and (extra := {s for s in asked if "." in s} - set(claims_unverified(subject)["scope"].split())):
+            return self.error(400, "invalid_scope", f"Scopes {sorted(extra)} not present in the initial access token")
+        if form["audience"] not in {reachable.get(name) for name in [*asked, *client["defaultClientScopes"]]}:
+            return self.error(400, "invalid_request", f"Requested audience not available: {form['audience']}")
         if self.single_hop and "act" in claims_unverified(subject):
             return self.error(400, "invalid_request", "Invalid may_act claim in the subject_token")
         try:
@@ -66,6 +93,8 @@ class FakeKeycloak(ThreadingHTTPServer):
                                          [s for s in form["scope"].split() if "." in s], self.thumbprint)
         except Refused as refusal:
             return self.error(400, refusal.code, refusal.reason)
+        if self.own_session and "act" in claims_unverified(token):
+            self.issuer.detach(token)               # "always create a transient session for delegation"
         return {"access_token": token}
 
     thumbprint = None                               # set per request from the DPoP header
@@ -119,6 +148,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         self.handle_any(None)
 
+    def do_PUT(self):
+        self.do_POST()
+
     def do_POST(self):
         self.handle_any(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
 
@@ -136,6 +168,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def on_introspect(self, _query, form):
         self.answer(200, {"active": self.server.issuer.active(form["token"])})
+
+    def on_revoke(self, _query, form):
+        if self.server.clients[form["client_id"]]["secret"] != form["client_secret"]:
+            return self.answer(401, {"error": "invalid_client"})
+        if claims_unverified(form["token"])["azp"] != form["client_id"]:
+            return self.answer(400, {"error": "invalid_request", "error_description": "Unmatching clients"})
+        if not self.server.issuer.active(form["token"]):
+            return self.answer(200, {"error": "invalid_token", "error_description": "Invalid token"})
+        self.server.issuer.revoked.add(claims_unverified(form["token"])["serial"])
+        self.answer(200)
 
     def on_token(self, _query, form):
         proof = self.headers.get("DPoP")
@@ -168,15 +210,47 @@ class Handler(BaseHTTPRequestHandler):
         self.server.codes[code] = (query["user"], query["scope"])
         self.answer(302, Location=f"{query['redirect_uri']}?{urllib.parse.urlencode({'state': query['state'], 'code': code})}")
 
+    def end_sessions(self, user):
+        for session, token in list(self.server.sessions.items()):
+            if claims_unverified(token)["sub"] == user:
+                self.server.issuer.revoke(self.server.sessions.pop(session))
+
     def admin(self, path, query, body):
         server = self.server
         if self.headers.get("Authorization") != "Bearer admin":
             return self.answer(401, {"error": "HTTP 401 Unauthorized"})
+        if self.command == "DELETE" and path.endswith(f"/permission/scope/{identifier('permission')}"):
+            server.permission = False
+            return self.answer(204)
+        if self.command == "DELETE" and "/consents/" in path:
+            if path.rpartition("/")[2] != "portal":
+                return self.answer(404, {"error": "Consent nor offline token not found"})
+            self.end_sessions(path.split("/")[3])
+            return self.answer(204)
         if self.command == "DELETE":
             token = server.sessions.pop(path.rpartition("/")[2], None)
             if token is None:
                 return self.answer(404, {"error": "Sesssion not found"})
             server.issuer.revoke(token)
+            return self.answer(204)
+        if self.command == "POST" and path.endswith("/logout"):
+            user = path.split("/")[3]
+            server.issuer.not_before[user] = int(server.clock.now())
+            self.end_sessions(user)
+            return self.answer(204)
+        if self.command == "PUT" and "/client-policies/" in path:
+            document = json.loads(body)
+            if path.endswith("/profiles"):
+                server.profiles = document["profiles"]
+            else:
+                assert {n for p in document["policies"] for n in p["profiles"]} <= {p["name"] for p in server.profiles}
+                server.policies = document["policies"]
+            return self.answer(204)
+        if self.command == "PUT":
+            document, (kind, wanted) = json.loads(body), path.split("/")[2:4]
+            assert document["id"] == wanted, "sent back whole"
+            who = document["clientId"] if kind == "clients" else wanted
+            (server.issuer.disabled.discard if document["enabled"] else server.issuer.disabled.add)(who)
             return self.answer(204)
         if self.command == "POST":
             document = json.loads(body)
@@ -185,14 +259,27 @@ class Handler(BaseHTTPRequestHandler):
                 server.issuer.lifetime = document["accessTokenLifespan"]
             elif path.endswith("/clients"):
                 server.clients[document["clientId"]] = {"attributes": {}, **document}
+            elif path.endswith("/client-scopes"):
+                server.scopes.append(document)
             elif path.endswith("/users"):
                 server.users[document["username"]] = document["credentials"][0]["value"]
             elif path.endswith("/permission/scope"):
                 server.permission = True
             return self.answer(201)
+        if path.endswith("/client-policies/policies"):
+            return self.answer(200, {"policies": server.policies})
+        if path.endswith("/permission/scope/search"):
+            found = server.permission and query["name"] == keycloak.MAY_ACT
+            return self.answer(200, {"id": identifier("permission"), "name": query["name"]}) if found else self.answer(204)
         if path.endswith("/clients"):
             # A search answers with whatever contains the name, as Keycloak's user search does.
             return self.answer(200, [{"id": identifier(n), "clientId": n} for n in [*server.clients, "admin-permissions", "planner-2"]])
+        if path.count("/") == 3 and path.split("/")[2] in ("users", "clients"):
+            key, names = ("username", server.users) if "/users/" in path else ("clientId", server.clients)
+            wanted = path.rpartition("/")[2]
+            name = next(n for n in names if identifier(n) == wanted)
+            return self.answer(200, {"id": wanted, key: name, "enabled": not {name, wanted} & server.issuer.disabled,
+                                     "notBefore": server.issuer.not_before.get(wanted, 0)})
         if path.endswith("/users"):
             return self.answer(200, [{"id": identifier(n), "username": n} for n in server.users])
         if path.endswith("/service-account-user"):

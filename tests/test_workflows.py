@@ -1,3 +1,4 @@
+import os
 import re
 import subprocess
 import unittest
@@ -64,6 +65,30 @@ class ClusterTests(unittest.TestCase):
         report = self.JOBS["report"]["steps"][-2]["run"]
         self.assertIn(f"for mode in {' '.join(MODES)};", report)
 
+    def test_withdrawals_are_tried_wherever_there_is_something_to_exchange(self):
+        job = self.JOBS["withdrawals"]
+        self.assertEqual(set(job["strategy"]["matrix"]["mode"]), set(MODES) - {"passthrough"})
+        self.assertTrue(any(s.get("run", "").startswith("scripts/withdraw.sh") for s in job["steps"]))
+
+    def test_the_downscoped_realm_is_measured_where_there_is_an_exchange_and_kept_apart(self):
+        job = self.JOBS["downscoped"]
+        self.assertEqual(set(job["strategy"]["matrix"]["mode"]), set(MODES) - {"passthrough"})
+        runs = "\n".join(s.get("run", "") for s in job["steps"])
+        self.assertIn('scripts/keycloak-up.sh "$LIFETIME" downscoped', runs)
+        self.assertEqual(runs.count("introspection out/downscoped "), runs.count("scripts/run.sh"))
+
+    def test_the_gateway_is_asked_with_and_without_its_cache_on_one_cluster(self):
+        runs = [s["run"] for s in self.JOBS["gateway"]["steps"] if s.get("run", "").startswith("scripts/gateway.sh")]
+        self.assertEqual([run.split()[1] for run in runs], ["on", "off"])
+
+    def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
+        parts = set(self.JOBS) - {"report"}
+        options = PARSED["cluster.yml"][True]["workflow_dispatch"]["inputs"]["what"]["options"]       # YAML reads `on` as True
+        self.assertEqual(set(options), parts | {"everything"})
+        for name in parts:
+            self.assertIn(f"""fromJSON('["", "everything", "{name}"]')""", self.JOBS[name]["if"])
+        self.assertEqual(set(self.JOBS["report"]["needs"]), parts)
+
     def test_the_runner_is_pinned(self):
         self.assertEqual({job["runs-on"] for job in self.JOBS.values()}, {"ubuntu-24.04"})
 
@@ -79,8 +104,9 @@ class CiTests(unittest.TestCase):
 
     def test_the_gateway_step_cuts_out_the_configuration_the_cluster_uses(self):
         step = next(s["run"] for job, s in steps("ci.yml") if job == "gateway-config" and "run" in s)
-        line = next(part for part in step.splitlines() if part.startswith("sed"))
-        cut = subprocess.run(["bash", "-c", line.partition(" > ")[0]], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        line = next(part.strip() for part in step.splitlines() if part.strip().startswith("sed"))
+        cut = subprocess.run(["bash", "-c", line.partition(" > ")[0]], cwd=ROOT, capture_output=True, text=True, check=True,
+                             env={**os.environ, "GATEWAY_CACHE_ENTRIES": "8192"}).stdout
         self.assertEqual(yaml.safe_load(cut), yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"]))
 
 

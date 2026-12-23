@@ -1,8 +1,11 @@
 import copy
 import unittest
 
-from agent_identity_bench import report
+from agent_identity_bench import report, results, withdrawal
+from agent_identity_bench.checks import Context
+from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.results import REFERENCE_NOTE, ResultError
+from tests.keys import key
 from tests.test_results import reference_result
 
 
@@ -70,3 +73,70 @@ class ReportTests(unittest.TestCase):
         bad["checks"]["caller-named"]["detail"] = "a | b\n## [x](http://y) <img>"
         text = report.markdown([bad])
         self.assertIn(r"a \| b ## \[x\](http://y) \<img\>", text)
+
+
+def withdrawals(mode="delegation", *faults):
+    system = ReferenceSystem(mode, faults, lifetime=30, keys=key)
+    ctx = Context(system, 1)
+    return results.build_withdrawals(ctx, withdrawal.try_all(ctx, ["nothing", "sign-out"]), name="reference",
+                                     components=system.components(), validation="introspection", faults=list(faults))
+
+
+class ComparisonTests(unittest.TestCase):
+    def setUp(self):
+        self.before = reference_result("exchange", 1, "widen-scope")
+        self.after = reference_result()
+
+    def test_only_the_checks_that_changed_are_listed(self):
+        changed = [name for name in self.after["checks"] if self.after["checks"][name]["outcome"] != self.before["checks"][name]["outcome"]]
+        self.assertIn("scope-not-widened", changed)
+        text = report.comparison([self.before], [self.after])
+        self.assertTrue(text.startswith(f"1 configuration on both sides, {len(changed)} check{'' if len(changed) == 1 else 's'} changed.\n"), text)
+        self.assertEqual(text.count("| **fail** | pass |"), len(changed))
+
+    def test_nothing_changed_is_said_in_one_line(self):
+        self.assertEqual(report.comparison([self.after], [self.after]), "1 configuration on both sides, 0 checks changed.\n")
+
+    def test_what_cannot_be_compared_is_refused(self):
+        for why, other in (("no configuration in common", {**self.after, "hops": 2 if self.after["hops"] == 1 else 1}),
+                           ("not comparable: token_lifetime", {**self.after, "token_lifetime_seconds": 1}),
+                           ("no results to report", None)):
+            with self.subTest(why), self.assertRaisesRegex(ResultError, why):
+                report.comparison([self.after], [other] if other else [])
+        with self.assertRaisesRegex(ResultError, "only runs of the checks"):
+            report.comparison([withdrawals()], [withdrawals()])
+
+
+class RealmTests(unittest.TestCase):
+    def test_a_downscoped_realm_is_a_column_of_its_own(self):
+        plain = reference_result()
+        text = report.markdown([plain, results.validate({**plain, "realm": "downscoped"})])
+        self.assertIn("1 per column", text)
+        headings = [line for line in text.splitlines() if line.startswith("| Check |")]
+        self.assertTrue(headings)
+        for heading in headings:
+            self.assertEqual((heading.count("reference, exchange"), heading.count(", downscoped realm |")), (2, 1), heading)
+
+    def test_a_realm_nobody_knows_is_refused(self):
+        with self.assertRaisesRegex(ResultError, "unknown realm 'magic'"):
+            results.validate({**reference_result(), "realm": "magic"})
+
+
+class WithdrawalReportTests(unittest.TestCase):
+    def test_what_a_withdrawal_did_not_stop_stands_out_and_the_control_does_not(self):
+        text = report.markdown([withdrawals("delegation", "exchange-after-revocation"), withdrawals("passthrough")])
+        exchange, call = text.split("## After it was withdrawn: ")[1:]
+        self.assertIn("| `nothing`: nothing is withdrawn: the control | went on until it expired (30 s) | does not arise |", exchange)
+        self.assertIn("| `sign-out`: the user's session is ended | **went on until it expired (30 s)** | does not arise |", exchange)
+        self.assertIn("| `sign-out`: the user's session is ended | stopped (0 s) | stopped (0 s) |", call)
+
+    def test_repeats_that_disagree_are_counted_and_never_merged(self):
+        end = lambda by, seconds: {"outcome": "timed", "call": {"ended_by": by, "seconds": seconds, "reason": "x"}}
+        self.assertEqual(report.ending("sign-out", "call", [end("withdrawal", 0.1), end("expiry", 60), end("withdrawal", 0.3)]),
+                         "**stopped (0.2 s, 0.1–0.3) in 2 of 3 runs; went on until it expired (60 s) in 1 of 3 runs**")
+        self.assertEqual(report.ending("sign-out", "call", [{"outcome": "unsupported", "reason": "x"}]), "unsupported")
+        self.assertEqual(report.ending("sign-out", "call", [{"outcome": "error", "reason": "x"}]), "**error**")
+
+    def test_checks_and_withdrawals_are_not_put_in_one_report(self):
+        with self.assertRaisesRegex(ResultError, "different things: checks and withdrawals"):
+            report.markdown([withdrawals(), reference_result()])

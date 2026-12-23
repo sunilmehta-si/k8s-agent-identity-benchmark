@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import results
+from agent_identity_bench import results, withdrawal
 from agent_identity_bench.checks import Context, Finding, run_all
 from agent_identity_bench.reference import ReferenceSystem
 from tests.keys import key
@@ -74,3 +74,37 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(self.good["checks"]["revocation-stops-calls"]["seconds"], 0)
         self.assertNotIn("seconds", self.good["checks"]["user-kept"])
         self.assertIsNone(Finding("pass", "x").seconds)
+
+
+class WithdrawalResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        system = ReferenceSystem("delegation", lifetime=30, keys=key)
+        ctx = Context(system, 1)
+        cls.good = results.build_withdrawals(ctx, withdrawal.try_all(ctx, ["nothing", "sign-out"]), name="reference",
+                                             components=system.components(), validation=system.validation)
+
+    def broken(self, why, **ways):
+        with self.assertRaisesRegex(results.ResultError, why):
+            results.validate({**self.good, "ways": {**self.good["ways"], **ways}})
+
+    def test_it_says_what_was_asked_and_an_older_file_means_the_checks(self):
+        self.assertEqual(results.kind(self.good), "withdrawals")
+        self.assertEqual(results.kind(reference_result()), "checks")
+        with self.assertRaisesRegex(results.ResultError, "unknown kind 'typo'"):
+            results.validate({**self.good, "kind": "typo"})
+
+    def test_a_time_that_is_missing_or_unusable_is_refused(self):
+        timed = self.good["ways"]["sign-out"]
+        self.broken("not ones this version knows", magic=timed)
+        self.broken("no usable outcome", **{"sign-out": {"outcome": "error"}})
+        self.broken("does not say when each of call, exchange ended", **{"sign-out": {"outcome": "timed", "call": timed["call"]}})
+        self.broken("unusable time for call", **{"sign-out": {**timed, "call": {**timed["call"], "seconds": None}}})
+        self.broken("unusable time for call", **{"sign-out": {**timed, "call": {**timed["call"], "ended_by": "luck"}}})
+
+    def test_with_the_users_own_token_only_the_call_is_timed(self):
+        timed = {"outcome": "timed", "call": self.good["ways"]["sign-out"]["call"]}
+        results.validate({**self.good, "mode": "passthrough", "ways": {"sign-out": timed}})
+
+    def test_a_way_that_got_no_answer_keeps_the_reason(self):
+        results.validate({**self.good, "ways": {"sign-out": {"outcome": "error", "reason": "refused"}}})

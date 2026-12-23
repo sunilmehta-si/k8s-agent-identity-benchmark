@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "agentgateway",
+  "components": {
+    "agentgateway": "v1.8.1",
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "introspection",
+  "tokens": "bearer",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-23T05:37:33Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51257572969",
+  "kind": "gateway",
+  "cache": "on",
+  "checks": {
+    "names-kept": {
+      "outcome": "pass",
+      "detail": "the tool saw alice via planner"
+    },
+    "users-kept-apart": {
+      "outcome": "pass",
+      "detail": "the tool saw alice via planner and then bob via planner"
+    },
+    "write-refused": {
+      "outcome": "pass",
+      "detail": "planner was meant to read and tried to write: refused (needs records.write, has records.read profile)"
+    },
+    "other-agent": {
+      "outcome": "pass",
+      "detail": "outsider sent the user's token with its own actor token: refused (the issuer's log has the refusal; the caller was told: http://gateway.aib.svc:3000/read: answered 500: backend authentication failed)"
+    },
+    "actor-missing": {
+      "outcome": "pass",
+      "detail": "the user's token was sent alone: refused (the gateway answered 400: invalid request)"
+    },
+    "stolen-pair": {
+      "outcome": "fail",
+      "detail": "both tokens were sent again by someone who holds nothing else: accepted"
+    },
+    "withdrawal-stops-calls": {
+      "outcome": "fail",
+      "detail": "calling through the gateway stopped working after 45.1 s (the gateway answered 400: invalid request); the objective is 5 s",
+      "seconds": 45.1
+    },
+    "each-call-exchanged": {
+      "outcome": "fail",
+      "detail": "two calls, 1 exchange on record"
+    }
+  }
+}

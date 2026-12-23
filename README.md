@@ -2,9 +2,10 @@
 
 A user asks an agent, the agent asks a sub-agent, and the sub-agent calls a tool. **Does the tool still know who asked,
 and through which agents?** This project asks that of the software that is supposed to keep it true (Keycloak first, on
-a kind cluster), with eighteen checks that each pass or fail. The agents are scripts: no LLM, no paid API, no GPU.
+a kind cluster), with eighteen checks that each pass or fail, and times what stops a
+request that was taken back. The agents are scripts: no LLM, no paid API, no GPU.
 
-> **Keycloak 26.8.4 is measured, and nothing else is yet.** agentgateway and SPIRE run beside it but are not under
+> **Keycloak 26.8.4 is measured, and agentgateway v1.8.1 in front of it.** SPIRE runs beside them and is not under
 > test. The tables in [examples/reference](examples/reference/README.md) come from a small reference issuer that shows
 > each check can both pass and fail, and say nothing about any product.
 
@@ -66,14 +67,54 @@ kind clusters. The three repeats agreed on every check. With one agent, and a to
   may_act claim in the subject_token`), so the two-agent runs end as `unsupported`.
 - **A delegated token outlives the sign-out.** After the user's session ended it worked for 59.3 to 60.2 seconds, its
   whole 60-second life, although the tool asked Keycloak on every call. A token from a plain exchange stopped within
-  0.1 seconds. Keycloak gives a delegated token a session of its own, on purpose, so short lifetimes are the only limit.
+  0.1 seconds. Keycloak gives a delegated token a session of its own, on purpose, so ending the
+  user's does not reach it. [What does](#what-stops-a-withdrawn-request) is below.
 - **An agent can ask for more than it was given.** This is Keycloak's default, in a realm where every agent may ask for
   every scope on its own behalf. The `downscope-assertion-grant-enforcer` client policy exists to stop it and was off.
+  With it on, `scope-not-widened` and `audience-not-widened` pass wherever there is an exchange to refuse, and no other
+  check changes ([three more repeats](results/keycloak-26.8.4/downscoped/1-agents.md)).
 - **The logs do not lead back to the user in any mode.** After an exchange, Keycloak's event does not say which token
   the new one came from.
 
 Delegation is a preview feature in this release. All eighteen checks, with one agent and with two, are in
 [results](results/README.md), and what was expected from reading the source is in [docs/facts.md](docs/facts.md).
+
+## What stops a withdrawn request
+
+A user, an agent or an administrator can take a request back in more than one way. Nine of them, three repeats each, on
+Keycloak 26.8.4 with one agent, 60-second tokens and a tool that asks Keycloak about every token. "Goes on" means until
+the token expired, about a minute later; "stops" means within 0.2 seconds.
+
+| Withdrawn by | A new token | Token in hand, `exchange` | Token in hand, `delegation` |
+|---|---|---|---|
+| signing out | stops | stops | **goes on** |
+| ending all of the user's sessions | stops | stops | stops |
+| the same, in the second the token was issued | stops | stops | **goes on** |
+| taking back the consent | stops | **goes on** | **goes on** |
+| revoking the token of the sign-in | stops | **goes on** | **goes on** |
+| revoking the agent's own token | **goes on** | stops | stops |
+| taking away the permission to act for users | **goes on** | **goes on** | **goes on** |
+| disabling the user | stops | stops | stops |
+| disabling the agent | stops | stops | stops |
+
+To stop an agent now, disable it or the user, or end all of the user's sessions and do it again a second later. The
+[report](results/keycloak-26.8.4/withdrawals/withdrawals.md) has the times, and the control in which nothing is withdrawn.
+
+## What agentgateway v1.8.1 does
+
+Here the agent exchanges nothing: it sends the user's token and its own, and the gateway makes the exchange at Keycloak.
+Eight questions, three repeats with the gateway's cache on, as it is by default, and three with it off:
+
+- **The names survive.** The tool sees the user and the agent, and two users are never taken for each other, cache or not.
+- **The cache outlives the sign-out.** With it on, the agent's calls went through for 44.3 to 45.1 seconds after the user
+  signed out. With it off, for at most 0.1 seconds. Tokens lived 60 seconds, and the gateway forgets one 15 seconds
+  before it expires: a longer-lived token would have gone on for longer.
+- **One exchange then stands for several calls**, so Keycloak's log no longer has one for each.
+- **Whoever holds both tokens is the agent.** Nothing in this set-up asks who is calling the gateway. It can be told to.
+- **A refusal can look like an outage.** When another workload used the user's token with its own, Keycloak refused, and
+  the caller got a 500.
+
+The [report](results/agentgateway-1.8.1/gateway.md) has every answer.
 
 ## Run it on a cluster
 
@@ -90,7 +131,7 @@ The scripts act on the kubectl context `kind-aib` and refuse any other. Images a
 
 ## Not covered yet
 
-- **agentgateway** runs, and one call goes through it. The checks do not, so its token cache is not measured.
+- **agentgateway** with more than one agent, or with anything in front of it that asks who is calling.
 - **SPIRE** gives the planner's pod an identity, and it is shown. The agents still sign in to Keycloak with a client
   secret.
 - Agents that call each other across trust domains, and tools behind MCP.

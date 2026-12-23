@@ -4,6 +4,15 @@
 |---|---|---|---|---|
 | [50993973897](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897), 22 December 2026 | Keycloak 26.8.4 on Kubernetes 1.37.0 | 36, three per configuration | [report](keycloak-26.8.4/1-agents.md) | [report](keycloak-26.8.4/2-agents.md) |
 
+| [51257578197](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51257578197), 23 December 2026 | the same, with the downscoping client policy on | 12, three per configuration | [report](keycloak-26.8.4/downscoped/1-agents.md) | [report](keycloak-26.8.4/downscoped/2-agents.md) |
+
+Other questions than the eighteen checks:
+
+| Run | Asked | Runs | Report |
+|---|---|---|---|
+| [51255148707](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51255148707) and [51256772054](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51256772054), 23 December 2026 | nine ways to withdraw a request at Keycloak 26.8.4 | 6, three per mode | [report](keycloak-26.8.4/withdrawals/withdrawals.md) |
+| [51257572969](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51257572969), 23 December 2026 | agentgateway v1.8.1 in front of Keycloak 26.8.4, with its cache on and off | 6, three per setting | [report](agentgateway-1.8.1/gateway.md) |
+
 The JSON files beside each report are the run's own, each with the link to it, and the reports are made from them with
 `aib report`. An earlier run with one repeat gave the same outcome on every check and is not committed.
 

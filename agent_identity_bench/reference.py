@@ -12,7 +12,8 @@ from . import chain
 from .clock import Clock, SimulatedClock
 from .dpop import make_proof
 from .jose import PrivateKey, TokenError, claims_unverified, sign_jwt, verify_jwt
-from .system import AGENTS, MODES, OTHER_TOOL, OUTSIDER, TOOL, USERS, Refused, Request
+from .scenario import Walk
+from .system import AGENTS, MODES, OTHER_TOOL, OUTSIDER, TOOL, USERS, Refused, Request, Withdrawn
 from .tool import Reply, Tool, audiences, scopes
 
 ISSUER = "http://reference-issuer.invalid"
@@ -232,6 +233,13 @@ class ReferenceSystem:
 
     def revoke(self, user: str, login_token: str) -> None:
         self.issuer.revoke(login_token)
+
+    def withdraw(self, way: str, journey: Walk) -> Withdrawn:
+        if way == "sign-out":
+            self.revoke(journey.user, journey.login)
+        elif way != "nothing":
+            raise Refused("unsupported_way", f"the reference issuer cannot withdraw by {way}")
+        return Withdrawn(journey)
 
     def tool_log(self) -> list[dict]:
         return [entry for tool in self.tools.values() for entry in tool.log]

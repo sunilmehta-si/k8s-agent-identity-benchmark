@@ -1,19 +1,21 @@
 import re
 import unittest
+from collections import Counter
 from pathlib import Path
 
-from agent_identity_bench import __version__, report, results
+from agent_identity_bench import __version__, gateway, report, results
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
 from agent_identity_bench.system import MODES
 from agent_identity_bench.versions import pinned_version, read_pins
+from agent_identity_bench.withdrawal import PROBES, WAYS
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
 METHODOLOGY = (ROOT / "docs/methodology.md").read_text()
 DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/**/*.md"), *ROOT.glob("examples/**/*.md")])
-WORDS = {18: "eighteen", 19: "nineteen"}
+WORDS = {8: "eight", 9: "nine", 18: "eighteen", 19: "nineteen"}
 
 
 class ResultTests(unittest.TestCase):
@@ -78,6 +80,109 @@ class ResultTests(unittest.TestCase):
         self.assertEqual({run["evidence"] for run in runs}, {"reference"})
 
 
+class DownscopedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/keycloak-26.8.4"
+        cls.before, cls.after = ([results.load(path) for path in sorted(side.glob("*.json"))] for side in (cls.dir, cls.dir / "downscoped"))
+
+    def test_the_runs_are_three_per_configuration_on_a_downscoped_realm(self):
+        self.assertEqual({(r["evidence"], r["realm"], r["components"]["keycloak"], r["validation"]) for r in self.after},
+                         {("measured", "downscoped", "26.8.4", "introspection")})
+        self.assertEqual(Counter((r["mode"], r["hops"]) for r in self.after), {(m, h): 3 for m in ("exchange", "delegation") for h in (1, 2)})
+        self.assertIn(self.after[0]["run_url"], (ROOT / "results/README.md").read_text())
+
+    def test_the_policy_changes_two_checks_and_no_other(self):
+        text = report.comparison(self.before, self.after)
+        titles = {c.title for c in CHECKS if c.id in ("scope-not-widened", "audience-not-widened")}
+        rows = re.findall(r"^\| (\w+, \d agents?), introspection \| (.*?) \| \*\*fail\*\* \| pass \|$", text, re.M)
+        self.assertEqual({title for _, title in rows}, titles)
+        self.assertEqual({where for where, _ in rows}, {"delegation, 1 agent", "exchange, 1 agent", "exchange, 2 agents"})
+        self.assertIn(f"4 configurations on both sides, {len(rows)} checks changed.", text)
+
+    def test_the_reports_are_made_from_the_files_beside_them(self):
+        for hops in (1, 2):
+            runs = [r for mode in ("exchange", "delegation") for r in self.after if (r["mode"], r["hops"]) == (mode, hops)]
+            self.assertEqual((self.dir / f"downscoped/{hops}-agents.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
+class WithdrawalResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/keycloak-26.8.4/withdrawals"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("*.json"))]
+
+    def ended(self, way, probe, mode):
+        return {r["ways"][way][probe]["ended_by"] for r in self.runs if r["mode"] == mode}
+
+    def test_every_way_was_tried_three_times_in_each_mode(self):
+        self.assertEqual(Counter(r["mode"] for r in self.runs), {"exchange": 3, "delegation": 3})
+        self.assertEqual({(r["evidence"], r["components"]["keycloak"], r["validation"], r["token_lifetime_seconds"]) for r in self.runs},
+                         {("measured", "26.8.4", "introspection", 60)})
+        listed = (ROOT / "results/README.md").read_text()
+        for run in self.runs:
+            self.assertEqual(list(run["ways"]), list(WAYS))
+            self.assertEqual({found["outcome"] for found in run["ways"].values()}, {"timed"})
+            self.assertIn(run["run_url"], listed)
+
+    def test_the_table_in_the_readme_is_the_runs(self):
+        section = README.split("## What stops a withdrawn request")[1].split("\n## ")[0]
+        rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in section.splitlines() if line.startswith("| ")][1:]
+        self.assertEqual(len(rows), len(WAYS) - 1)
+        said = {"withdrawal": "stops", "expiry": "**goes on**"}
+        for (_, *cells), way in zip(rows, list(WAYS)[1:]):
+            new = {said[e] for mode in ("exchange", "delegation") for e in self.ended(way, "exchange", mode)}
+            self.assertEqual(cells, [*new, *(said[e] for mode in ("exchange", "delegation") for e in self.ended(way, "call", mode))], way)
+        stopped = [found[probe]["seconds"] for r in self.runs for found in r["ways"].values() for probe in PROBES if found[probe]["ended_by"] == "withdrawal"]
+        self.assertIn(f"within {max(stopped):g} seconds", section)
+
+    def test_the_repeats_agree_and_the_control_goes_on_to_the_end(self):
+        for way in WAYS:
+            for probe in PROBES:
+                for mode in ("exchange", "delegation"):
+                    self.assertEqual(len(self.ended(way, probe, mode)), 1, (way, probe, mode))
+        self.assertEqual({e for probe in PROBES for mode in ("exchange", "delegation") for e in self.ended("nothing", probe, mode)}, {"expiry"})
+
+    def test_the_report_is_made_from_the_files_beside_it(self):
+        runs = sorted(self.runs, key=lambda r: r["mode"], reverse=True)
+        self.assertEqual((self.dir / "withdrawals.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
+class GatewayResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/agentgateway-1.8.1"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("*.json"))]
+
+    def found(self, check, cache):
+        return [r["checks"][check] for r in self.runs if r["cache"] == cache]
+
+    def test_the_runs_are_three_per_setting_on_the_release_named(self):
+        self.assertEqual(Counter(r["cache"] for r in self.runs), {"on": 3, "off": 3})
+        self.assertEqual({(r["evidence"], r["components"]["agentgateway"], r["components"]["keycloak"], r["validation"], r["token_lifetime_seconds"])
+                          for r in self.runs}, {("measured", "v1.8.1", "26.8.4", "introspection", 60)})
+        self.assertIn(self.runs[0]["run_url"], (ROOT / "results/README.md").read_text())
+
+    def test_the_repeats_agree_and_only_these_fail(self):
+        for cache, failed in (("on", {"stolen-pair", "withdrawal-stops-calls", "each-call-exchanged"}), ("off", {"stolen-pair"})):
+            for item in gateway.CHECKS:
+                self.assertEqual({f["outcome"] for f in self.found(item.id, cache)}, {"fail" if item.id in failed else "pass"}, (item.id, cache))
+
+    def test_the_claims_in_the_readme(self):
+        section = README.split("## What agentgateway v1.8.1 does")[1].split("\n## ")[0]
+        kept, stopped = ([f["seconds"] for f in self.found("withdrawal-stops-calls", cache)] for cache in ("on", "off"))
+        self.assertIn(f"for {min(kept):g} to {max(kept):g} seconds", section)
+        self.assertLessEqual(max(stopped), 0.1)
+        for cache in results.CACHE:
+            for finding in self.found("other-agent", cache):
+                self.assertIn("the issuer's log has the refusal; the caller was told: ", finding["detail"])
+                self.assertIn("answered 500", finding["detail"])
+
+    def test_the_report_is_made_from_the_files_beside_it(self):
+        runs = sorted(self.runs, key=lambda r: r["cache"])
+        self.assertEqual((self.dir / "gateway.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
 class ClaimTests(unittest.TestCase):
     def test_the_questions_and_checks_are_the_ones_that_run(self):
         rows = dict(re.findall(r"^\| ([^|]*\?) \| ([^|]*) \|$", README, re.M))
@@ -109,6 +214,15 @@ class ClaimTests(unittest.TestCase):
         args = parser().parse_args(["run"])
         self.assertEqual((args.every, args.objective), (1, 5))
         self.assertIn("(one second by\ndefault) and the objective (five seconds by default)", METHODOLOGY)
+
+    def test_the_gateway_has_as_many_questions_of_its_own_as_it_says(self):
+        self.assertIn(f"has\n{WORDS[len(gateway.CHECKS)]} of its own", METHODOLOGY)
+        self.assertIn("`stolen-pair`", METHODOLOGY)
+        self.assertIn("stolen-pair", {item.id for item in gateway.CHECKS})
+
+    def test_the_ways_to_withdraw_are_as_many_as_it_says(self):
+        self.assertIn(f"withdrawn in {WORDS[len(WAYS) - 1]} ways and once not at all", (ROOT / "CHANGELOG.md").read_text())
+        self.assertEqual(next(iter(WAYS)), "nothing")
 
     def test_the_changelog_names_the_releases_that_are_pinned_and_every_command(self):
         text = (ROOT / "CHANGELOG.md").read_text()

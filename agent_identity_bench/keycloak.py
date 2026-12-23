@@ -10,16 +10,18 @@ import urllib.parse
 from collections.abc import Iterable
 from html.parser import HTMLParser
 
-from . import web
+from . import keycloak_withdrawal, web
 from .clock import Clock, RealClock
 from .dpop import make_proof
 from .jose import PrivateKey, claims_unverified
-from .system import AGENTS, OTHER_TOOL, OUTSIDER, TOOL, USERS, Refused, Request, SystemFailure
+from .scenario import Walk
+from .system import AGENTS, OTHER_TOOL, OUTSIDER, TOOL, USERS, Refused, Request, SystemFailure, Withdrawn
 from .tool import ACTIONS, Reply, scope_for
 
 REALM = "aib"
 PORTAL = "portal"                                   # the application the user signs in to
 REDIRECT = "http://portal.invalid/callback"         # never opened: the code is read from the redirect itself
+MAY_ACT = "agents may act for users"                # the permission that lets a delegation happen
 TOOLS = (TOOL, OTHER_TOOL)
 WORKLOADS = (*AGENTS, OUTSIDER)
 EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
@@ -41,9 +43,14 @@ def for_agent(agent: str) -> str:
     return f"for-{agent}"
 
 
-def _audience_scope(name: str, audience: str) -> dict:
+def reaches(agent: str) -> str:
+    """The same effect as a default scope that no token names, for a realm in which nobody may ask for more scopes."""
+    return f"reaches-{agent}"
+
+
+def _audience_scope(name: str, audience: str, named: bool = True) -> dict:
     return {"name": name, "protocol": "openid-connect",
-            "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "true"},
+            "attributes": {"include.in.token.scope": str(named).lower(), "display.on.consent.screen": str(named).lower()},
             "protocolMappers": [{"name": f"audience {audience}", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
                                  "config": {"included.client.audience": audience, "access.token.claim": "true",
                                             "id.token.claim": "false"}}]}
@@ -58,6 +65,13 @@ def realm_settings(lifetime: int) -> dict:
 def client_scopes() -> list[dict]:
     return [_audience_scope(scope_for(tool, action), tool) for tool in TOOLS for action in ACTIONS] \
         + [_audience_scope(for_agent(agent), agent) for agent in AGENTS]
+
+
+def downscoping() -> tuple[dict, dict]:
+    """The client profile and policy that make Keycloak refuse an exchange for more than the subject token has."""
+    return ({"profiles": [{"name": "downscope", "executors": [{"executor": "downscope-assertion-grant-enforcer", "configuration": {}}]}]},
+            {"policies": [{"name": "downscope every exchange", "enabled": True, "profiles": ["downscope"],
+                           "conditions": [{"condition": "any-client", "configuration": {}}]}]})
 
 
 def clients(secret: dict[str, str]) -> list[dict]:
@@ -117,23 +131,59 @@ class Admin:
     def client_id(self, name: str) -> str:
         return self.one(f"/{REALM}/clients?clientId={urllib.parse.quote(name)}", "clientId", name)["id"]
 
+    def is_downscoped(self) -> bool:
+        """Read from the realm itself, so that a result cannot say one thing of a realm set up as another."""
+        found = self.get(f"/{REALM}/client-policies/policies")
+        if not isinstance(found, dict):
+            raise SystemFailure("the realm's client policies are not an object")
+        wanted = downscoping()[1]["policies"][0]
+        return any(p.get("name") == wanted["name"] and p.get("enabled") for p in found.get("policies") or [])
 
-def set_up(admin: Admin, secret: dict[str, str], lifetime: int) -> None:
+    def enable(self, path: str, enabled: bool) -> None:
+        """A user or a client, sent back whole: what a partial one leaves out is not always left alone."""
+        found = self.get(path)
+        if not isinstance(found, dict):
+            raise SystemFailure(f"{path} is not an object")
+        self.send("PUT", path, {**found, "enabled": enabled})
+
+    def permissions(self) -> str:
+        return f"/{REALM}/clients/{self.client_id('admin-permissions')}/authz/resource-server"
+
+    def allow_delegation(self) -> None:
+        """Who may act for whom: without this Keycloak drops the delegation scope and says so only in its own log."""
+        self.send("POST", f"{self.permissions()}/permission/scope", {"name": MAY_ACT, "resourceType": "Users", "scopes": ["delegate"],
+                                                                      "policies": ["agents"]})
+
+    def forbid_delegation(self) -> None:
+        at = f"{self.permissions()}/permission/scope"
+        found = self.get(f"{at}/search?{urllib.parse.urlencode({'name': MAY_ACT})}")
+        if not isinstance(found, dict) or "id" not in found:
+            raise SystemFailure(f"no permission named {MAY_ACT}")
+        self.send("DELETE", f"{at}/{found['id']}")
+
+
+def set_up(admin: Admin, secret: dict[str, str], lifetime: int, downscope: bool = False) -> None:
     """A fresh realm. Built through the API and not by import: an import that lists client scopes leaves out the built-in
     ones, and `delegation:client` is one of those."""
     admin.send("POST", "", realm_settings(lifetime))
     for scope in client_scopes():
         admin.send("POST", f"/{REALM}/client-scopes", scope)
+    following = dict(zip(AGENTS, AGENTS[1:])) if downscope else {}
+    for agent in following.values():
+        admin.send("POST", f"/{REALM}/client-scopes", _audience_scope(reaches(agent), agent, named=False))
     for client in clients(secret):
+        if client["clientId"] in following:         # who comes next is then the realm's to say, and not in the user's token
+            client = {**client, "defaultClientScopes": [*client["defaultClientScopes"], reaches(following[client["clientId"]])]}
         admin.send("POST", f"/{REALM}/clients", client)
     for name in USERS:
         admin.send("POST", f"/{REALM}/users", user(name, secret[name]))
-    # Who may act for whom: without this Keycloak drops the delegation scope and says so only in its own log.
-    permissions = f"/{REALM}/clients/{admin.client_id('admin-permissions')}/authz/resource-server"
-    admin.send("POST", f"{permissions}/policy/client", {"name": "agents", "logic": "POSITIVE",
-                                                        "clients": [admin.client_id(agent) for agent in AGENTS]})
-    admin.send("POST", f"{permissions}/permission/scope", {"name": "agents may act for users", "resourceType": "Users",
-                                                           "scopes": ["delegate"], "policies": ["agents"]})
+    admin.send("POST", f"{admin.permissions()}/policy/client", {"name": "agents", "logic": "POSITIVE",
+                                                                 "clients": [admin.client_id(agent) for agent in AGENTS]})
+    admin.allow_delegation()
+    if downscope:
+        profiles, policies = downscoping()
+        admin.send("PUT", f"/{REALM}/client-policies/profiles", profiles)
+        admin.send("PUT", f"/{REALM}/client-policies/policies", policies)
 
 
 class _Form(HTMLParser):
@@ -163,13 +213,15 @@ class _Form(HTMLParser):
 
 class KeycloakSystem:
     evidence = "measured"
+    portal = PORTAL
 
     def __init__(self, base: str, tools: dict[str, str], secret: dict[str, str], admin: Admin, *, mode: str, lifetime: float,
-                 sender_constrained: bool = True, clock: Clock | None = None) -> None:
+                 sender_constrained: bool = True, downscoped: bool = False, clock: Clock | None = None) -> None:
         self.base, self.tools, self.mode, self.lifetime = base.rstrip("/"), tools, mode, lifetime
         self.clock = clock or RealClock()
-        self.sender_constrained = sender_constrained
-        self._secret, self._admin = secret, admin
+        self.sender_constrained, self.downscoped = sender_constrained, downscoped
+        self._secret, self.admin = secret, admin
+        self.disabled: set[str] = set()             # clients this run disabled itself
         self._keys = {name: PrivateKey.generate() for name in WORKLOADS} if sender_constrained else {}
         self._endpoint = f"{self.base}/realms/{REALM}/protocol/openid-connect"
         self.names = {name: name for name in WORKLOADS}
@@ -178,6 +230,12 @@ class KeycloakSystem:
         for name in WORKLOADS:
             account = admin.get(f"/{REALM}/clients/{admin.client_id(name)}/service-account-user")
             self.names[account["id"]] = name
+
+    def user_path(self, user: str) -> str:
+        return f"/{REALM}/users/{next(identifier for identifier, name in self.names.items() if name == user)}"
+
+    def client_path(self, name: str) -> str:
+        return f"/{REALM}/clients/{self.admin.client_id(name)}"
 
     # --- signing in ---------------------------------------------------------------------------------------------------
 
@@ -235,7 +293,7 @@ class KeycloakSystem:
         if answer.status == 200 and isinstance(document.get("access_token"), str):
             return document["access_token"]
         error, reason = str(document.get("error")), str(document.get("error_description", ""))
-        if 400 <= answer.status < 500 and "error" in document and error not in SETUP_ERRORS:
+        if 400 <= answer.status < 500 and "error" in document and (error not in SETUP_ERRORS or form["client_id"] in self.disabled):
             raise Refused(error, reason)
         raise SystemFailure(f"{answer.where}: answered {answer.status}: {error}: {reason}")
 
@@ -243,7 +301,7 @@ class KeycloakSystem:
         return self._token({"grant_type": "client_credentials", "client_id": agent, "client_secret": self._secret[agent]})
 
     def exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: Iterable[str]) -> str:
-        wanted = [*scope, *([for_agent(audience)] if audience in AGENTS else [])]
+        wanted = [*scope, *([for_agent(audience)] if audience in AGENTS and not self.downscoped else [])]
         form = {"grant_type": EXCHANGE_GRANT, "client_id": client, "client_secret": self._secret[client],
                 "subject_token": subject_token, "subject_token_type": ACCESS_TYPE, "requested_token_type": ACCESS_TYPE,
                 "audience": audience, "scope": " ".join(wanted)}
@@ -277,7 +335,18 @@ class KeycloakSystem:
         session = claims_unverified(login_token).get("sid")
         if not isinstance(session, str):
             raise SystemFailure("the user's token names no session to end")
-        self._admin.send("DELETE", f"/{REALM}/sessions/{urllib.parse.quote(session, safe='')}")
+        self.admin.send("DELETE", f"/{REALM}/sessions/{urllib.parse.quote(session, safe='')}")
+
+    def revoke_token(self, token: str) -> None:
+        """RFC 7009, as the client the token was issued to: Keycloak takes it from no other."""
+        client = claims_unverified(token)["azp"]
+        answer = web.request("POST", f"{self._endpoint}/revoke", form={
+            "token": token, "client_id": client, "client_secret": self._secret[client]})
+        if answer.status != 200 or answer.body:         # a token it did not take is a 200 with an error in it
+            raise SystemFailure(f"{answer.where}: answered {answer.status} to {client}: {answer.text[:300]}")
+
+    def withdraw(self, way: str, journey: Walk) -> Withdrawn:
+        return keycloak_withdrawal.withdraw(self, way, journey)
 
     def tool_log(self) -> list[dict]:
         entries: list[dict] = []
@@ -293,27 +362,12 @@ class KeycloakSystem:
         """Keycloak's events, oldest first. `parent_id` stays empty: the exchange event names the client the subject token
         was issued for and not the token, so nothing here pretends otherwise."""
         types = "&".join(f"type={t}{e}" for t in EVENT_TYPES for e in ("", "_ERROR"))
-        listed = self._admin.get(f"/{REALM}/events?{types}&max={EVENT_CAP}")
+        listed = self.admin.get(f"/{REALM}/events?{types}&max={EVENT_CAP}")
         if not isinstance(listed, list):
             raise SystemFailure("the event log is not a list")
         if len(listed) >= EVENT_CAP:
             raise SystemFailure(f"more than {EVENT_CAP} events: the log can no longer be read whole")
         return [_event(raw) for raw in sorted(reversed(listed), key=lambda e: e.get("time", 0))]
-
-
-def through_gateway(admin: Admin, gateway: str, secret: dict[str, str]) -> dict:
-    """One call to the records tool through a gateway that makes the exchange itself, and whom the tool then saw."""
-    system = KeycloakSystem(admin.base, {TOOL: gateway}, secret, admin, mode="delegation", lifetime=0, sender_constrained=False,
-                            clock=admin.clock)
-    login = system.login(USERS[0], AGENTS[0], [scope_for(TOOL, "read")], True)
-    answer = web.request("POST", f"{gateway}/read", headers={"Authorization": f"Bearer {login}",
-                                                             "X-Actor-Token": system.own_token(AGENTS[0])})
-    document = answer.json()
-    entry = document.get("entry") if isinstance(document, dict) else None
-    if answer.status != 200 or not isinstance(entry, dict):
-        raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
-    return {"subject": system.names.get(entry["subject"], entry["subject"]),
-            "actors": [system.names.get(actor, actor) for actor in entry["actors"]]}
 
 
 def _event(raw: dict) -> dict:

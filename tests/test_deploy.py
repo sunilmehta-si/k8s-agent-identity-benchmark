@@ -9,15 +9,17 @@ from pathlib import Path
 
 import yaml
 
-from agent_identity_bench import keycloak
+from agent_identity_bench import keycloak, results, withdrawal
+from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
+from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.versions import read_pins
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY, SCRIPTS = ROOT / "deploy", ROOT / "scripts"
 MANIFESTS = sorted(DEPLOY.glob("*.yaml"))
 PINS = read_pins()
-FILLED = {**PINS, "VALIDATION": "introspection", "JOB": "checks", "ARGS": '["versions"]'}
+FILLED = {**PINS, "VALIDATION": "introspection", "GATEWAY_CACHE_ENTRIES": "8192", "JOB": "checks", "ARGS": '["versions"]'}
 IMAGES = {PINS[f"{name}_IMAGE"] for name in ("KEYCLOAK", "AGENTGATEWAY", "SPIRE_SERVER", "SPIRE_AGENT")} | {"aib:dev"}
 
 
@@ -117,6 +119,11 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(exchange["actorToken"]["tokenType"], keycloak.ACCESS_TYPE)
         self.assertNotIn("enforceMayAct", exchange["actorToken"])
 
+    def test_the_cache_is_a_setting_of_the_run(self):
+        config = yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"])
+        backend = config["binds"][0]["listeners"][0]["routes"][0]["backends"][0]
+        self.assertEqual(backend["policies"]["backendAuth"]["oauthTokenExchange"]["cache"], {"maxEntries": 8192})
+
     def test_the_secret_it_reads_is_mounted_there(self):
         config = yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"])
         secret = config["binds"][0]["listeners"][0]["routes"][0]["backends"][0]["policies"]["backendAuth"]["oauthTokenExchange"]["clientAuth"]
@@ -175,7 +182,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_no_script_acts_on_another_cluster(self):
         self.command("kubectl", 'if [ "$1 $2" = "config current-context" ]; then echo production; else exit 97; fi')
-        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "gateway.sh", "spire.sh", "diagnose.sh"):
+        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "spire.sh", "diagnose.sh"):
             with self.subTest(script=name):
                 done, calls = self.run_script(name, "delegation", 1, "introspection", self.tmp)
                 self.assertEqual((done.returncode, calls), (1, ["kubectl config current-context"]), done.stderr)
@@ -204,13 +211,19 @@ esac""")
   "config current-context") echo kind-aib ;;
   *"create secret generic aib"*) all="$*"; folder="${all#*--from-file=}"; folder="${folder%% *}"
     echo "folder $folder" >> "$CALLS"; for f in "$folder"/*; do echo "key ${f##*/}" >> "$CALLS"; [ -s "$f" ] || exit 1; done ;;
-  "apply -f -") cat > /dev/null ;;
+  "apply -f -") cat >> "$APPLIED" ;;
   *"get job"*) echo Complete ;;
 esac""")
-        done, calls = self.run_script("keycloak-up.sh", 60)
+        done, calls = self.run_script("keycloak-up.sh", 60, APPLIED=self.tmp / "applied")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual({call[4:] for call in calls if call.startswith("key ")}, {"secrets.json", "admin-password", "records", "billing", "planner"})
         self.assertFalse(Path(next(call[7:] for call in calls if call.startswith("folder "))).exists())
+        self.assertNotIn("--downscope", (self.tmp / "applied").read_text())
+        done, _ = self.run_script("keycloak-up.sh", 60, "downscoped", APPLIED=self.tmp / "downscoped")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("tokens live 60 s, downscoped realm", done.stdout)
+        self.assertIn("--downscope", (self.tmp / "downscoped").read_text())
+        self.assertEqual(self.run_script("keycloak-up.sh", 60, "typo", APPLIED="/dev/null")[0].returncode, 2)
 
     def spire(self, subject):
         part = lambda document: base64.urlsafe_b64encode(json.dumps(document).encode()).rstrip(b"=").decode()
@@ -247,10 +260,11 @@ case "$*" in
   *"logs job/checks") cat "$LOG" ;;
 esac'''
 
-    def measured(self, conditions, log, validation="introspection"):
+    def measured(self, conditions, log, validation="introspection", script=None):
         self.command("kubectl", self.KUBECTL)
         (self.tmp / "log").write_text(log)
-        return self.run_script("run.sh", "delegation", 1, validation, self.tmp / "out", 2, CONDITIONS=conditions, LOG=str(self.tmp / "log"),
+        script = script or ("run.sh", "delegation", 1, validation, self.tmp / "out", 2)
+        return self.run_script(*script, CONDITIONS=conditions, LOG=str(self.tmp / "log"),
                                MANIFEST=str(self.tmp / "manifest"), GITHUB_RUN_ID="7", GITHUB_SERVER_URL="https://ci.invalid", GITHUB_REPOSITORY="o/r")
 
     def test_a_run_becomes_one_result_file(self):
@@ -265,6 +279,27 @@ esac'''
         self.assertEqual(args.run_url, "https://ci.invalid/o/r/actions/runs/7")
         self.assertEqual(str(args.output), "-")
 
+    def test_a_withdrawal_run_is_one_file_with_one_agent(self):
+        system = ReferenceSystem("exchange", lifetime=30)
+        ctx = Context(system, 1)
+        log = results.dump(results.build_withdrawals(ctx, withdrawal.try_all(ctx, ["sign-out"]), name="reference", validation="introspection",
+                                                     components=system.components()))
+        done, _ = self.measured("Complete", log, script=("withdraw.sh", "exchange", "introspection", self.tmp / "out", 3))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([p.name for p in (self.tmp / "out").iterdir()], ["withdrawals-exchange-introspection-r3.json"])
+        args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+        self.assertEqual((args.step, args.mode, args.hops, args.way), ("withdraw", "exchange", 1, None))
+
+    def test_a_gateway_run_names_the_gateway_and_its_setting(self):
+        log = json.dumps({"not": "a result"})
+        done, calls = self.measured("Complete", log, script=("gateway.sh", "off", "introspection", self.tmp / "out", 2))
+        self.assertEqual(done.returncode, 2, done.stderr)               # the stub's log is no result, and the report says so
+        self.assertTrue(any("rollout status deployment/gateway" in call for call in calls))
+        args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+        self.assertEqual((args.step, args.cache, args.name), ("gateway", "off", "agentgateway"))
+        self.assertEqual(dict(args.component)["agentgateway"], PINS["AGENTGATEWAY_IMAGE"].partition("@")[0].rpartition(":")[2])
+        self.assertEqual(self.measured("Complete", log, script=("gateway.sh", "maybe", "introspection", self.tmp / "out"))[0].returncode, 2)
+
     def test_a_failed_run_leaves_no_result_and_shows_what_was_said(self):
         done, _ = self.measured("FailureTarget Failed", "aib: http://keycloak: refused\n")
         self.assertEqual(done.returncode, 1)
@@ -275,6 +310,17 @@ esac'''
         done, _ = self.measured("Complete", "{}", validation="offline")
         self.assertEqual(done.returncode, 1)
         self.assertIn("the tools do not run with offline", done.stderr)
+
+
+class MakefileTests(unittest.TestCase):
+    def commands(self, *arguments):
+        return subprocess.run(["make", "--dry-run", *arguments], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+
+    def test_a_target_runs_the_script_with_what_it_was_given(self):
+        self.assertIn("scripts/keycloak-up.sh 60 ", self.commands("cluster"))
+        self.assertIn("scripts/keycloak-up.sh 60 downscoped", self.commands("cluster", "REALM=downscoped"))
+        self.assertEqual(self.commands("withdrawals", "MODE=exchange"), ["scripts/withdraw.sh exchange introspection runs"])
+        self.assertEqual(self.commands("gateway", "CACHE=off"), ["scripts/gateway.sh off introspection runs"])
 
 
 class IgnoreTests(unittest.TestCase):

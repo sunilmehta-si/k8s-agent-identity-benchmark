@@ -18,6 +18,17 @@ thing it asks about. Add at least one fault to `FAULTS` in `reference.py` that m
 could tell it from one that always passes. Then regenerate `examples/reference` and add the check to the README table;
 the tests say so when either is behind.
 
+## Add a way to withdraw a request
+
+Add it to `WAYS` in `withdrawal.py`, and to `keycloak_withdrawal.py` with what puts the system back afterwards: the next
+way starts from a realm in which nothing is withdrawn. The stand-in in `tests/fake_keycloak.py` has to do what the
+source of Keycloak does, with the source linked in `docs/facts.md`.
+
+## Add a question for a gateway
+
+It goes in `gateway.py`, starts with `legitimate()`, and needs a stand-in gateway in `tests/test_gateway.py` that gets it
+wrong.
+
 ## Add a system
 
 Implement the `System` protocol in `agent_identity_bench/system.py`. The one rule that matters is the difference

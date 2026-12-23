@@ -49,8 +49,25 @@ Latest stable release: [26.8.4](https://github.com/keycloak/keycloak/releases/ta
 - By default an exchange may ask for scopes and audiences the subject token did not have; only the
   `downscope-assertion-grant-enforcer` client policy stops it
   ([documentation](https://github.com/keycloak/keycloak/blob/26.8.4/docs/guides/securing-apps/token-exchange.adoc)).
+- With that policy every scope asked for has to be in the subject token's own `scope`. The client's default scopes that
+  are not written into tokens are let through as well
+  ([DownscopeAssertionGrantEnforcerExecutor.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/clientpolicy/executor/DownscopeAssertionGrantEnforcerExecutor.java)).
 - Revoking the subject's access token does not revoke the token exchanged from it (same document). A delegated token
   also carries no session identifier.
+- Asked about a token, Keycloak looks at more than the session. It answers "not active" when the token's client or user is
+  disabled, when the token itself was revoked, and when it was issued before the "not before" time of the realm, the
+  client or the user
+  ([AccessTokenIntrospectionProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/AccessTokenIntrospectionProvider.java)).
+  Those are the ways to stop a delegated token early that its missing session leaves open.
+- When an administrator ends all of a user's sessions, the user's "not before" is set to the current second
+  ([UserResource.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/resources/admin/UserResource.java)).
+  Ending one session does not set it. The comparison is `iat < notBefore` in whole seconds
+  ([TokenManager.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/TokenManager.java)),
+  so a token issued earlier in that same second still counts as new.
+- Withdrawing consent removes the consent and signs the user out of that one client
+  ([UserConsentManager.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/managers/UserConsentManager.java)).
+- The delegate permission is asked for at sign-in, where it decides whether the token gets `may_act`. The exchange looks
+  at `may_act` and not at the permission.
 - A user has to be shown a consent screen, and a fine-grained admin permission has to exist. Without the permission
   the delegation scope is dropped, the login succeeds, and the token has no `may_act` (same document).
 - The delegation event records the actor (`actor`, `actor_type`, `actor_id`) and the client the subject token was
@@ -72,9 +89,17 @@ Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/rel
   the source says it is not a trust boundary
   ([oauth/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/mod.rs)).
 - Exchanged tokens are cached, keyed by a digest of the subject token, the actor token and the extra parameters. An
-  entry lives until 15 seconds before the token expires, or for 300 seconds when the server gives no lifetime
+  entry lives until 15 seconds before the exchanged token or the subject token expires, whichever is first. Where the
+  server gives no lifetime, 300 seconds stand in for it
   ([cache.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/cache.rs)).
   So a revocation that the server applies to new exchanges is not seen behind the gateway until the entry runs out.
+- The cache is on unless `cache: {maxEntries: 0}` turns it off, and then every call is an exchange
+  ([oauth/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/mod.rs)).
+- The gateway answers 400 when the server refuses an exchange or the request brings no actor token, and 5xx when the
+  server could not be asked
+  ([transport.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/transport.rs)).
+  A refusal and an outage can therefore be told apart, with one exception: a 401 or 403 from the server is taken for a
+  problem with the gateway's own credentials, and the caller gets a 5xx.
 
 ## SPIRE
 
@@ -131,3 +156,15 @@ SPIRE therefore answers "which agent is this", and something else has to answer 
   create a transient session for delegation"
   ([TokenExchangeDelegationProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/TokenExchangeDelegationProvider.java)),
   so ending the user's session does not reach it.
+
+And [the runs of 23 December](../results/README.md), after the source had been read again for each of them:
+
+- As expected, every way of withdrawing a request: which of them reach the token in hand, which only stop new ones, and
+  that a sign-out everywhere misses a delegated token issued in the same second. A plainly exchanged token of that second
+  is stopped all the same, because it belongs to the session that ended.
+- As expected, the downscoping policy: both checks that failed by default pass, and nothing else changes.
+- As expected, agentgateway's cache: calls go on for 45 seconds after a sign-out, a 60-second token less the 15 seconds of
+  margin, and stop at once without it.
+- Overlooked in the first design of the checks: when an actor token does not belong to the agent named in the user's
+  token, the caller of the gateway gets a 500 and not a 400. The first run could not tell that from an outage. The check
+  now reads Keycloak's log to see that it was a refusal.

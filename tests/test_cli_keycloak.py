@@ -59,6 +59,30 @@ class KeycloakCommandTests(unittest.TestCase):
         for secret in json.loads(self.secrets.read_text()).values():
             self.assertNotIn(secret, out.read_text() + text)
 
+    def test_a_run_says_by_itself_that_the_realm_was_downscoped(self):
+        for option, realm in (((), None), (("--downscope",), "downscoped")):
+            with self.subTest(option=option):
+                self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, *option)[0], 0)
+                records, out = self.start_tool("records"), self.tmp / "realm.json"
+                aib("keycloak", "withdraw", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, "--records", records, "--billing", records,
+                    "--hops", 1, "--validation", "introspection", "--component", "keycloak=stand-in", "--bearer", "--way", "sign-out", "-o", out)
+                self.assertEqual(results.load(out).get("realm"), realm)
+
+    def test_withdrawals_are_timed_one_way_or_all_and_end_in_a_result(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
+        records = self.start_tool("records")
+        out = self.tmp / "w.json"
+        command = ("keycloak", "withdraw", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, "--records", records, "--billing", records,
+                   "--hops", 1, "--validation", "introspection", "--every", 0.2, "--component", "keycloak=stand-in", "--bearer")
+        code, text, err = aib(*command, "--way", "nothing", "--way", "disable-user", "-o", out)
+        self.assertEqual((code, err), (0, ""), text)
+        ways = results.load(out)["ways"]
+        self.assertEqual({way: ways[way]["call"]["ended_by"] for way in ways}, {"nothing": "expiry", "disable-user": "withdrawal"})
+        self.assertIn("| `disable-user`: an administrator disables the user | stopped (", text)
+        code, text, _ = aib(*command, "--way", "disable-agent", "-o", "-")
+        self.assertEqual((code, list(json.loads(text)["ways"])), (0, ["disable-agent"]))
+        self.assertEqual(aib(*[*command[:8], "--records", "http://127.0.0.1:1", *command[10:]], "--way", "nothing")[0], 1)
+
     def test_a_run_with_an_unusable_answer_exits_1(self):
         self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[0], 0)
         nowhere = "http://127.0.0.1:1"
@@ -90,18 +114,22 @@ class KeycloakCommandTests(unittest.TestCase):
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
         server.kc = self.url
-        return aib("keycloak", "gateway", "--url", self.url, "--secrets", self.secrets, "--gateway", serve(self, server)), seen
+        out = self.tmp / "gateway.json"
+        done = aib("keycloak", "gateway", "--url", self.url, "--secrets", self.secrets, "--gateway", serve(self, server), "--records", records,
+                   "--cache", "off", "--validation", "introspection", "--lifetime", 3, "--every", 0.2, "--component", "keycloak=stand-in", "-o", out)
+        return done, seen, results.load(out)
 
-    def test_the_gateway_command_says_whom_the_tool_saw(self):
-        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[0], 0)
-        (code, out, err), seen = self.through_a_gateway("delegation")
-        self.assertEqual((code, out, seen["path"]), (0, "through the gateway the tool saw: alice via planner\n", "/read"), err)
+    def test_a_gateway_is_asked_and_its_answers_kept(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
+        (code, out, err), seen, result = self.through_a_gateway("delegation")
+        self.assertEqual((code, err, seen["path"]), (0, "", "/read"), out)
+        self.assertEqual((result["kind"], result["cache"], result["tokens"]), ("gateway", "off", "bearer"))
+        self.assertIn("  pass        names-kept: the tool saw alice via planner\n", out)
 
-    def test_a_gateway_that_loses_the_agent_is_an_error(self):
-        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[0], 0)
-        (code, _, err), _ = self.through_a_gateway("exchange")
-        self.assertEqual(code, 2)
-        self.assertIn("answered 401", err)
+    def test_a_gateway_nothing_gets_through_has_no_answers(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
+        _, _, result = self.through_a_gateway("exchange")
+        self.assertEqual({f["outcome"] for f in result["checks"].values()}, {"unsupported"})
 
     def test_what_is_missing_is_named_before_anything_is_sent(self):
         with mock.patch.dict(os.environ, {"AIB_ADMIN_PASSWORD": ""}):

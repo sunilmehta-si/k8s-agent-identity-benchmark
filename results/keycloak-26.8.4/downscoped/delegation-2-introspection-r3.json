@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "keycloak",
+  "components": {
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0",
+    "revocation": "the user's session is deleted"
+  },
+  "mode": "delegation",
+  "hops": 2,
+  "validation": "introspection",
+  "tokens": "bound",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-23T05:38:47Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51257578197",
+  "realm": "downscoped",
+  "checks": {
+    "user-kept": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "caller-named": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "chain-complete": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "scope-enforced": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "scope-not-widened": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "audience-enforced": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "audience-not-widened": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "stolen-token": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "replayed-request": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "stolen-subject-token": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "stolen-token-pair": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "spliced-chain": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "revocation-stops-exchange": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "revocation-stops-calls": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "ends-with-login": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "call-traced": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "refusals-logged": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    },
+    "requests-told-apart": {
+      "outcome": "unsupported",
+      "detail": "researcher exchanges its token for one records accepts: invalid_request: Invalid may_act claim in the subject_token"
+    }
+  }
+}

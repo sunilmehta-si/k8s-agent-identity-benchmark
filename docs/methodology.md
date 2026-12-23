@@ -48,10 +48,34 @@ put both in one table.
    and at the token's expiry if it checks signatures offline;
 3. a gateway's cache of exchanged tokens runs out.
 
-The checks time the first two. A run ends the user's session, as signing out does, and then repeats the call and the
+The checks time the first two, and the gateway questions below the third. A run ends the user's session, as signing out does, and then repeats the call and the
 exchange once per interval until each is refused. The result records the token lifetime, the interval (one second by
 default) and the objective (five seconds by default), so a time is never finer than the interval it was measured with.
 Runs with different lifetimes, objectives or intervals are refused by `aib report` and not averaged.
+
+### What does stop it
+
+The checks end one session. `aib keycloak withdraw` goes through every way Keycloak has to withdraw a request, each on a
+request of its own, and after each repeats the exchange and the call until both are refused. It says whether the
+withdrawal ended them or the token's own expiry did. The first way is to withdraw nothing, which shows how long both go
+on by themselves: a time close to that one is an expiry, whatever was done before it.
+
+Keycloak compares some of these in whole seconds. So the run waits for the second after the one the token was issued in,
+except in the way that is there to hit that second. What was taken away is given back before the next way is tried.
+
+## A gateway that makes the exchange
+
+With agentgateway the agent exchanges nothing. It sends the user's token and its own, and the gateway exchanges the pair
+at Keycloak and calls the tool with the result. Those are other questions than the eighteen, so `aib keycloak gateway` has
+eight of its own, under the same five headings.
+
+Each follows a legitimate call through the gateway, which also fills its cache: a cache that forgets whose token it holds
+would show here. The call after a sign-out repeats the same two tokens, as an agent would that still has them. A 4xx is a
+refusal. A 5xx is no answer, and an error, unless Keycloak's own log shows that it refused the exchange at that moment:
+agentgateway answers 500 to the caller in both cases.
+
+Nothing in front of the gateway asks who is calling. It could, with mutual TLS or a policy of its own, and
+`stolen-pair` says what happens when it does not.
 
 ## Tokens
 
@@ -70,13 +94,18 @@ agent may ask for every tool scope on its own behalf, on purpose: whether a dele
 and a client that could never ask would hide the answer. Nothing else is hardened. In particular the
 `downscope-assertion-grant-enforcer` client policy is off, as it is by default.
 
+`aib keycloak setup --downscope` turns that policy on for every client. A run reads from the realm which kind it is and
+writes it into the result, and the two are separate columns. One thing has to change with it: an agent normally names the
+next agent by asking for a scope, and under the policy it may not ask for a scope the user's token does not have. So the
+planner reaches the researcher through a default scope that no token names.
+
 Keycloak runs in development mode with its database in the pod. That is no way to run it for anyone, and it is not what
 is being tested.
 
 ## What is not covered
 
-- **agentgateway as a hop.** It is deployed and one call goes through it, to show that the user and the agent still
-  reach the tool. The eighteen checks do not go through it, so nothing is said about its cache (the third clock above).
+- **agentgateway beyond one agent.** It has eight questions of its own and one configuration, with nothing in front of it
+  that authenticates the caller. The eighteen checks do not go through it.
 - **SPIFFE identities for the agents.** SPIRE is deployed and the planner's pod gets a JWT-SVID, which is printed. The
   agents authenticate to Keycloak with client secrets.
 - **Keycloak 27**, whose development branch can chain delegations, until it is released.
