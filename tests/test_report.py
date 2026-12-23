@@ -82,6 +82,21 @@ def withdrawals(mode="delegation", *faults):
                                      components=system.components(), validation="introspection", faults=list(faults))
 
 
+class RealmTests(unittest.TestCase):
+    def test_a_downscoped_realm_is_a_column_of_its_own(self):
+        plain = reference_result()
+        text = report.markdown([plain, results.validate({**plain, "realm": "downscoped"})])
+        self.assertIn("1 per column", text)
+        headings = [line for line in text.splitlines() if line.startswith("| Check |")]
+        self.assertTrue(headings)
+        for heading in headings:
+            self.assertEqual((heading.count("reference, exchange"), heading.count(", downscoped realm |")), (2, 1), heading)
+
+    def test_a_realm_nobody_knows_is_refused(self):
+        with self.assertRaisesRegex(ResultError, "unknown realm 'magic'"):
+            results.validate({**reference_result(), "realm": "magic"})
+
+
 class WithdrawalReportTests(unittest.TestCase):
     def test_what_a_withdrawal_did_not_stop_stands_out_and_the_control_does_not(self):
         text = report.markdown([withdrawals("delegation", "exchange-after-revocation"), withdrawals("passthrough")])

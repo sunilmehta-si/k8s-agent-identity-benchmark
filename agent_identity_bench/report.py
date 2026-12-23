@@ -23,7 +23,7 @@ def _group(results: list[dict]) -> dict[tuple, list[dict]]:
             raise ResultError(f"these runs are not comparable: {key} is {' and '.join(sorted(map(str, values)))}")
     groups: dict[tuple, list[dict]] = {}
     for result in results:
-        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (tuple(result.get("faults", [])),), []).append(result)
+        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), tuple(result.get("faults", [])),), []).append(result)
     for group in groups.values():
         if len({tuple(r["components"].items()) for r in group}) > 1:
             raise ResultError(f"repeats of {group[0]['system']} ran different releases")
@@ -69,6 +69,8 @@ def _title(result: dict) -> str:
         name += f", {result['validation']}"
     if result["tokens"] != "bound":
         name += f", {result['tokens']} tokens"
+    if "realm" in result:
+        name += f", {result['realm']} realm"
     return name + (f", fault: {', '.join(result['faults'])}" if result.get("faults") else "")
 
 

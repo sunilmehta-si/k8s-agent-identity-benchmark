@@ -25,8 +25,12 @@ class ResultError(ValueError):
     pass
 
 
+# How the realm was set up, where that is not as it comes. Left out otherwise, as it was before there was a choice.
+REALMS = ("downscoped",)
+
+
 def build_any(ctx: Context, asked: dict, *, name: str, components: dict[str, str], validation: str, tokens: str = "bound",
-              faults: list[str] | None = None, run_url: str | None = None, started: float | None = None) -> dict:
+              faults: list[str] | None = None, realm: str | None = None, run_url: str | None = None, started: float | None = None) -> dict:
     """`asked` and its answers, with what every result says about its run around them."""
     system = ctx.system
     result = {
@@ -45,6 +49,7 @@ def build_any(ctx: Context, asked: dict, *, name: str, components: dict[str, str
         "started_at": datetime.fromtimestamp(system.clock.now() if started is None else started, timezone.utc)
         .strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_url": run_url,
+        **({"realm": realm} if realm else {}),
         **asked,
     }
     if system.evidence == "reference":
@@ -85,6 +90,7 @@ def _validate_run(result: dict, source: str) -> None:
     need(result.get("evidence") in EVIDENCE, f"evidence must be one of {', '.join(EVIDENCE)}")
     need(result.get("mode") in MODES, f"unknown mode {result.get('mode')!r}")
     need(result.get("tokens") in TOKENS, f"tokens must be one of {', '.join(TOKENS)}")
+    need("realm" not in result or result["realm"] in REALMS, f"unknown realm {result.get('realm')!r}")
     hops = result.get("hops")
     need(isinstance(hops, int) and not isinstance(hops, bool) and 1 <= hops <= len(AGENTS), f"hops {hops!r}")
     for key in ("system", "validation", "started_at", "tool_version"):
