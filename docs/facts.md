@@ -56,6 +56,15 @@ Latest stable release: [26.8.4](https://github.com/keycloak/keycloak/releases/ta
   client or the user
   ([AccessTokenIntrospectionProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/AccessTokenIntrospectionProvider.java)).
   Those are the ways to stop a delegated token early that its missing session leaves open.
+- When an administrator ends all of a user's sessions, the user's "not before" is set to the current second
+  ([UserResource.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/resources/admin/UserResource.java)).
+  Ending one session does not set it. The comparison is `iat < notBefore` in whole seconds
+  ([TokenManager.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/TokenManager.java)),
+  so a token issued earlier in that same second still counts as new.
+- Withdrawing consent removes the consent and signs the user out of that one client
+  ([UserConsentManager.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/managers/UserConsentManager.java)).
+- The delegate permission is asked for at sign-in, where it decides whether the token gets `may_act`. The exchange looks
+  at `may_act` and not at the permission.
 - A user has to be shown a consent screen, and a fine-grained admin permission has to exist. Without the permission
   the delegation scope is dropped, the login succeeds, and the token has no `may_act` (same document).
 - The delegation event records the actor (`actor`, `actor_type`, `actor_id`) and the client the subject token was
