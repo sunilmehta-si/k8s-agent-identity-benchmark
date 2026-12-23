@@ -23,8 +23,9 @@ class ResultError(ValueError):
     pass
 
 
-def build(ctx: Context, findings: dict[str, Finding], *, name: str, components: dict[str, str], validation: str, tokens: str = "bound",
-          faults: list[str] | None = None, run_url: str | None = None, started: float | None = None) -> dict:
+def build_any(ctx: Context, asked: dict, *, name: str, components: dict[str, str], validation: str, tokens: str = "bound",
+              faults: list[str] | None = None, run_url: str | None = None, started: float | None = None) -> dict:
+    """`asked` and its answers, with what every result says about its run around them."""
     system = ctx.system
     result = {
         "schema": SCHEMA,
@@ -42,26 +43,34 @@ def build(ctx: Context, findings: dict[str, Finding], *, name: str, components: 
         "started_at": datetime.fromtimestamp(system.clock.now() if started is None else started, timezone.utc)
         .strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_url": run_url,
-        "checks": {name: {"outcome": f.outcome, "detail": f.detail, **({} if f.seconds is None else {"seconds": f.seconds})}
-                   for name, f in findings.items()},
+        **asked,
     }
     if system.evidence == "reference":
-        result["note"] = REFERENCE_NOTE
-        result["faults"] = sorted(faults or [])
-    validate(result)
-    return result
+        result |= {"note": REFERENCE_NOTE, "faults": sorted(faults or [])}
+    return validate(result)
+
+
+def as_json(findings: dict[str, Finding]) -> dict:
+    return {name: {"outcome": f.outcome, "detail": f.detail, **({} if f.seconds is None else {"seconds": f.seconds})}
+            for name, f in findings.items()}
+
+
+def build(ctx: Context, findings: dict[str, Finding], **run) -> dict:
+    return build_any(ctx, {"checks": as_json(findings)}, **run)
 
 
 def _is_number(value: object, minimum: float = 0) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= minimum
 
 
-def validate(result: object, source: str = "result") -> dict:
-    """The result itself if it can be trusted to mean what a report would make of it, or ResultError."""
+def _need(good: bool, source: str, what: str) -> None:
+    if not good:
+        raise ResultError(f"{source}: {what}")
+
+
+def _validate_run(result: dict, source: str) -> None:
     def need(good: bool, what: str) -> None:
-        if not good:
-            raise ResultError(f"{source}: {what}")
-    need(isinstance(result, dict), "not a JSON object")
+        _need(good, source, what)
     need(result.get("schema") == SCHEMA, f"schema {result.get('schema')!r}, expected {SCHEMA}")
     need(result.get("evidence") in EVIDENCE, f"evidence must be one of {', '.join(EVIDENCE)}")
     need(result.get("mode") in MODES, f"unknown mode {result.get('mode')!r}")
@@ -77,13 +86,23 @@ def validate(result: object, source: str = "result") -> dict:
          "components must name what ran")
     if result["evidence"] == "reference":
         need(result.get("note") == REFERENCE_NOTE, "a reference run must carry its note")
+
+
+def _validate_checks(result: dict, source: str, known: set[str]) -> None:
     checks = result.get("checks")
-    need(isinstance(checks, dict) and set(checks) == _CHECK_IDS, "the checks are not the ones this version knows")
+    _need(isinstance(checks, dict) and set(checks) == known, source, "the checks are not the ones this version knows")
     for name, finding in checks.items():
-        need(isinstance(finding, dict) and finding.get("outcome") in OUTCOMES and isinstance(finding.get("detail"), str)
-             and bool(finding["detail"]), f"{name} has no usable outcome")
-        need("seconds" not in finding or _is_number(finding["seconds"]), f"{name} has an unusable time")
-    need(not _TOKEN.search(json.dumps(result)), "contains something that looks like a token")
+        _need(isinstance(finding, dict) and finding.get("outcome") in OUTCOMES and isinstance(finding.get("detail"), str)
+              and bool(finding["detail"]), source, f"{name} has no usable outcome")
+        _need("seconds" not in finding or _is_number(finding["seconds"]), source, f"{name} has an unusable time")
+
+
+def validate(result: object, source: str = "result") -> dict:
+    """The result itself if it can be trusted to mean what a report would make of it, or ResultError."""
+    _need(isinstance(result, dict), source, "not a JSON object")
+    _validate_run(result, source)
+    _validate_checks(result, source, _CHECK_IDS)
+    _need(not _TOKEN.search(json.dumps(result)), source, "contains something that looks like a token")
     return result
 
 
