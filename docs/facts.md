@@ -51,6 +51,11 @@ Latest stable release: [26.8.4](https://github.com/keycloak/keycloak/releases/ta
   ([documentation](https://github.com/keycloak/keycloak/blob/26.8.4/docs/guides/securing-apps/token-exchange.adoc)).
 - Revoking the subject's access token does not revoke the token exchanged from it (same document). A delegated token
   also carries no session identifier.
+- Asked about a token, Keycloak looks at more than the session. It answers "not active" when the token's client or user is
+  disabled, when the token itself was revoked, and when it was issued before the "not before" time of the realm, the
+  client or the user
+  ([AccessTokenIntrospectionProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/protocol/oidc/AccessTokenIntrospectionProvider.java)).
+  Those are the ways to stop a delegated token early that its missing session leaves open.
 - A user has to be shown a consent screen, and a fine-grained admin permission has to exist. Without the permission
   the delegation scope is dropped, the login succeeds, and the token has no `may_act` (same document).
 - The delegation event records the actor (`actor`, `actor_type`, `actor_id`) and the client the subject token was
