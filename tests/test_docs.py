@@ -125,6 +125,17 @@ class WithdrawalResultTests(unittest.TestCase):
             self.assertEqual({found["outcome"] for found in run["ways"].values()}, {"timed"})
             self.assertIn(run["run_url"], listed)
 
+    def test_the_table_in_the_readme_is_the_runs(self):
+        section = README.split("## What stops a withdrawn request")[1].split("\n## ")[0]
+        rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in section.splitlines() if line.startswith("| ")][1:]
+        self.assertEqual(len(rows), len(WAYS) - 1)
+        said = {"withdrawal": "stops", "expiry": "**goes on**"}
+        for (_, *cells), way in zip(rows, list(WAYS)[1:]):
+            new = {said[e] for mode in ("exchange", "delegation") for e in self.ended(way, "exchange", mode)}
+            self.assertEqual(cells, [*new, *(said[e] for mode in ("exchange", "delegation") for e in self.ended(way, "call", mode))], way)
+        stopped = [found[probe]["seconds"] for r in self.runs for found in r["ways"].values() for probe in PROBES if found[probe]["ended_by"] == "withdrawal"]
+        self.assertIn(f"within {max(stopped):g} seconds", section)
+
     def test_the_repeats_agree_and_the_control_goes_on_to_the_end(self):
         for way in WAYS:
             for probe in PROBES:

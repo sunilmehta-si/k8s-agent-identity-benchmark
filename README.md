@@ -77,6 +77,27 @@ kind clusters. The three repeats agreed on every check. With one agent, and a to
 Delegation is a preview feature in this release. All eighteen checks, with one agent and with two, are in
 [results](results/README.md), and what was expected from reading the source is in [docs/facts.md](docs/facts.md).
 
+## What stops a withdrawn request
+
+A user, an agent or an administrator can take a request back in more than one way. Nine of them, three repeats each, on
+Keycloak 26.8.4 with one agent, 60-second tokens and a tool that asks Keycloak about every token. "Goes on" means until
+the token expired, about a minute later; "stops" means within 0.2 seconds.
+
+| Withdrawn by | A new token | Token in hand, `exchange` | Token in hand, `delegation` |
+|---|---|---|---|
+| signing out | stops | stops | **goes on** |
+| ending all of the user's sessions | stops | stops | stops |
+| the same, in the second the token was issued | stops | stops | **goes on** |
+| taking back the consent | stops | **goes on** | **goes on** |
+| revoking the token of the sign-in | stops | **goes on** | **goes on** |
+| revoking the agent's own token | **goes on** | stops | stops |
+| taking away the permission to act for users | **goes on** | **goes on** | **goes on** |
+| disabling the user | stops | stops | stops |
+| disabling the agent | stops | stops | stops |
+
+To stop an agent now, disable it or the user, or end all of the user's sessions and do it again a second later. The
+[report](results/keycloak-26.8.4/withdrawals/withdrawals.md) has the times, and the control in which nothing is withdrawn.
+
 ## What agentgateway v1.8.1 does
 
 Here the agent exchanges nothing: it sends the user's token and its own, and the gateway makes the exchange at Keycloak.
