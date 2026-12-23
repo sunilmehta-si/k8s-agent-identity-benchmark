@@ -33,8 +33,9 @@ permissions:
   contents: read
 
 # A newer push replaces the push run in progress; a dispatched or weekly run is never cancelled by one.
+# Dispatches for different parts do not wait for each other: GitHub keeps only one waiting, and drops the one before it.
 concurrency:
-  group: cluster-${{ github.event_name }}-${{ github.ref }}
+  group: cluster-${{ github.event_name }}-${{ github.ref }}-${{ inputs.what }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 # The runner is pinned like everything else that takes part in a run; a bump is a pull request with a cluster run.
