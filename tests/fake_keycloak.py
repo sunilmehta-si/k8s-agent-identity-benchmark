@@ -47,7 +47,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.created = []                           # (path, body) of every admin POST, in order
         self.realm = None
         self.clients, self.users, self.codes, self.sessions = {}, {}, {}, {}
-        self.permission = False
+        self.permission, self.scopes, self.profiles, self.policies = False, [], [], []
         self.sign_in_fields = []
         super().__init__(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
@@ -81,6 +81,11 @@ class FakeKeycloak(ThreadingHTTPServer):
         if client["attributes"].get("standard.token.exchange.enabled") != "true":
             return self.error(400, "unauthorized_client", "Standard token exchange is not enabled for the requested client")
         subject = form["subject_token"]
+        asked, reachable = form["scope"].split(), {s["name"]: s["protocolMappers"][0]["config"]["included.client.audience"] for s in self.scopes}
+        if self.policies and (extra := {s for s in asked if "." in s} - set(claims_unverified(subject)["scope"].split())):
+            return self.error(400, "invalid_scope", f"Scopes {sorted(extra)} not present in the initial access token")
+        if form["audience"] not in {reachable.get(name) for name in [*asked, *client["defaultClientScopes"]]}:
+            return self.error(400, "invalid_request", f"Requested audience not available: {form['audience']}")
         if self.single_hop and "act" in claims_unverified(subject):
             return self.error(400, "invalid_request", "Invalid may_act claim in the subject_token")
         try:
@@ -233,6 +238,14 @@ class Handler(BaseHTTPRequestHandler):
             server.issuer.not_before[user] = int(server.clock.now())
             self.end_sessions(user)
             return self.answer(204)
+        if self.command == "PUT" and "/client-policies/" in path:
+            document = json.loads(body)
+            if path.endswith("/profiles"):
+                server.profiles = document["profiles"]
+            else:
+                assert {n for p in document["policies"] for n in p["profiles"]} <= {p["name"] for p in server.profiles}
+                server.policies = document["policies"]
+            return self.answer(204)
         if self.command == "PUT":
             document, (kind, wanted) = json.loads(body), path.split("/")[2:4]
             assert document["id"] == wanted, "sent back whole"
@@ -246,6 +259,8 @@ class Handler(BaseHTTPRequestHandler):
                 server.issuer.lifetime = document["accessTokenLifespan"]
             elif path.endswith("/clients"):
                 server.clients[document["clientId"]] = {"attributes": {}, **document}
+            elif path.endswith("/client-scopes"):
+                server.scopes.append(document)
             elif path.endswith("/users"):
                 server.users[document["username"]] = document["credentials"][0]["value"]
             elif path.endswith("/permission/scope"):

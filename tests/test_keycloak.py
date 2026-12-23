@@ -19,12 +19,12 @@ ALL = {item.id for item in CHECKS}
 class Bench:
     """The stand-in, both tools as HTTP servers, and the adapter between them."""
 
-    def __init__(self, test, mode="delegation", introspect=True, sender_constrained=True, **options):
+    def __init__(self, test, mode="delegation", introspect=True, sender_constrained=True, downscope=False, **options):
         self.fake = FakeKeycloak(**options)
         serve(test, self.fake)
         self.secrets = new_secrets()
         self.admin = Admin(self.fake.url, "admin", "pw", self.fake.clock)
-        set_up(self.admin, self.secrets, 30)
+        set_up(self.admin, self.secrets, 30, downscope)
         realm = f"{self.fake.url}/realms/aib"
         urls = {}
         for name in ("records", "billing"):
@@ -35,7 +35,7 @@ class Bench:
         ready = iter([key(f"kc-{n}") for n in range(3)])
         with mock.patch.object(PrivateKey, "generate", lambda: next(ready)):
             self.system = KeycloakSystem(self.fake.url, urls, self.secrets, self.admin, mode=mode, lifetime=30,
-                                         sender_constrained=sender_constrained, clock=self.fake.clock)
+                                         sender_constrained=sender_constrained, downscoped=downscope, clock=self.fake.clock)
 
     def findings(self, hops):
         return run_all(Context(self.system, hops))
@@ -70,6 +70,18 @@ class AdapterTests(unittest.TestCase):
     def test_tools_that_check_offline_let_a_withdrawn_request_run_to_its_expiry(self):
         finding = Bench(self, introspect=False).findings(1)["revocation-stops-calls"]
         self.assertEqual((finding.outcome, finding.seconds), ("fail", 30))
+
+    WIDER = ("widen-scope", "widen-audience")
+
+    def test_the_downscoping_policy_stops_an_agent_from_asking_for_more(self):
+        wider = {"scope-not-widened", "audience-not-widened"}
+        for mode, hops in (("delegation", 1), ("exchange", 1), ("exchange", 2)):
+            with self.subTest(mode=mode, hops=hops):
+                self.assertLessEqual(wider, having(Bench(self, mode, faults=self.WIDER).findings(hops), "fail"))
+                findings = Bench(self, mode, faults=self.WIDER, downscope=True).findings(hops)
+                self.assertLessEqual(wider, having(findings, "pass"))
+                self.assertEqual(having(findings, "unsupported") | having(findings, "error"), set())
+                self.assertIn("not present in the initial access token", findings["scope-not-widened"].detail)
 
     def test_unbound_tokens_are_what_they_are(self):
         findings = Bench(self, sender_constrained=False).findings(1)
@@ -136,6 +148,17 @@ class RequestTests(unittest.TestCase):
 
 
 class RealmTests(unittest.TestCase):
+    def test_a_realm_as_it_comes_has_no_policy_and_says_nothing_of_who_comes_next(self):
+        fake = Bench(self).fake
+        self.assertEqual((fake.policies, [s["name"] for s in fake.scopes if s["name"].startswith("reaches-")]), ([], []))
+
+    def test_in_a_downscoped_realm_only_the_first_agent_reaches_the_second_and_no_token_says_so(self):
+        fake = Bench(self, downscope=True).fake
+        hidden = [s for s in fake.scopes if s["attributes"]["include.in.token.scope"] == "false"]
+        self.assertEqual([s["name"] for s in hidden], ["reaches-researcher"])
+        self.assertEqual([n for n, c in fake.clients.items() if "reaches-researcher" in c.get("defaultClientScopes", [])], ["planner"])
+        self.assertEqual(fake.profiles[0]["executors"][0]["executor"], "downscope-assertion-grant-enforcer")
+
     def test_the_agents_can_exchange_and_the_portal_asks_for_consent(self):
         made = {c["clientId"]: c for c in clients(new_secrets())}
         for name in ("planner", "researcher", "outsider"):

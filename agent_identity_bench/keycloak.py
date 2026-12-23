@@ -43,9 +43,14 @@ def for_agent(agent: str) -> str:
     return f"for-{agent}"
 
 
-def _audience_scope(name: str, audience: str) -> dict:
+def reaches(agent: str) -> str:
+    """The same effect as a default scope that no token names, for a realm in which nobody may ask for more scopes."""
+    return f"reaches-{agent}"
+
+
+def _audience_scope(name: str, audience: str, named: bool = True) -> dict:
     return {"name": name, "protocol": "openid-connect",
-            "attributes": {"include.in.token.scope": "true", "display.on.consent.screen": "true"},
+            "attributes": {"include.in.token.scope": str(named).lower(), "display.on.consent.screen": str(named).lower()},
             "protocolMappers": [{"name": f"audience {audience}", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
                                  "config": {"included.client.audience": audience, "access.token.claim": "true",
                                             "id.token.claim": "false"}}]}
@@ -60,6 +65,13 @@ def realm_settings(lifetime: int) -> dict:
 def client_scopes() -> list[dict]:
     return [_audience_scope(scope_for(tool, action), tool) for tool in TOOLS for action in ACTIONS] \
         + [_audience_scope(for_agent(agent), agent) for agent in AGENTS]
+
+
+def downscoping() -> tuple[dict, dict]:
+    """The client profile and policy that make Keycloak refuse an exchange for more than the subject token has."""
+    return ({"profiles": [{"name": "downscope", "executors": [{"executor": "downscope-assertion-grant-enforcer", "configuration": {}}]}]},
+            {"policies": [{"name": "downscope every exchange", "enabled": True, "profiles": ["downscope"],
+                           "conditions": [{"condition": "any-client", "configuration": {}}]}]})
 
 
 def clients(secret: dict[str, str]) -> list[dict]:
@@ -142,19 +154,28 @@ class Admin:
         self.send("DELETE", f"{at}/{found['id']}")
 
 
-def set_up(admin: Admin, secret: dict[str, str], lifetime: int) -> None:
+def set_up(admin: Admin, secret: dict[str, str], lifetime: int, downscope: bool = False) -> None:
     """A fresh realm. Built through the API and not by import: an import that lists client scopes leaves out the built-in
     ones, and `delegation:client` is one of those."""
     admin.send("POST", "", realm_settings(lifetime))
     for scope in client_scopes():
         admin.send("POST", f"/{REALM}/client-scopes", scope)
+    following = dict(zip(AGENTS, AGENTS[1:])) if downscope else {}
+    for agent in following.values():
+        admin.send("POST", f"/{REALM}/client-scopes", _audience_scope(reaches(agent), agent, named=False))
     for client in clients(secret):
+        if client["clientId"] in following:         # who comes next is then the realm's to say, and not in the user's token
+            client = {**client, "defaultClientScopes": [*client["defaultClientScopes"], reaches(following[client["clientId"]])]}
         admin.send("POST", f"/{REALM}/clients", client)
     for name in USERS:
         admin.send("POST", f"/{REALM}/users", user(name, secret[name]))
     admin.send("POST", f"{admin.permissions()}/policy/client", {"name": "agents", "logic": "POSITIVE",
                                                                  "clients": [admin.client_id(agent) for agent in AGENTS]})
     admin.allow_delegation()
+    if downscope:
+        profiles, policies = downscoping()
+        admin.send("PUT", f"/{REALM}/client-policies/profiles", profiles)
+        admin.send("PUT", f"/{REALM}/client-policies/policies", policies)
 
 
 class _Form(HTMLParser):
@@ -187,10 +208,10 @@ class KeycloakSystem:
     portal = PORTAL
 
     def __init__(self, base: str, tools: dict[str, str], secret: dict[str, str], admin: Admin, *, mode: str, lifetime: float,
-                 sender_constrained: bool = True, clock: Clock | None = None) -> None:
+                 sender_constrained: bool = True, downscoped: bool = False, clock: Clock | None = None) -> None:
         self.base, self.tools, self.mode, self.lifetime = base.rstrip("/"), tools, mode, lifetime
         self.clock = clock or RealClock()
-        self.sender_constrained = sender_constrained
+        self.sender_constrained, self.downscoped = sender_constrained, downscoped
         self._secret, self.admin = secret, admin
         self.disabled: set[str] = set()             # clients this run disabled itself
         self._keys = {name: PrivateKey.generate() for name in WORKLOADS} if sender_constrained else {}
@@ -272,7 +293,7 @@ class KeycloakSystem:
         return self._token({"grant_type": "client_credentials", "client_id": agent, "client_secret": self._secret[agent]})
 
     def exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: Iterable[str]) -> str:
-        wanted = [*scope, *([for_agent(audience)] if audience in AGENTS else [])]
+        wanted = [*scope, *([for_agent(audience)] if audience in AGENTS and not self.downscoped else [])]
         form = {"grant_type": EXCHANGE_GRANT, "client_id": client, "client_secret": self._secret[client],
                 "subject_token": subject_token, "subject_token_type": ACCESS_TYPE, "requested_token_type": ACCESS_TYPE,
                 "audience": audience, "scope": " ".join(wanted)}
