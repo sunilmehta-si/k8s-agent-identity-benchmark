@@ -26,6 +26,7 @@ class FakeIssuer(Issuer):
         self._parents[claims_unverified(token)["serial"]] = None
 
     not_before = {}                                 # user -> the second before which a token counts as stale
+    disabled = set()                                # users, and clients by their name
     revoked = set()                                 # one token at a time, and none that came from it
 
     def active(self, token):
@@ -33,7 +34,8 @@ class FakeIssuer(Issuer):
 
     def stands(self, claims):
         """What Keycloak looks at besides the session."""
-        return claims["iat"] >= self.not_before.get(claims["sub"], 0) and claims["serial"] not in self.revoked
+        return claims["iat"] >= self.not_before.get(claims["sub"], 0) and claims["serial"] not in self.revoked \
+            and not {claims["sub"], claims["azp"]} & self.disabled
 
 
 class FakeKeycloak(ThreadingHTTPServer):
@@ -51,7 +53,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
         self.issuer = FakeIssuer(key("issuer"), self.clock, 60, url=f"{self.url}/realms/aib",
                              ids={name: identifier(f"service-account-{name}") for name in (*AGENTS, "outsider")})
-        self.issuer.not_before, self.issuer.revoked = {}, set()
+        self.issuer.not_before, self.issuer.revoked, self.issuer.disabled = {}, set(), set()
 
     # The token endpoint, in Keycloak's terms: scopes choose audiences, and the scope string is longer than what it means.
     def grant(self, form):
@@ -138,6 +140,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self.handle_any(None)
+
+    def do_PUT(self):
+        self.do_POST()
 
     def do_POST(self):
         self.handle_any(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
@@ -226,6 +231,12 @@ class Handler(BaseHTTPRequestHandler):
             server.issuer.not_before[user] = int(server.clock.now())
             self.end_sessions(user)
             return self.answer(204)
+        if self.command == "PUT":
+            document, (kind, wanted) = json.loads(body), path.split("/")[2:4]
+            assert document["id"] == wanted, "sent back whole"
+            who = document["clientId"] if kind == "clients" else wanted
+            (server.issuer.disabled.discard if document["enabled"] else server.issuer.disabled.add)(who)
+            return self.answer(204)
         if self.command == "POST":
             document = json.loads(body)
             server.created.append((path, document))
@@ -244,6 +255,11 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith("/clients"):
             # A search answers with whatever contains the name, as Keycloak's user search does.
             return self.answer(200, [{"id": identifier(n), "clientId": n} for n in [*server.clients, "admin-permissions", "planner-2"]])
+        if path.count("/") == 3 and path.split("/")[2] in ("users", "clients"):
+            key, names = ("username", server.users) if "/users/" in path else ("clientId", server.clients)
+            wanted = path.rpartition("/")[2]
+            name = next(n for n in names if identifier(n) == wanted)
+            return self.answer(200, {"id": wanted, key: name, "enabled": not {name, wanted} & server.issuer.disabled})
         if path.endswith("/users"):
             return self.answer(200, [{"id": identifier(n), "username": n} for n in server.users])
         if path.endswith("/service-account-user"):

@@ -119,6 +119,13 @@ class Admin:
     def client_id(self, name: str) -> str:
         return self.one(f"/{REALM}/clients?clientId={urllib.parse.quote(name)}", "clientId", name)["id"]
 
+    def enable(self, path: str, enabled: bool) -> None:
+        """A user or a client, sent back whole: what a partial one leaves out is not always left alone."""
+        found = self.get(path)
+        if not isinstance(found, dict):
+            raise SystemFailure(f"{path} is not an object")
+        self.send("PUT", path, {**found, "enabled": enabled})
+
     def permissions(self) -> str:
         return f"/{REALM}/clients/{self.client_id('admin-permissions')}/authz/resource-server"
 

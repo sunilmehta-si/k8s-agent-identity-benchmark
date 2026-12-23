@@ -56,6 +56,12 @@ def _permission(system: KeycloakSystem, journey: Walk) -> Withdrawn:
     return Withdrawn(journey, system.admin.allow_delegation)
 
 
+def _disable_user(system: KeycloakSystem, journey: Walk) -> Withdrawn:
+    path = system.user_path(journey.user)
+    system.admin.enable(path, False)
+    return Withdrawn(journey, lambda: system.admin.enable(path, True))
+
+
 _WAYS = {
     "nothing": _nothing,
     "sign-out": _sign_out,
@@ -64,4 +70,5 @@ _WAYS = {
     "login-token": _login_token,
     "tool-token": _tool_token,
     "permission": _permission,
+    "disable-user": _disable_user,
 }

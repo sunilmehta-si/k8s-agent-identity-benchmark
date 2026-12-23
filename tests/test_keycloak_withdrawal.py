@@ -57,6 +57,10 @@ class WithdrawalTests(unittest.TestCase):
         with self.assertRaises(SystemFailure):
             bench.system.admin.forbid_delegation()
 
+    def test_disabling_the_user_ends_both_and_the_user_is_enabled_again(self):
+        self.assertEqual(self.tried("disable-user"), {"exchange": "withdrawal", "call": "withdrawal"})
+        self.assertEqual(self.bench.fake.issuer.disabled, set())
+
     def test_a_token_that_keycloak_did_not_take_is_not_taken_for_revoked(self):
         bench = Bench(self)
         journey = Context(bench.system, 1).walk()
