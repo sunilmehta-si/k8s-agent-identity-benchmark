@@ -80,6 +80,11 @@ agent may ask for every tool scope on its own behalf, on purpose: whether a dele
 and a client that could never ask would hide the answer. Nothing else is hardened. In particular the
 `downscope-assertion-grant-enforcer` client policy is off, as it is by default.
 
+`aib keycloak setup --downscope` turns that policy on for every client. A run reads from the realm which kind it is and
+writes it into the result, and the two are separate columns. One thing has to change with it: an agent normally names the
+next agent by asking for a scope, and under the policy it may not ask for a scope the user's token does not have. So the
+planner reaches the researcher through a default scope that no token names.
+
 Keycloak runs in development mode with its database in the pod. That is no way to run it for anyone, and it is not what
 is being tested.
 
