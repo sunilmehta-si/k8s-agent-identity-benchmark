@@ -98,7 +98,8 @@ Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/rel
 - The gateway answers 400 when the server refuses an exchange or the request brings no actor token, and 5xx when the
   server could not be asked
   ([transport.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/oauth/transport.rs)).
-  A refusal and an outage can therefore be told apart.
+  A refusal and an outage can therefore be told apart, with one exception: a 401 or 403 from the server is taken for a
+  problem with the gateway's own credentials, and the caller gets a 5xx.
 
 ## SPIRE
 
