@@ -1,12 +1,15 @@
 """What a system under test has to be able to do for the checks to run against it."""
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from .clock import Clock
 from .tool import Reply
+
+if TYPE_CHECKING:
+    from .scenario import Walk
 
 # How a request travels from one agent to the next.
 MODES = {
@@ -41,6 +44,13 @@ class Request:
     proof: str | None = None
 
 
+@dataclass(frozen=True)
+class Withdrawn:
+    """A request after it was withdrawn: the one to go on trying, and how to put the system back for the next."""
+    journey: Walk
+    undo: Callable[[], None] = lambda: None
+
+
 class System(Protocol):
     evidence: str                                   # "reference" or "measured"
     mode: str
@@ -64,6 +74,9 @@ class System(Protocol):
 
     def revoke(self, user: str, login_token: str) -> None:
         """The user withdraws what they started with `login_token`."""
+
+    def withdraw(self, way: str, journey: Walk) -> Withdrawn:
+        """Stop the request in one of `withdrawal.WAYS`. Raises Refused where the system has no such way."""
 
     def tool_log(self) -> list[dict]: ...
 
