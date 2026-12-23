@@ -206,13 +206,19 @@ esac""")
   "config current-context") echo kind-aib ;;
   *"create secret generic aib"*) all="$*"; folder="${all#*--from-file=}"; folder="${folder%% *}"
     echo "folder $folder" >> "$CALLS"; for f in "$folder"/*; do echo "key ${f##*/}" >> "$CALLS"; [ -s "$f" ] || exit 1; done ;;
-  "apply -f -") cat > /dev/null ;;
+  "apply -f -") cat >> "$APPLIED" ;;
   *"get job"*) echo Complete ;;
 esac""")
-        done, calls = self.run_script("keycloak-up.sh", 60)
+        done, calls = self.run_script("keycloak-up.sh", 60, APPLIED=self.tmp / "applied")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual({call[4:] for call in calls if call.startswith("key ")}, {"secrets.json", "admin-password", "records", "billing", "planner"})
         self.assertFalse(Path(next(call[7:] for call in calls if call.startswith("folder "))).exists())
+        self.assertNotIn("--downscope", (self.tmp / "applied").read_text())
+        done, _ = self.run_script("keycloak-up.sh", 60, "downscoped", APPLIED=self.tmp / "downscoped")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("tokens live 60 s, downscoped realm", done.stdout)
+        self.assertIn("--downscope", (self.tmp / "downscoped").read_text())
+        self.assertEqual(self.run_script("keycloak-up.sh", 60, "typo", APPLIED="/dev/null")[0].returncode, 2)
 
     def spire(self, subject):
         part = lambda document: base64.urlsafe_b64encode(json.dumps(document).encode()).rstrip(b"=").decode()
