@@ -15,6 +15,7 @@ class FakeGateway(ThreadingHTTPServer):
     def __init__(self, system, cache=True):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.system, self.cache, self.entries, self.down = system, cache, {}, False
+        self.vague = False                          # whether a refusal by the issuer looks like an outage
         self.actor_optional = False                 # whether it fills in the agent's own token when none was sent
         self.key = lambda login, actor: (login, actor)
 
@@ -39,6 +40,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             token = gateway.token(self.headers["Authorization"].removeprefix("Bearer "), actor)
         except Refused as refusal:
+            if gateway.vague:
+                return self.answer(500, b"backend authentication failed")
             return self.answer(400, f"token exchange failed: {refusal}".encode())
         reply = gateway.system.send(gateway.system.prepare(AGENTS[0], TOOL, self.path[1:], token))
         self.answer(reply.status, json.dumps({"reason": reply.reason, "entry": reply.entry}).encode())

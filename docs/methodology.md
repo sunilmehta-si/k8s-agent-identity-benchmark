@@ -71,7 +71,8 @@ eight of its own, under the same five headings.
 
 Each follows a legitimate call through the gateway, which also fills its cache: a cache that forgets whose token it holds
 would show here. The call after a sign-out repeats the same two tokens, as an agent would that still has them. A 4xx is a
-refusal; a 5xx is no answer, and an error.
+refusal. A 5xx is no answer, and an error, unless Keycloak's own log shows that it refused the exchange at that moment:
+agentgateway answers 500 to the caller in both cases.
 
 Nothing in front of the gateway asks who is calling. It could, with mutual TLS or a policy of its own, and
 `stolen-pair` says what happens when it does not.

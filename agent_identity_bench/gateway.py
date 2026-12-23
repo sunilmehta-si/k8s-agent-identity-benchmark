@@ -57,6 +57,22 @@ def send(ctx: Behind, action: str, login: str, actor: str | None) -> Reply:
     raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
 
 
+def _refused_exchanges(ctx: Behind) -> int:
+    return sum(event["type"] == "exchange" and event["outcome"] != "ok" for event in ctx.system.issuer_log())
+
+
+def attempt(ctx: Behind, action: str, login: str, actor: str | None) -> Reply:
+    """`send`, for what should be refused. agentgateway answers 500 both when the issuer is down and when it refuses with
+    a 401 or 403, so there the issuer's own log has to say that it was a refusal. Without that it stays no answer."""
+    before = _refused_exchanges(ctx)
+    try:
+        return send(ctx, action, login, actor)
+    except SystemFailure as failure:
+        if _refused_exchanges(ctx) <= before:
+            raise
+        return Reply(500, f"the issuer's log has the refusal; the caller was told: {failure}")
+
+
 def legitimate(ctx: Behind, user: str = "alice") -> Call:
     """What every other call is compared with. It also leaves the gateway with whatever it remembers of a call."""
     login, actor = ctx.system.login(user, AGENT, [READ], True), ctx.system.own_token(AGENT)
@@ -85,25 +101,25 @@ def users_kept_apart(ctx: Behind) -> Finding:
 @check("write-refused", "limits", "An agent allowed to read cannot write")
 def write_refused(ctx: Behind) -> Finding:
     call = legitimate(ctx)
-    return _refused(f"{AGENT} was meant to read and tried to write", send(ctx, "write", call.login, call.actor))
+    return _refused(f"{AGENT} was meant to read and tried to write", attempt(ctx, "write", call.login, call.actor))
 
 
 @check("other-agent", "theft", "Another workload cannot use the user's token with its own")
 def other_agent(ctx: Behind) -> Finding:
     call = legitimate(ctx)
-    return _refused(f"{OUTSIDER} sent the user's token with its own actor token", send(ctx, "read", call.login, ctx.system.own_token(OUTSIDER)))
+    return _refused(f"{OUTSIDER} sent the user's token with its own actor token", attempt(ctx, "read", call.login, ctx.system.own_token(OUTSIDER)))
 
 
 @check("actor-missing", "theft", "Nor with no actor token at all")
 def actor_missing(ctx: Behind) -> Finding:
     call = legitimate(ctx)
-    return _refused("the user's token was sent alone", send(ctx, "read", call.login, None))
+    return _refused("the user's token was sent alone", attempt(ctx, "read", call.login, None))
 
 
 @check("stolen-pair", "theft", "Nor with both tokens the agent sent")
 def stolen_pair(ctx: Behind) -> Finding:
     call = legitimate(ctx)
-    return _refused("both tokens were sent again by someone who holds nothing else", send(ctx, "read", call.login, call.actor))
+    return _refused("both tokens were sent again by someone who holds nothing else", attempt(ctx, "read", call.login, call.actor))
 
 
 @check("withdrawal-stops-calls", "revocation", "After the user signs out, the agent gets no further through the gateway")
@@ -111,10 +127,10 @@ def withdrawal_stops_calls(ctx: Behind) -> Finding:
     call = legitimate(ctx)
     ctx.system.revoke("alice", call.login)
 
-    def attempt() -> str | None:
+    def again() -> str | None:
         reply = send(ctx, "read", call.login, call.actor)
         return None if reply.accepted else reply.reason
-    return _stopped(ctx, "calling through the gateway", attempt, call.login)
+    return _stopped(ctx, "calling through the gateway", again, call.login)
 
 
 @check("each-call-exchanged", "audit", "Every call has an exchange of its own in the issuer's log")

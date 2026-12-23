@@ -47,6 +47,14 @@ class GatewayTests(unittest.TestCase):
                  self.ctx(cache=False, faults=["tool-ignores-scope"]), self.ctx(actor_optional=True)]
         self.assertEqual(set().union(*map(self.failed, wrong)), {item.id for item in gateway.CHECKS})
 
+    def test_a_refusal_that_looks_like_an_outage_counts_only_when_the_issuer_logged_it(self):
+        found = gateway.run_check(next(c for c in gateway.CHECKS if c.id == "other-agent"), self.ctx(vague=True))
+        self.assertEqual(found.outcome, "pass")
+        self.assertIn("the issuer's log has the refusal; the caller was told: http://", found.detail)
+        self.assertIn("answered 500: backend authentication failed", found.detail)
+        found = gateway.run_all(self.ctx(vague=True, faults=["unlogged-refusals"]))
+        self.assertEqual(found["other-agent"].outcome, "error")
+
     def test_a_refusal_is_no_outage_and_an_outage_no_refusal(self):
         found = gateway.run_all(self.ctx(down=True))
         self.assertEqual({f.outcome for f in found.values()}, {"error"})
