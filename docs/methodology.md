@@ -53,6 +53,16 @@ exchange once per interval until each is refused. The result records the token l
 default) and the objective (five seconds by default), so a time is never finer than the interval it was measured with.
 Runs with different lifetimes, objectives or intervals are refused by `aib report` and not averaged.
 
+### What does stop it
+
+The checks end one session. `aib keycloak withdraw` goes through every way Keycloak has to withdraw a request, each on a
+request of its own, and after each repeats the exchange and the call until both are refused. It says whether the
+withdrawal ended them or the token's own expiry did. The first way is to withdraw nothing, which shows how long both go
+on by themselves: a time close to that one is an expiry, whatever was done before it.
+
+Keycloak compares some of these in whole seconds. So the run waits for the second after the one the token was issued in,
+except in the way that is there to hit that second. What was taken away is given back before the next way is tried.
+
 ## Tokens
 
 In `exchange` and `delegation`, the token for a tool is bound to the agent's key

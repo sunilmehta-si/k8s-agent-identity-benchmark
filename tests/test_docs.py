@@ -8,12 +8,13 @@ from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
 from agent_identity_bench.system import MODES
 from agent_identity_bench.versions import pinned_version, read_pins
+from agent_identity_bench.withdrawal import WAYS
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
 METHODOLOGY = (ROOT / "docs/methodology.md").read_text()
 DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/**/*.md"), *ROOT.glob("examples/**/*.md")])
-WORDS = {18: "eighteen", 19: "nineteen"}
+WORDS = {9: "nine", 18: "eighteen", 19: "nineteen"}
 
 
 class ResultTests(unittest.TestCase):
@@ -109,6 +110,10 @@ class ClaimTests(unittest.TestCase):
         args = parser().parse_args(["run"])
         self.assertEqual((args.every, args.objective), (1, 5))
         self.assertIn("(one second by\ndefault) and the objective (five seconds by default)", METHODOLOGY)
+
+    def test_the_ways_to_withdraw_are_as_many_as_it_says(self):
+        self.assertIn(f"withdrawn in {WORDS[len(WAYS) - 1]} ways and once not at all", (ROOT / "CHANGELOG.md").read_text())
+        self.assertEqual(next(iter(WAYS)), "nothing")
 
     def test_the_changelog_names_the_releases_that_are_pinned_and_every_command(self):
         text = (ROOT / "CHANGELOG.md").read_text()
