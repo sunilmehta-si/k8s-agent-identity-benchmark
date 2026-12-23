@@ -37,6 +37,9 @@ class WithdrawalTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertEqual(self.tried("login-token", mode), {"exchange": "withdrawal", "call": "expiry"})
 
+    def test_an_agent_can_give_up_its_own_token_and_ask_for_another(self):
+        self.assertEqual(self.tried("tool-token"), {"exchange": "expiry", "call": "withdrawal"})
+
     def test_a_token_that_keycloak_did_not_take_is_not_taken_for_revoked(self):
         bench = Bench(self)
         journey = Context(bench.system, 1).walk()

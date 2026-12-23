@@ -47,10 +47,15 @@ def _login_token(system: KeycloakSystem, journey: Walk) -> None:
     system.revoke_token(journey.login)
 
 
+def _tool_token(system: KeycloakSystem, journey: Walk) -> None:
+    system.revoke_token(journey.final)
+
+
 _WAYS = {
     "nothing": _nothing,
     "sign-out": _sign_out,
     "sign-out-everywhere": _sign_out_everywhere,
     "consent": _consent,
     "login-token": _login_token,
+    "tool-token": _tool_token,
 }
