@@ -9,7 +9,7 @@ from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
 from agent_identity_bench.system import MODES
 from agent_identity_bench.versions import pinned_version, read_pins
-from agent_identity_bench.withdrawal import WAYS
+from agent_identity_bench.withdrawal import PROBES, WAYS
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
@@ -104,6 +104,37 @@ class DownscopedTests(unittest.TestCase):
         for hops in (1, 2):
             runs = [r for mode in ("exchange", "delegation") for r in self.after if (r["mode"], r["hops"]) == (mode, hops)]
             self.assertEqual((self.dir / f"downscoped/{hops}-agents.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
+class WithdrawalResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/keycloak-26.8.4/withdrawals"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("*.json"))]
+
+    def ended(self, way, probe, mode):
+        return {r["ways"][way][probe]["ended_by"] for r in self.runs if r["mode"] == mode}
+
+    def test_every_way_was_tried_three_times_in_each_mode(self):
+        self.assertEqual(Counter(r["mode"] for r in self.runs), {"exchange": 3, "delegation": 3})
+        self.assertEqual({(r["evidence"], r["components"]["keycloak"], r["validation"], r["token_lifetime_seconds"]) for r in self.runs},
+                         {("measured", "26.8.4", "introspection", 60)})
+        listed = (ROOT / "results/README.md").read_text()
+        for run in self.runs:
+            self.assertEqual(list(run["ways"]), list(WAYS))
+            self.assertEqual({found["outcome"] for found in run["ways"].values()}, {"timed"})
+            self.assertIn(run["run_url"], listed)
+
+    def test_the_repeats_agree_and_the_control_goes_on_to_the_end(self):
+        for way in WAYS:
+            for probe in PROBES:
+                for mode in ("exchange", "delegation"):
+                    self.assertEqual(len(self.ended(way, probe, mode)), 1, (way, probe, mode))
+        self.assertEqual({e for probe in PROBES for mode in ("exchange", "delegation") for e in self.ended("nothing", probe, mode)}, {"expiry"})
+
+    def test_the_report_is_made_from_the_files_beside_it(self):
+        runs = sorted(self.runs, key=lambda r: r["mode"], reverse=True)
+        self.assertEqual((self.dir / "withdrawals.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
 class GatewayResultTests(unittest.TestCase):

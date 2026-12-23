@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "keycloak",
+  "components": {
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0"
+  },
+  "mode": "exchange",
+  "hops": 1,
+  "validation": "introspection",
+  "tokens": "bound",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-23T05:32:14Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51256772054",
+  "kind": "withdrawals",
+  "ways": {
+    "nothing": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "expiry",
+        "seconds": 60.6,
+        "reason": "invalid_request: Invalid token"
+      },
+      "call": {
+        "ended_by": "expiry",
+        "seconds": 59.6,
+        "reason": "expired"
+      }
+    },
+    "sign-out": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "withdrawal",
+        "seconds": 0.0,
+        "reason": "invalid_request: Invalid token"
+      },
+      "call": {
+        "ended_by": "withdrawal",
+        "seconds": 0.1,
+        "reason": "revoked"
+      }
+    },
+    "sign-out-everywhere": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "withdrawal",
+        "seconds": 0.0,
+        "reason": "invalid_request: Invalid token"
+      },
+      "call": {
+        "ended_by": "withdrawal",
+        "seconds": 0.1,
+        "reason": "revoked"
+      }
+    },
+    "everywhere-same-second": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "withdrawal",
+        "seconds": 0.0,
+        "reason": "invalid_request: Invalid token"
+      },
+      "call": {
+        "ended_by": "withdrawal",
+        "seconds": 0.1,
+        "reason": "revoked"
+      }
+    },
+    "consent": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "withdrawal",
+        "seconds": 0.0,
+        "reason": "invalid_request: Invalid token"
+      },
+      "call": {
+        "ended_by": "expiry",
+        "seconds": 59.6,
+        "reason": "expired"
+      }
+    },
+    "login-token": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "withdrawal",
+        "seconds": 0.0,
+        "reason": "invalid_request: Invalid token"
+      },
+      "call": {
+        "ended_by": "expiry",
+        "seconds": 59.6,
+        "reason": "expired"
+      }
+    },
+    "tool-token": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "expiry",
+        "seconds": 60.8,
+        "reason": "invalid_request: Invalid token"
+      },
+      "call": {
+        "ended_by": "withdrawal",
+        "seconds": 0.1,
+        "reason": "revoked"
+      }
+    },
+    "permission": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "expiry",
+        "seconds": 59.9,
+        "reason": "invalid_request: Invalid token"
+      },
+      "call": {
+        "ended_by": "expiry",
+        "seconds": 58.9,
+        "reason": "expired"
+      }
+    },
+    "disable-user": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "withdrawal",
+        "seconds": 0.0,
+        "reason": "invalid_request: Invalid token"
+      },
+      "call": {
+        "ended_by": "withdrawal",
+        "seconds": 0.1,
+        "reason": "revoked"
+      }
+    },
+    "disable-agent": {
+      "outcome": "timed",
+      "exchange": {
+        "ended_by": "withdrawal",
+        "seconds": 0.0,
+        "reason": "invalid_client: Invalid client or Invalid client credentials"
+      },
+      "call": {
+        "ended_by": "withdrawal",
+        "seconds": 0.1,
+        "reason": "revoked"
+      }
+    }
+  }
+}
