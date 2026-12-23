@@ -25,13 +25,14 @@ class FakeIssuer(Issuer):
         self._parents[claims_unverified(token)["serial"]] = None
 
     not_before = {}                                 # user -> the second before which a token counts as stale
+    revoked = set()                                 # one token at a time, and none that came from it
 
     def active(self, token):
         return super().active(token) and self.stands(claims_unverified(token))
 
     def stands(self, claims):
         """What Keycloak looks at besides the session."""
-        return claims["iat"] >= self.not_before.get(claims["sub"], 0)
+        return claims["iat"] >= self.not_before.get(claims["sub"], 0) and claims["serial"] not in self.revoked
 
 
 class FakeKeycloak(ThreadingHTTPServer):
@@ -49,7 +50,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
         self.issuer = FakeIssuer(key("issuer"), self.clock, 60, url=f"{self.url}/realms/aib",
                              ids={name: identifier(f"service-account-{name}") for name in (*AGENTS, "outsider")})
-        self.issuer.not_before = {}
+        self.issuer.not_before, self.issuer.revoked = {}, set()
 
     # The token endpoint, in Keycloak's terms: scopes choose audiences, and the scope string is longer than what it means.
     def grant(self, form):
@@ -154,6 +155,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def on_introspect(self, _query, form):
         self.answer(200, {"active": self.server.issuer.active(form["token"])})
+
+    def on_revoke(self, _query, form):
+        if self.server.clients[form["client_id"]]["secret"] != form["client_secret"]:
+            return self.answer(401, {"error": "invalid_client"})
+        if claims_unverified(form["token"])["azp"] != form["client_id"]:
+            return self.answer(400, {"error": "invalid_request", "error_description": "Unmatching clients"})
+        if not self.server.issuer.active(form["token"]):
+            return self.answer(200, {"error": "invalid_token", "error_description": "Invalid token"})
+        self.server.issuer.revoked.add(claims_unverified(form["token"])["serial"])
+        self.answer(200)
 
     def on_token(self, _query, form):
         proof = self.headers.get("DPoP")

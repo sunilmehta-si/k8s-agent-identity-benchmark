@@ -3,6 +3,7 @@ import unittest
 from agent_identity_bench import keycloak_withdrawal, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.jose import claims_unverified
+from agent_identity_bench.system import SystemFailure
 from tests.test_keycloak import Bench
 from tests.test_withdrawal import endings
 
@@ -30,6 +31,18 @@ class WithdrawalTests(unittest.TestCase):
 
     def test_taking_back_the_consent_signs_out_of_the_portal_and_no_more(self):
         self.assertEqual(self.tried("consent"), {"exchange": "withdrawal", "call": "expiry"})
+
+    def test_revoking_the_token_of_the_sign_in_stops_new_ones_only(self):
+        for mode in ("delegation", "exchange"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.tried("login-token", mode), {"exchange": "withdrawal", "call": "expiry"})
+
+    def test_a_token_that_keycloak_did_not_take_is_not_taken_for_revoked(self):
+        bench = Bench(self)
+        journey = Context(bench.system, 1).walk()
+        bench.system.revoke_token(journey.login)
+        with self.assertRaisesRegex(SystemFailure, "answered 200 to portal: .*Invalid token"):
+            bench.system.revoke_token(journey.login)
 
     def test_a_withdrawal_waits_for_the_next_second(self):
         bench = Bench(self)

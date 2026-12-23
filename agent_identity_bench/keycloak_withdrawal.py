@@ -43,9 +43,14 @@ def _consent(system: KeycloakSystem, journey: Walk) -> None:
     system.admin.send("DELETE", f"{system.user_path(journey.user)}/consents/{system.portal}")
 
 
+def _login_token(system: KeycloakSystem, journey: Walk) -> None:
+    system.revoke_token(journey.login)
+
+
 _WAYS = {
     "nothing": _nothing,
     "sign-out": _sign_out,
     "sign-out-everywhere": _sign_out_everywhere,
     "consent": _consent,
+    "login-token": _login_token,
 }

@@ -284,6 +284,14 @@ class KeycloakSystem:
             raise SystemFailure("the user's token names no session to end")
         self.admin.send("DELETE", f"/{REALM}/sessions/{urllib.parse.quote(session, safe='')}")
 
+    def revoke_token(self, token: str) -> None:
+        """RFC 7009, as the client the token was issued to: Keycloak takes it from no other."""
+        client = claims_unverified(token)["azp"]
+        answer = web.request("POST", f"{self._endpoint}/revoke", form={
+            "token": token, "client_id": client, "client_secret": self._secret[client]})
+        if answer.status != 200 or answer.body:         # a token it did not take is a 200 with an error in it
+            raise SystemFailure(f"{answer.where}: answered {answer.status} to {client}: {answer.text[:300]}")
+
     def withdraw(self, way: str, journey: Walk) -> Withdrawn:
         return keycloak_withdrawal.withdraw(self, way, journey)
 

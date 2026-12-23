@@ -18,6 +18,7 @@ WAYS = {
     "sign-out": "the user's session is ended",
     "sign-out-everywhere": "an administrator ends all of the user's sessions",
     "consent": "the user takes back the consent given to the portal",
+    "login-token": "the portal revokes the token the sign-in gave it (RFC 7009)",
 }
 PROBES = {"exchange": "obtaining a new token", "call": "using the token in hand"}
 ENDINGS = ("withdrawal", "expiry", "neither")
