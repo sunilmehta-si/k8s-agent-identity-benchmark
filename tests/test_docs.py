@@ -2,7 +2,7 @@ import re
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import __version__, report, results
+from agent_identity_bench import __version__, gateway, report, results
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
 METHODOLOGY = (ROOT / "docs/methodology.md").read_text()
 DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/**/*.md"), *ROOT.glob("examples/**/*.md")])
-WORDS = {9: "nine", 18: "eighteen", 19: "nineteen"}
+WORDS = {8: "eight", 9: "nine", 18: "eighteen", 19: "nineteen"}
 
 
 class ResultTests(unittest.TestCase):
@@ -110,6 +110,11 @@ class ClaimTests(unittest.TestCase):
         args = parser().parse_args(["run"])
         self.assertEqual((args.every, args.objective), (1, 5))
         self.assertIn("(one second by\ndefault) and the objective (five seconds by default)", METHODOLOGY)
+
+    def test_the_gateway_has_as_many_questions_of_its_own_as_it_says(self):
+        self.assertIn(f"has\n{WORDS[len(gateway.CHECKS)]} of its own", METHODOLOGY)
+        self.assertIn("`stolen-pair`", METHODOLOGY)
+        self.assertIn("stolen-pair", {item.id for item in gateway.CHECKS})
 
     def test_the_ways_to_withdraw_are_as_many_as_it_says(self):
         self.assertIn(f"withdrawn in {WORDS[len(WAYS) - 1]} ways and once not at all", (ROOT / "CHANGELOG.md").read_text())

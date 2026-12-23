@@ -63,6 +63,19 @@ on by themselves: a time close to that one is an expiry, whatever was done befor
 Keycloak compares some of these in whole seconds. So the run waits for the second after the one the token was issued in,
 except in the way that is there to hit that second. What was taken away is given back before the next way is tried.
 
+## A gateway that makes the exchange
+
+With agentgateway the agent exchanges nothing. It sends the user's token and its own, and the gateway exchanges the pair
+at Keycloak and calls the tool with the result. Those are other questions than the eighteen, so `aib keycloak gateway` has
+eight of its own, under the same five headings.
+
+Each follows a legitimate call through the gateway, which also fills its cache: a cache that forgets whose token it holds
+would show here. The call after a sign-out repeats the same two tokens, as an agent would that still has them. A 4xx is a
+refusal; a 5xx is no answer, and an error.
+
+Nothing in front of the gateway asks who is calling. It could, with mutual TLS or a policy of its own, and
+`stolen-pair` says what happens when it does not.
+
 ## Tokens
 
 In `exchange` and `delegation`, the token for a tool is bound to the agent's key
