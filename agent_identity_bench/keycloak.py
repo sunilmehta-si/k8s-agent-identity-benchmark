@@ -131,6 +131,14 @@ class Admin:
     def client_id(self, name: str) -> str:
         return self.one(f"/{REALM}/clients?clientId={urllib.parse.quote(name)}", "clientId", name)["id"]
 
+    def is_downscoped(self) -> bool:
+        """Read from the realm itself, so that a result cannot say one thing of a realm set up as another."""
+        found = self.get(f"/{REALM}/client-policies/policies")
+        if not isinstance(found, dict):
+            raise SystemFailure("the realm's client policies are not an object")
+        wanted = downscoping()[1]["policies"][0]
+        return any(p.get("name") == wanted["name"] and p.get("enabled") for p in found.get("policies") or [])
+
     def enable(self, path: str, enabled: bool) -> None:
         """A user or a client, sent back whole: what a partial one leaves out is not always left alone."""
         found = self.get(path)

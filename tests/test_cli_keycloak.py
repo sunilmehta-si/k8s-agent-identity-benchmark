@@ -59,6 +59,15 @@ class KeycloakCommandTests(unittest.TestCase):
         for secret in json.loads(self.secrets.read_text()).values():
             self.assertNotIn(secret, out.read_text() + text)
 
+    def test_a_run_says_by_itself_that_the_realm_was_downscoped(self):
+        for option, realm in (((), None), (("--downscope",), "downscoped")):
+            with self.subTest(option=option):
+                self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, *option)[0], 0)
+                records, out = self.start_tool("records"), self.tmp / "realm.json"
+                aib("keycloak", "withdraw", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, "--records", records, "--billing", records,
+                    "--hops", 1, "--validation", "introspection", "--component", "keycloak=stand-in", "--bearer", "--way", "sign-out", "-o", out)
+                self.assertEqual(results.load(out).get("realm"), realm)
+
     def test_withdrawals_are_timed_one_way_or_all_and_end_in_a_result(self):
         self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
         records = self.start_tool("records")

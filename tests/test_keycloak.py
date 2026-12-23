@@ -152,6 +152,12 @@ class RealmTests(unittest.TestCase):
         fake = Bench(self).fake
         self.assertEqual((fake.policies, [s["name"] for s in fake.scopes if s["name"].startswith("reaches-")]), ([], []))
 
+    def test_the_realm_itself_says_whether_it_is_downscoped(self):
+        bench = Bench(self, downscope=True)
+        self.assertEqual((Bench(self).admin.is_downscoped(), bench.admin.is_downscoped()), (False, True))
+        bench.fake.policies[0]["enabled"] = False
+        self.assertFalse(bench.admin.is_downscoped())
+
     def test_in_a_downscoped_realm_only_the_first_agent_reaches_the_second_and_no_token_says_so(self):
         fake = Bench(self, downscope=True).fake
         hidden = [s for s in fake.scopes if s["attributes"]["include.in.token.scope"] == "false"]

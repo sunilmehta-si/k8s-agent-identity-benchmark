@@ -266,6 +266,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path.endswith("/permission/scope"):
                 server.permission = True
             return self.answer(201)
+        if path.endswith("/client-policies/policies"):
+            return self.answer(200, {"policies": server.policies})
         if path.endswith("/permission/scope/search"):
             found = server.permission and query["name"] == keycloak.MAY_ACT
             return self.answer(200, {"id": identifier("permission"), "name": query["name"]}) if found else self.answer(204)

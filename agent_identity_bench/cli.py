@@ -74,21 +74,22 @@ def _keycloak_secrets(args: argparse.Namespace) -> int:
 
 
 def _keycloak_setup(args: argparse.Namespace) -> int:
-    keycloak.set_up(_admin(args), _secrets(args.secrets), int(args.lifetime))
+    keycloak.set_up(_admin(args), _secrets(args.secrets), int(args.lifetime), args.downscope)
     print(f"realm {keycloak.REALM} is ready at {args.url}")
     return 0
 
 
 def _keycloak_context(args: argparse.Namespace) -> Context:
+    admin = _admin(args)
     system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/"), OTHER_TOOL: args.billing.rstrip("/")},
-                                     _secrets(args.secrets), _admin(args), mode=args.mode, lifetime=int(args.lifetime),
-                                     sender_constrained=not args.bearer)
+                                     _secrets(args.secrets), admin, mode=args.mode, lifetime=int(args.lifetime),
+                                     sender_constrained=not args.bearer, downscoped=admin.is_downscoped())
     return Context(system, args.hops, args.objective, args.every)
 
 
 def _about(args: argparse.Namespace, ctx: Context) -> dict:
     return {"name": args.name, "validation": args.validation, "tokens": "bearer" if args.bearer else "bound", "run_url": args.run_url,
-            "started": ctx.system.clock.now()}
+            "realm": "downscoped" if ctx.system.downscoped else None, "started": ctx.system.clock.now()}
 
 
 def _keycloak_withdraw(args: argparse.Namespace) -> int:
@@ -244,6 +245,7 @@ def parser() -> argparse.ArgumentParser:
         step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
     for step in (setup, measure, withdraw):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
+    setup.add_argument("--downscope", action="store_true", help="have the realm refuse an exchange for more than the subject token has")
     setup.set_defaults(func=_keycloak_setup)
     gateway.add_argument("--gateway", required=True, help="the gateway's address")
     gateway.set_defaults(func=_keycloak_gateway)
