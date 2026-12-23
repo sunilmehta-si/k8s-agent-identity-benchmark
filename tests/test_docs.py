@@ -126,6 +126,16 @@ class GatewayResultTests(unittest.TestCase):
             for item in gateway.CHECKS:
                 self.assertEqual({f["outcome"] for f in self.found(item.id, cache)}, {"fail" if item.id in failed else "pass"}, (item.id, cache))
 
+    def test_the_claims_in_the_readme(self):
+        section = README.split("## What agentgateway v1.8.1 does")[1].split("\n## ")[0]
+        kept, stopped = ([f["seconds"] for f in self.found("withdrawal-stops-calls", cache)] for cache in ("on", "off"))
+        self.assertIn(f"for {min(kept):g} to {max(kept):g} seconds", section)
+        self.assertLessEqual(max(stopped), 0.1)
+        for cache in results.CACHE:
+            for finding in self.found("other-agent", cache):
+                self.assertIn("the issuer's log has the refusal; the caller was told: ", finding["detail"])
+                self.assertIn("answered 500", finding["detail"])
+
     def test_the_report_is_made_from_the_files_beside_it(self):
         runs = sorted(self.runs, key=lambda r: r["cache"])
         self.assertEqual((self.dir / "gateway.md").read_text(encoding="utf-8"), report.markdown(runs))

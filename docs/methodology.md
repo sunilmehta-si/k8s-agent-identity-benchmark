@@ -48,7 +48,7 @@ put both in one table.
    and at the token's expiry if it checks signatures offline;
 3. a gateway's cache of exchanged tokens runs out.
 
-The checks time the first two. A run ends the user's session, as signing out does, and then repeats the call and the
+The checks time the first two, and the gateway questions below the third. A run ends the user's session, as signing out does, and then repeats the call and the
 exchange once per interval until each is refused. The result records the token lifetime, the interval (one second by
 default) and the objective (five seconds by default), so a time is never finer than the interval it was measured with.
 Runs with different lifetimes, objectives or intervals are refused by `aib report` and not averaged.
@@ -104,8 +104,8 @@ is being tested.
 
 ## What is not covered
 
-- **agentgateway as a hop.** It is deployed and one call goes through it, to show that the user and the agent still
-  reach the tool. The eighteen checks do not go through it, so nothing is said about its cache (the third clock above).
+- **agentgateway beyond one agent.** It has eight questions of its own and one configuration, with nothing in front of it
+  that authenticates the caller. The eighteen checks do not go through it.
 - **SPIFFE identities for the agents.** SPIRE is deployed and the planner's pod gets a JWT-SVID, which is printed. The
   agents authenticate to Keycloak with client secrets.
 - **Keycloak 27**, whose development branch can chain delegations, until it is released.

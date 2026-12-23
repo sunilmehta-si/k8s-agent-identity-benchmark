@@ -4,10 +4,11 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
-First stage, with Keycloak 26.8.4 measured. agentgateway and SPIRE run and are not under test yet.
+First stage, with Keycloak 26.8.4 measured, and agentgateway v1.8.1 in front of it. SPIRE runs and is not under test yet.
 
 ### Added
 - Results for Keycloak 26.8.4: every mode, with one agent and with two, three repeats on clusters of their own.
+- Results for Keycloak with its downscoping policy on, and for agentgateway v1.8.1 with its cache on and off.
 - Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
   three modes (`passthrough`, `exchange`, `delegation`).
 - An in-process reference issuer with nineteen faults, which shows that every check can pass and can fail.
