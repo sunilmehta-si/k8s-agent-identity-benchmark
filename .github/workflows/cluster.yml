@@ -14,7 +14,7 @@ on:
       what:
         description: What to measure
         type: choice
-        options: [everything, checks, downscoped, withdrawals, pieces]
+        options: [everything, checks, downscoped, withdrawals, gateway]
         default: everything
       repeats:
         description: Runs per configuration, each on its own cluster (JSON list)
@@ -168,11 +168,20 @@ jobs:
           path: out/*.json
           if-no-files-found: warn
 
-  pieces:
-    # The parts that run but are not yet under test: a call through agentgateway, and an identity from SPIRE.
-    if: contains(fromJSON('["", "everything", "pieces"]'), inputs.what || '')
+  gateway:
+    # agentgateway making the exchange itself, with its cache on and then off on the same cluster. The tools ask Keycloak
+    # about each token, so what still gets through after a sign-out gets through although somebody asked.
+    # An identity from SPIRE comes last: it runs, and is not under test yet.
+    if: contains(fromJSON('["", "everything", "gateway"]'), inputs.what || '')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        repeat: ${{ fromJSON(inputs.repeats || (github.event_name == 'push' && '[1]' || '[1, 2, 3]')) }}
+    env:
+      REPEAT: ${{ matrix.repeat }}
+      LIFETIME: ${{ inputs.lifetime || '60' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,20 +193,29 @@ jobs:
       - name: Cluster, Keycloak and tools
         run: |
           scripts/cluster-up.sh
-          scripts/keycloak-up.sh 300
+          scripts/keycloak-up.sh "$LIFETIME"
           scripts/tools-up.sh introspection
-      - name: One call through agentgateway
-        run: scripts/gateway.sh
+      - name: The gateway with its cache on
+        run: scripts/gateway.sh on introspection out "$REPEAT" "$LIFETIME"
+      - name: The gateway with its cache off
+        if: success() || failure()
+        run: scripts/gateway.sh off introspection out "$REPEAT" "$LIFETIME"
       - name: A workload identity from SPIRE
         if: success() || failure()
         run: scripts/spire.sh
       - name: Diagnostics
         if: failure()
         run: scripts/diagnose.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: result-gateway-r${{ matrix.repeat }}
+          path: out/*.json
+          if-no-files-found: warn
 
   report:
-    needs: [checks, downscoped, withdrawals]
-    if: always() && (needs.checks.result != 'skipped' || needs.downscoped.result != 'skipped' || needs.withdrawals.result != 'skipped')
+    needs: [checks, downscoped, withdrawals, gateway]
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -226,11 +244,12 @@ jobs:
               cat "$from/$hops-agents.md" >> "$GITHUB_STEP_SUMMARY"
             done
           done
-          runs=(out/withdrawals-*.json)
-          if [ "${#runs[@]}" -gt 0 ]; then
-            python3 -m agent_identity_bench report "${runs[@]}" -o out/withdrawals.md
-            cat out/withdrawals.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for asked in withdrawals gateway; do
+            runs=("out/$asked"-*.json)
+            [ "${#runs[@]}" -gt 0 ] || continue
+            python3 -m agent_identity_bench report "${runs[@]}" -o "out/$asked.md"
+            cat "out/$asked.md" >> "$GITHUB_STEP_SUMMARY"
+          done
           ls out/*.md out/downscoped/*.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

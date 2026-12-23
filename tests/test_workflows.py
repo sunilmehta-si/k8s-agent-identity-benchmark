@@ -77,13 +77,17 @@ class ClusterTests(unittest.TestCase):
         self.assertIn('scripts/keycloak-up.sh "$LIFETIME" downscoped', runs)
         self.assertEqual(runs.count("introspection out/downscoped "), runs.count("scripts/run.sh"))
 
+    def test_the_gateway_is_asked_with_and_without_its_cache_on_one_cluster(self):
+        runs = [s["run"] for s in self.JOBS["gateway"]["steps"] if s.get("run", "").startswith("scripts/gateway.sh")]
+        self.assertEqual([run.split()[1] for run in runs], ["on", "off"])
+
     def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
         parts = set(self.JOBS) - {"report"}
         options = PARSED["cluster.yml"][True]["workflow_dispatch"]["inputs"]["what"]["options"]       # YAML reads `on` as True
         self.assertEqual(set(options), parts | {"everything"})
         for name in parts:
             self.assertIn(f"""fromJSON('["", "everything", "{name}"]')""", self.JOBS[name]["if"])
-        self.assertEqual(set(self.JOBS["report"]["needs"]), parts - {"pieces"})
+        self.assertEqual(set(self.JOBS["report"]["needs"]), parts)
 
     def test_the_runner_is_pinned(self):
         self.assertEqual({job["runs-on"] for job in self.JOBS.values()}, {"ubuntu-24.04"})
