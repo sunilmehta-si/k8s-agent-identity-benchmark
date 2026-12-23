@@ -66,7 +66,8 @@ kind clusters. The three repeats agreed on every check. With one agent, and a to
   may_act claim in the subject_token`), so the two-agent runs end as `unsupported`.
 - **A delegated token outlives the sign-out.** After the user's session ended it worked for 59.3 to 60.2 seconds, its
   whole 60-second life, although the tool asked Keycloak on every call. A token from a plain exchange stopped within
-  0.1 seconds. Keycloak gives a delegated token a session of its own, on purpose, so short lifetimes are the only limit.
+  0.1 seconds. Keycloak gives a delegated token a session of its own, on purpose, so ending the
+  user's does not reach it. [What does](#what-stops-a-withdrawn-request) is below.
 - **An agent can ask for more than it was given.** This is Keycloak's default, in a realm where every agent may ask for
   every scope on its own behalf. The `downscope-assertion-grant-enforcer` client policy exists to stop it and was off.
   With it on, `scope-not-widened` and `audience-not-widened` pass wherever there is an exchange to refuse, and no other
