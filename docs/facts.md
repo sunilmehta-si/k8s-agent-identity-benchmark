@@ -49,6 +49,9 @@ Latest stable release: [26.8.4](https://github.com/keycloak/keycloak/releases/ta
 - By default an exchange may ask for scopes and audiences the subject token did not have; only the
   `downscope-assertion-grant-enforcer` client policy stops it
   ([documentation](https://github.com/keycloak/keycloak/blob/26.8.4/docs/guides/securing-apps/token-exchange.adoc)).
+- With that policy every scope asked for has to be in the subject token's own `scope`. The client's default scopes that
+  are not written into tokens are let through as well
+  ([DownscopeAssertionGrantEnforcerExecutor.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/clientpolicy/executor/DownscopeAssertionGrantEnforcerExecutor.java)).
 - Revoking the subject's access token does not revoke the token exchanged from it (same document). A delegated token
   also carries no session identifier.
 - Asked about a token, Keycloak looks at more than the session. It answers "not active" when the token's client or user is
