@@ -69,6 +69,8 @@ kind clusters. The three repeats agreed on every check. With one agent, and a to
   0.1 seconds. Keycloak gives a delegated token a session of its own, on purpose, so short lifetimes are the only limit.
 - **An agent can ask for more than it was given.** This is Keycloak's default, in a realm where every agent may ask for
   every scope on its own behalf. The `downscope-assertion-grant-enforcer` client policy exists to stop it and was off.
+  With it on, `scope-not-widened` and `audience-not-widened` pass wherever there is an exchange to refuse, and no other
+  check changes ([three more repeats](results/keycloak-26.8.4/downscoped/1-agents.md)).
 - **The logs do not lead back to the user in any mode.** After an exchange, Keycloak's event does not say which token
   the new one came from.
 
