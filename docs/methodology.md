@@ -77,6 +77,33 @@ agentgateway answers 500 to the caller in both cases.
 Nothing in front of the gateway asks who is calling. It could, with mutual TLS or a policy of its own, and
 `stolen-pair` says what happens when it does not.
 
+## A gateway in front of an MCP server
+
+Here the tool is an MCP server and the agent an MCP client, both of the 2026-07-28 revision, with agentgateway between them
+checking the caller's token. What it then tells the server is a choice, and `aib keycloak mcp` asks its thirteen questions
+once for each:
+
+| Hands on | What the server sees | Who asks Keycloak whether the token still stands |
+|---|---|---|
+| `nothing` | a call and no token; it is started to trust the gateway | nobody |
+| `same` | the token the agent sent, made for the server | the server, on every call |
+| `exchanged` | a token the gateway got for the user's and the agent's | the server, on every call |
+
+`nothing` is what agentgateway does unless told otherwise. There the gateway also has a rule that looks at the scope,
+because nothing behind it can.
+
+Beside the questions of the other sets there are some that only MCP raises. A call without a token has to be refused with a
+401 that leads to the issuer: the check follows it there. A call whose `Mcp-Name` header says one tool and whose body says
+another has to be refused, and the body asks for what the token allows, so nothing but the difference can be the reason.
+And a client can hold a stream open, which is one request however long it lasts.
+
+For that the server says every second, to whoever listens, that its list of tools changed. The check signs the user out and
+waits until nothing comes any more. The server asks again about the token before each of these; so a stream that goes on is
+one whose token the server never saw.
+
+An expired token is tried for 90 seconds after its expiry. A server that allows for clocks that disagree is given the same
+five seconds as a withdrawal.
+
 ## Tokens
 
 In `exchange` and `delegation`, the token for a tool is bound to the agent's key
@@ -110,5 +137,7 @@ is being tested.
   agents authenticate to Keycloak with client secrets.
 - **Keycloak 27**, whose development branch can chain delegations, until it is released.
 - **Consent as a human sees it.** The sign-in is scripted and always agrees.
-- **More than one trust domain, and tools behind MCP.**
+- **More than one trust domain.**
+- **MCP before 2026-07-28**, which had sessions, and with them the question whose session it is. Servers with real tools,
+  and clients that go through the sign-in themselves.
 - **Load.** These are yes-or-no questions and a few times in seconds, not throughput.
