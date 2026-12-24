@@ -236,6 +236,13 @@ class ClaimTests(unittest.TestCase):
 
 
 class LinkTests(unittest.TestCase):
+    def test_no_table_is_cut_in_two_by_an_empty_line(self):
+        """A row after an empty line has no heading above it, and is shown as text full of bars."""
+        for path in DOCS:
+            for block in re.split(r"\n\s*\n", path.read_text()):
+                rows = [line for line in block.splitlines() if line.startswith("|")]
+                self.assertTrue(not rows or any(re.fullmatch(r"\|[-| ]+\|", row) for row in rows[1:2]), f"{path.name}: {rows[:1]}")
+
     def test_every_local_link_leads_somewhere(self):
         for path in DOCS:
             for target in re.findall(r"\]\((?!https?://)([^)]+)\)", path.read_text()):

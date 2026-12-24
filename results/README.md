@@ -3,7 +3,6 @@
 | Run | System | Runs | With one agent | With two agents |
 |---|---|---|---|---|
 | [50993973897](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897), 22 December 2026 | Keycloak 26.8.4 on Kubernetes 1.37.0 | 36, three per configuration | [report](keycloak-26.8.4/1-agents.md) | [report](keycloak-26.8.4/2-agents.md) |
-
 | [51257578197](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51257578197), 23 December 2026 | the same, with the downscoping client policy on | 12, three per configuration | [report](keycloak-26.8.4/downscoped/1-agents.md) | [report](keycloak-26.8.4/downscoped/2-agents.md) |
 
 Other questions than the eighteen checks:
