@@ -70,8 +70,12 @@ jobs:
           . deploy/versions.env
           mkdir -p "$RUNNER_TEMP/config" "$RUNNER_TEMP/secrets"
           printf placeholder > "$RUNNER_TEMP/secrets/planner"
+          # It fetches the issuer's keys even to validate, and there is no issuer here: a key made for this stands in for them.
+          python3 -c 'import json; from agent_identity_bench.jose import PrivateKey; key = PrivateKey.generate().public
+          print(json.dumps({"keys": [{**key.jwk(), "kid": key.thumbprint, "use": "sig", "alg": "RS256"}]}))' > "$RUNNER_TEMP/secrets/keys.json"
           validate() {
             sed -n '/^  config.yaml: |$/,/^---$/p' "deploy/$1" | sed '1d;$d;s/^    //' | envsubst '${GATEWAY_CACHE_ENTRIES}' > "$RUNNER_TEMP/config/config.yaml"
+            sed -i 's#jwks: {url: [^}]*}#jwks: {file: /secrets/keys.json}#' "$RUNNER_TEMP/config/config.yaml"
             docker run --rm -v "$RUNNER_TEMP/config:/config:ro" -v "$RUNNER_TEMP/secrets:/secrets:ro" "$AGENTGATEWAY_IMAGE" \
               --validate-only -f /config/config.yaml
           }
