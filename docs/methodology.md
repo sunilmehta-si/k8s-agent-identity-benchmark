@@ -101,9 +101,9 @@ The token for someone else is the user's own from a sign-in for `billing`. One f
 puts every tool the scope reaches into the audience, so that token is for `records` as well as for the planner. The check
 reads the audience of what it is about to send and ends as an error when it is not a wrong one.
 
-To time an open stream, the server says every second, to whoever listens, that its list of tools changed. The check signs the user out and
-waits until nothing comes any more. The server asks again about the token before each of these; so a stream that goes on is
-one whose token the server never saw.
+To time an open stream, the server says every second, to whoever listens, that its list of tools changed. The check signs
+the user out and waits until nothing comes any more. The server asks Keycloak about the token again before each of these.
+So a stream ends when Keycloak says the token does, unless the server was never given one.
 
 An expired token is tried for 90 seconds after its expiry. A server that allows for clocks that disagree is given the same
 five seconds as a withdrawal.
