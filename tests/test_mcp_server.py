@@ -26,7 +26,8 @@ class ServerCase(unittest.TestCase):
     def start(self, **options):
         self.tool = Tool("records", ISSUER, lambda: {"k": key("issuer").public}, SimulatedClock(1000),
                          lambda t: t not in self.revoked, **options)
-        self.tool.base_url = serve(self, McpToolServer(("127.0.0.1", 0), self.tool, tick=0.01))
+        self.server = McpToolServer(("127.0.0.1", 0), self.tool, tick=0.01)
+        self.tool.base_url = serve(self, self.server)
         self.url = f"{self.tool.base_url}/mcp"
 
     def post(self, message, sent=None, bearer=None, **headers):

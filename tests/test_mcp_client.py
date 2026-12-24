@@ -1,0 +1,66 @@
+import json
+import time
+import unittest
+from email.message import Message
+
+from agent_identity_bench import mcp, mcp_client, web
+from agent_identity_bench.system import SystemFailure
+from tests.test_mcp_server import ServerCase, token
+
+
+def answer(status, body, kind="application/json"):
+    headers = Message()
+    headers["Content-Type"] = kind
+    return web.Response(status, headers, body if isinstance(body, bytes) else json.dumps(body).encode(), "http://a/mcp?q")
+
+
+def response(**rest):
+    return {"jsonrpc": "2.0", "id": 1, **rest}
+
+
+class JudgementTests(unittest.TestCase):
+    def test_a_refusal_is_one_whether_http_or_json_rpc_says_so(self):
+        for status, body, reads in ((401, b"no", "answered 401: no"), (400, response(error={"code": -32020, "message": "m"}), "answered 400: -32020 m"),
+                                    (200, response(error={"code": -32602, "message": "unknown resource"}), "answered 200: -32602 unknown resource")):
+            with self.subTest(status=status):
+                reply = mcp_client.judged(answer(status, body))
+                self.assertEqual((reply.accepted, reply.reason), (False, reads))
+
+    def test_what_is_neither_yes_nor_no_is_no_answer(self):
+        accepted = {"structuredContent": {"entry": {}}}
+        for status, body in ((500, b"x"), (404, b""), (200, b"<html>"), (200, response(result={})), (200, response(result=[])),
+                             (200, response(error={"code": -32603, "message": "m"})), (200, response(result={**accepted, "isError": True})),
+                             (502, response(result=accepted))):
+            with self.subTest(status=status, body=body), self.assertRaisesRegex(SystemFailure, f"http://a/mcp: answered {status}"):
+                mcp_client.judged(answer(status, body))
+        self.assertTrue(mcp_client.judged(answer(200, mcp.event(response(result=accepted)), "text/event-stream")).accepted)
+
+
+class ClientTests(ServerCase):
+    def call(self, name, bearer, **extra):
+        return mcp_client.judged(mcp_client.post(self.url, mcp_client.tool_call(name), bearer, extra))
+
+    def test_calls_are_read_as_the_server_meant_them(self):
+        self.assertEqual(self.call("read", token()).entry["subject"], "alice")
+        self.assertEqual([self.call("write", token()).status, self.call("read", None).status], [403, 401])
+        self.assertIn("-32020", self.call("read", token(), **{mcp.NAME: "write"}).reason)
+
+    def test_a_stream_is_followed_to_its_end(self):
+        bearer = token()
+        with mcp_client.Stream(self.url, bearer) as stream:
+            self.assertEqual([stream.ended() for _ in range(3)], [None] * 3)
+            self.revoked.add(bearer)
+            time.sleep(0.05)                        # what was on its way does not count as still coming
+            self.assertEqual(stream.ended(), "the server ended the stream")
+            self.assertEqual(stream.ended(), "the server ended the stream")
+
+    def test_silence_is_an_end_too_and_a_refusal_is_no_stream(self):
+        bearer = token()
+        with mcp_client.Stream(self.url, bearer, patience=0.1) as stream:
+            self.assertIsNone(stream.ended())
+            self.server.tick = 30
+            while (end := stream.ended()) is None:
+                pass
+            self.assertEqual(end, "nothing came for 0.1 s")
+        with self.assertRaisesRegex(SystemFailure, "answered 401 to subscriptions/listen"):
+            mcp_client.Stream(self.url, None)

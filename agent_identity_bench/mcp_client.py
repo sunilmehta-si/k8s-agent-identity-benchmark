@@ -1,0 +1,97 @@
+"""An MCP client that sends what it is told to, also what no honest client would, and reads the answer as yes, no or neither."""
+from __future__ import annotations
+
+import queue
+import threading
+
+from . import mcp, web
+from .system import SystemFailure
+from .tool import Reply
+
+REFUSALS = (400, 401, 403)
+# A server may also refuse with an error in an answer that is a 200 as far as HTTP is concerned.
+_REFUSAL_CODES = (mcp.INVALID_REQUEST, mcp.INVALID_PARAMS, mcp.HEADER_MISMATCH)
+
+
+def tool_call(name: str) -> dict:
+    return mcp.request("tools/call", {"name": name, "arguments": {}})
+
+
+def post(url: str, message: dict, token: str | None, extra: dict[str, str] | None = None) -> web.Response:
+    """`extra` comes last, so it can also replace what the headers should have been."""
+    return web.request("POST", url, body=message, headers=_headers(message, token, extra))
+
+
+def _headers(message: dict, token: str | None, extra: dict[str, str] | None) -> dict[str, str]:
+    return {**mcp.headers(message), **({"Authorization": f"Bearer {token}"} if token else {}), **(extra or {})}
+
+
+def judged(answer: web.Response) -> Reply:
+    """What the answer to a tool call means. A 5xx, or a result that is not the tool's, is evidence for nothing."""
+    try:
+        message = mcp.reply(answer.headers.get("Content-Type", ""), answer.body)
+    except ValueError:
+        message = {}
+    error = message.get("error")
+    if isinstance(error, dict) and (answer.status in REFUSALS or answer.status == 200 and error.get("code") in _REFUSAL_CODES):
+        return Reply(answer.status if answer.status != 200 else 400, f"answered {answer.status}: {error.get('code')} {error.get('message')}")
+    if answer.status in REFUSALS:
+        return Reply(answer.status, f"answered {answer.status}: {' '.join(answer.text.split())[:200]}")
+    result = message.get("result")
+    content = result.get("structuredContent") if isinstance(result, dict) else None
+    if answer.status == 200 and isinstance(content, dict) and isinstance(content.get("entry"), dict) and not result.get("isError"):
+        return Reply(200, "accepted", content["entry"])
+    raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
+
+
+class Stream:
+    """An open subscriptions/listen. A thread reads it, so that asking whether anything still comes does not hang."""
+
+    def __init__(self, url: str, token: str | None, extra: dict[str, str] | None = None, patience: float = 5.0) -> None:
+        message = mcp.request("subscriptions/listen", {"notifications": {"toolsListChanged": True}})
+        self._answer = web.Browser().open("POST", url, body=message, headers=_headers(message, token, extra))
+        self._patience, self._where = patience, url
+        self._came: queue.Queue[str | None] = queue.Queue()     # the method of each notification; None once it is over
+        self._end: str | None = None
+        self._ended_with = "the connection was closed"
+        kind = self._answer.headers.get("Content-Type", "")
+        if self._answer.status != 200 or not kind.startswith("text/event-stream"):
+            with self._answer:
+                raise SystemFailure(f"{url}: answered {self._answer.status} to subscriptions/listen: {self._answer.read(300)!r}")
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        try:
+            for message in mcp.events(self._answer):
+                if isinstance(message, dict) and "method" in message:
+                    self._came.put(message["method"])
+                elif isinstance(message, dict) and ("result" in message or "error" in message):
+                    self._ended_with = "the server ended the stream" if "result" in message else f"the stream ended with {message['error']}"
+                    break
+        except (OSError, ValueError, AttributeError):       # AttributeError: closed from here while it was being read
+            pass
+        self._came.put(None)
+
+    def ended(self) -> str | None:
+        """None if a notification comes that was not already here; otherwise how the stream ended, or that it fell silent."""
+        while self._end is None and not self._came.empty():
+            self._take()
+        if self._end is None:
+            self._take()
+        return self._end
+
+    def _take(self) -> None:
+        try:
+            if self._came.get(timeout=self._patience) is None:
+                self._end = self._ended_with
+        except queue.Empty:
+            self._end = f"nothing came for {self._patience:g} s"
+
+    def close(self) -> None:
+        self._answer.close()
+
+    def __enter__(self) -> Stream:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
