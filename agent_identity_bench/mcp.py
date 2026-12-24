@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 from collections.abc import Iterable, Iterator, Mapping
 
 from . import __version__
@@ -87,3 +88,29 @@ def check(message: object, sent: Mapping[str, str]) -> None:
     for header, value in said.items():
         if header not in sent or decode_value(sent[header]) != value:
             raise Unacceptable(400, HEADER_MISMATCH, f"{header} is {sent.get(header)!r}, the body says {value!r}")
+
+
+def event(message: dict) -> bytes:
+    return b"data: " + json.dumps(message).encode() + b"\n\n"
+
+
+def events(lines: Iterable[bytes]) -> Iterator[object]:
+    """The messages in a stream of server-sent events. Comments, which only keep the connection open, are no messages."""
+    data: list[bytes] = []
+    for line in lines:
+        line = line.rstrip(b"\r\n")
+        if line.startswith(b"data:"):
+            data.append(line[5:].removeprefix(b" "))
+        elif not line and data:
+            text, data = b"\n".join(data), []
+            if text:                                # a server may open a stream with an empty event
+                yield json.loads(text)
+
+
+def reply(content_type: str, body: bytes, identifier: int = 1) -> dict:
+    """The response to request `identifier`, whether it came as JSON or at the end of a stream. ValueError if it did not."""
+    streamed = content_type.partition(";")[0].strip().lower() == "text/event-stream"
+    for message in events(body.splitlines()) if streamed else [json.loads(body)]:
+        if isinstance(message, dict) and message.get("id") == identifier and ("result" in message or "error" in message):
+            return message
+    raise ValueError("no response to the request in the answer")

@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from agent_identity_bench import mcp
@@ -55,3 +56,21 @@ class CheckTests(unittest.TestCase):
         for message, code in ((None, mcp.INVALID_REQUEST), ([], mcp.INVALID_REQUEST), ({"jsonrpc": "2.0", "id": 1}, mcp.INVALID_REQUEST),
                               ({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, mcp.INVALID_PARAMS)):
             self.assertEqual(self.refused(message, {}), (400, code))
+
+
+class StreamTests(unittest.TestCase):
+    def test_messages_are_read_from_a_stream_whatever_keeps_it_open(self):
+        stream = b": ping\n\nid: 1\ndata:\n\nevent: message\ndata: {\"a\":\ndata: 1}\n\ndata:{\"b\": 2}\r\n\r\ndata: {\"cut\""
+        self.assertEqual(list(mcp.events(stream.splitlines(keepends=True))), [{"a": 1}, {"b": 2}])
+
+    def test_a_response_is_found_as_json_and_at_the_end_of_a_stream(self):
+        answer = {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
+        progress = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {}}
+        self.assertEqual(mcp.reply("application/json; charset=utf-8", json.dumps(answer).encode()), answer)
+        self.assertEqual(mcp.reply("text/event-stream", mcp.event(progress) + mcp.event(answer)), answer)
+
+    def test_an_answer_without_the_response_is_not_taken_for_one(self):
+        for kind, body in (("application/json", b"{}"), ("application/json", b"<html>"), ("text/event-stream", b""),
+                           ("text/event-stream", mcp.event({"jsonrpc": "2.0", "id": 2, "result": {}}))):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                mcp.reply(kind, body)
