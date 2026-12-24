@@ -24,3 +24,34 @@ class HeaderTests(unittest.TestCase):
         self.assertEqual(mcp.headers(call), {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28",
                                              "Mcp-Method": "tools/call", "Mcp-Name": "read"})
         self.assertNotIn("Mcp-Name", mcp.headers(mcp.request("tools/list")))
+
+
+class CheckTests(unittest.TestCase):
+    def refused(self, message, sent):
+        with self.assertRaises(mcp.Unacceptable) as caught:
+            mcp.check(message, sent)
+        return caught.exception.status, caught.exception.code
+
+    def test_what_this_client_sends_is_accepted(self):
+        for message in (mcp.request("tools/call", {"name": " odd ", "arguments": {}}), mcp.request("tools/list")):
+            self.assertIsNone(mcp.check(message, mcp.headers(message)))
+
+    def test_a_header_that_is_missing_or_says_something_else_is_a_mismatch(self):
+        call = mcp.request("tools/call", {"name": "write", "arguments": {}})
+        good = mcp.headers(call)
+        for header in (mcp.PROTOCOL, mcp.METHOD, mcp.NAME):
+            for sent in ({**good, header: "read"}, {k: v for k, v in good.items() if k != header}, {**good, header: "=?base64?*?="}):
+                with self.subTest(header=header, sent=sent.get(header)):
+                    self.assertEqual(self.refused(call, sent), (400, mcp.HEADER_MISMATCH))
+
+    def test_a_version_this_server_does_not_speak_is_answered_with_the_one_it_does(self):
+        old = mcp.request("tools/list")
+        old["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = "2025-11-25"
+        with self.assertRaises(mcp.Unacceptable) as caught:
+            mcp.check(old, {**mcp.headers(old), mcp.PROTOCOL: "2025-11-25"})
+        self.assertEqual((caught.exception.code, caught.exception.data), (-32022, {"supported": ["2026-07-28"], "requested": "2025-11-25"}))
+
+    def test_what_is_no_request_is_refused_as_such(self):
+        for message, code in ((None, mcp.INVALID_REQUEST), ([], mcp.INVALID_REQUEST), ({"jsonrpc": "2.0", "id": 1}, mcp.INVALID_REQUEST),
+                              ({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, mcp.INVALID_PARAMS)):
+            self.assertEqual(self.refused(message, {}), (400, code))

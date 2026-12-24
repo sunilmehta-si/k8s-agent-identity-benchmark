@@ -51,3 +51,39 @@ def headers(message: dict) -> dict[str, str]:
     if (parameter := NAMED.get(message["method"])) is not None:
         found[NAME] = encode_value(message["params"][parameter])
     return found
+
+
+class Unacceptable(Exception):
+    """A request that breaks the protocol, with the HTTP status and the JSON-RPC error it is answered with."""
+
+    def __init__(self, status: int, code: int, reason: str, data: object = None) -> None:
+        super().__init__(reason)
+        self.status, self.code, self.reason, self.data = status, code, reason, data
+
+
+PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
+HEADER_MISMATCH, UNSUPPORTED_VERSION = -32020, -32022
+
+
+def check(message: object, sent: Mapping[str, str]) -> None:
+    """Raise Unacceptable unless `message` is a request and the headers say the same as it does.
+
+    A proxy may have decided on the headers and the server is about to act on the body, so the two must not differ.
+    """
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
+        raise Unacceptable(400, INVALID_REQUEST, "not a JSON-RPC request")
+    params = message.get("params")
+    if not isinstance(params, dict):
+        raise Unacceptable(400, INVALID_PARAMS, "no params")
+    meta = params.get("_meta")
+    version = meta.get(f"{META}/protocolVersion") if isinstance(meta, dict) else None
+    if sent.get(PROTOCOL) != version:
+        raise Unacceptable(400, HEADER_MISMATCH, f"{PROTOCOL} is {sent.get(PROTOCOL)!r}, the body says {version!r}")
+    if version != VERSION:
+        raise Unacceptable(400, UNSUPPORTED_VERSION, "unsupported protocol version", {"supported": [VERSION], "requested": version})
+    said = {METHOD: message["method"]}
+    if (parameter := NAMED.get(message["method"])) is not None:
+        said[NAME] = params.get(parameter)
+    for header, value in said.items():
+        if header not in sent or decode_value(sent[header]) != value:
+            raise Unacceptable(400, HEADER_MISMATCH, f"{header} is {sent.get(header)!r}, the body says {value!r}")
