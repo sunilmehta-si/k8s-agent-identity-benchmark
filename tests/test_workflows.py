@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from agent_identity_bench.cli import VALIDATIONS
+from agent_identity_bench.mcp_checks import HANDS_ON
 from agent_identity_bench.system import AGENTS, MODES
 from tests.test_deploy import one
 
@@ -81,6 +82,12 @@ class ClusterTests(unittest.TestCase):
         runs = [s["run"] for s in self.JOBS["gateway"]["steps"] if s.get("run", "").startswith("scripts/gateway.sh")]
         self.assertEqual([run.split()[1] for run in runs], ["on", "off"])
 
+    def test_the_mcp_gateway_is_asked_about_each_thing_it_can_hand_on_and_reported_in_that_order(self):
+        runs = [s["run"] for s in self.JOBS["mcp"]["steps"] if s.get("run", "").startswith("scripts/mcp.sh")]
+        self.assertEqual([run.split()[1] for run in runs], list(HANDS_ON))
+        reported = re.search(r"runs=\((out/mcp-nothing.*)\)", self.JOBS["report"]["steps"][-2]["run"])[1]
+        self.assertEqual(reported.split(), [f"out/mcp-{name}-*.json" for name in HANDS_ON])
+
     def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
         parts = set(self.JOBS) - {"report"}
         options = PARSED["cluster.yml"][True]["workflow_dispatch"]["inputs"]["what"]["options"]       # YAML reads `on` as True
@@ -105,9 +112,11 @@ class CiTests(unittest.TestCase):
     def test_the_gateway_step_cuts_out_the_configuration_the_cluster_uses(self):
         step = next(s["run"] for job, s in steps("ci.yml") if job == "gateway-config" and "run" in s)
         line = next(part.strip() for part in step.splitlines() if part.strip().startswith("sed"))
-        cut = subprocess.run(["bash", "-c", line.partition(" > ")[0]], cwd=ROOT, capture_output=True, text=True, check=True,
-                             env={**os.environ, "GATEWAY_CACHE_ENTRIES": "8192"}).stdout
-        self.assertEqual(yaml.safe_load(cut), yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"]))
+        for name in ("gateway", "mcp-gateway"):
+            self.assertIn(f"validate {name}.yaml", step)
+            cut = subprocess.run(["bash", "-c", line.partition(" > ")[0], "validate", f"{name}.yaml"], cwd=ROOT, capture_output=True, text=True,
+                                 check=True, env={**os.environ, "GATEWAY_CACHE_ENTRIES": "8192"}).stdout
+            self.assertEqual(yaml.safe_load(cut), yaml.safe_load(one(f"{name}.yaml", "ConfigMap", name)["data"]["config.yaml"]))
 
 
 class DependabotTests(unittest.TestCase):

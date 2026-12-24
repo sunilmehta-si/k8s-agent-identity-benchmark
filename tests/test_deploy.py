@@ -367,6 +367,7 @@ class MakefileTests(unittest.TestCase):
         self.assertIn("scripts/keycloak-up.sh 60 downscoped", self.commands("cluster", "REALM=downscoped"))
         self.assertEqual(self.commands("withdrawals", "MODE=exchange"), ["scripts/withdraw.sh exchange introspection runs"])
         self.assertEqual(self.commands("gateway", "CACHE=off"), ["scripts/gateway.sh off introspection runs"])
+        self.assertEqual(self.commands("mcp", "HANDS_ON=nothing"), ["scripts/mcp.sh nothing runs"])
 
 
 class IgnoreTests(unittest.TestCase):

@@ -14,7 +14,7 @@ on:
       what:
         description: What to measure
         type: choice
-        options: [everything, checks, downscoped, withdrawals, gateway]
+        options: [everything, checks, downscoped, withdrawals, gateway, mcp]
         default: everything
       repeats:
         description: Runs per configuration, each on its own cluster (JSON list)
@@ -214,8 +214,50 @@ jobs:
           path: out/*.json
           if-no-files-found: warn
 
+  mcp:
+    # agentgateway in front of the tool as an MCP server, once for each thing it can hand on, on one Keycloak.
+    if: contains(fromJSON('["", "everything", "mcp"]'), inputs.what || '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        repeat: ${{ fromJSON(inputs.repeats || (github.event_name == 'push' && '[1]' || '[1, 2, 3]')) }}
+    env:
+      REPEAT: ${{ matrix.repeat }}
+      LIFETIME: ${{ inputs.lifetime || '60' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kind
+        run: |
+          scripts/install-kind.sh "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Cluster and Keycloak
+        run: |
+          scripts/cluster-up.sh
+          scripts/keycloak-up.sh "$LIFETIME"
+      - name: A gateway that hands on nothing
+        run: scripts/mcp.sh nothing out "$REPEAT" "$LIFETIME"
+      - name: One that hands on the same token
+        if: success() || failure()
+        run: scripts/mcp.sh same out "$REPEAT" "$LIFETIME"
+      - name: One that hands on an exchanged token
+        if: success() || failure()
+        run: scripts/mcp.sh exchanged out "$REPEAT" "$LIFETIME"
+      - name: Diagnostics
+        if: failure()
+        run: scripts/diagnose.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: result-mcp-r${{ matrix.repeat }}
+          path: out/*.json
+          if-no-files-found: warn
+
   report:
-    needs: [checks, downscoped, withdrawals, gateway]
+    needs: [checks, downscoped, withdrawals, gateway, mcp]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -245,8 +287,10 @@ jobs:
               cat "$from/$hops-agents.md" >> "$GITHUB_STEP_SUMMARY"
             done
           done
-          for asked in withdrawals gateway; do
+          for asked in withdrawals gateway mcp; do
             runs=("out/$asked"-*.json)
+            # In the order the questions about it are asked, not the alphabet's.
+            [ "$asked" != mcp ] || runs=(out/mcp-nothing-*.json out/mcp-same-*.json out/mcp-exchanged-*.json)
             [ "${#runs[@]}" -gt 0 ] || continue
             python3 -m agent_identity_bench report "${runs[@]}" -o "out/$asked.md"
             cat "out/$asked.md" >> "$GITHUB_STEP_SUMMARY"
