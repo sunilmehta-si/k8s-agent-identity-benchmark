@@ -47,13 +47,15 @@ class ReportTests(unittest.TestCase):
 
     def test_each_configuration_is_a_column_and_each_check_a_row(self):
         text = report.markdown([self.one, self.other])
-        self.assertIn("| Check | reference, exchange, 1 agent | reference, passthrough, 1 agent |", text)
+        self.assertIn("| Check | exchange | passthrough |", text)
+        self.assertIn(" In every column: reference, 1 agent.\n", text)
         self.assertIn("| A stolen tool token does not work for another workload | pass | **fail** |", text)
         self.assertEqual(text.count("\n| ") - text.count("| Check |"), 18)
 
     def test_bearer_and_bound_tokens_are_two_configurations(self):
         text = report.markdown([self.one, {**self.one, "tokens": "bearer"}])
         self.assertIn("| Check | reference, exchange, 1 agent | reference, exchange, 1 agent, bearer tokens |", text)
+        self.assertNotIn("In every column", text)       # nothing would be left to call the first one
 
     def test_the_reason_a_check_did_not_pass_is_given(self):
         self.assertIn("- `chain-complete` fail: the token says alice; it was alice via planner", report.markdown([self.other]))

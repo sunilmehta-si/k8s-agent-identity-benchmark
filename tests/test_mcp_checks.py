@@ -101,9 +101,8 @@ class McpResultTests(unittest.TestCase):
 
     def test_what_is_handed_on_stands_side_by_side(self):
         text = report.markdown(self.results)
-        self.assertIn("| Check | reference, delegation, 1 agent, bearer tokens, hands on nothing | "
-                      "reference, delegation, 1 agent, bearer tokens, hands on the same token | "
-                      "reference, delegation, 1 agent, bearer tokens, hands on an exchanged token |", text)
+        self.assertIn("| Check | hands on nothing | hands on the same token | hands on an exchanged token |", text)
+        self.assertIn("In every column: reference, delegation, 1 agent, bearer tokens.", text)
         self.assertIn("| The server is not handed the token the agent sent | pass | **fail** | pass |", text)
         self.assertEqual(set(report._HANDS_ON), set(mcp_checks.HANDS_ON))
 

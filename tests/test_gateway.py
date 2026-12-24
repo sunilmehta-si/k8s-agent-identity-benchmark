@@ -87,7 +87,8 @@ class GatewayResultTests(unittest.TestCase):
 
     def test_the_two_settings_stand_side_by_side(self):
         text = report.markdown(list(self.results.values()))
-        self.assertIn("reference, delegation, 1 agent, offline, cache on, fault: tool-checks-offline |", text)
+        self.assertIn("| Check | cache on | cache off |", text)
+        self.assertIn("In every column: reference, delegation, 1 agent, offline, fault: tool-checks-offline.", text)
         self.assertIn("| After the user signs out, the agent gets no further through the gateway | **fail (15 s)** | pass (0 s) |", text)
         self.assertIn("- `each-call-exchanged` fail: two calls, 1 exchange on record", text)
 
