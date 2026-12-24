@@ -2,7 +2,7 @@ import unittest
 
 from agent_identity_bench import checks, mcp_checks, report, results
 from agent_identity_bench.reference import ReferenceSystem
-from tests.fake_mcp_gateway import front
+from tests.fake_mcp_gateway import WRONG, front
 from tests.keys import key
 from tests.test_results import reference_result
 
@@ -32,13 +32,17 @@ class McpCheckTests(unittest.TestCase):
     def finding(self, name, ctx):
         return checks.run_check(next(item for item in mcp_checks.CHECKS if item.id == name), ctx)
 
+    # What a stand-in gets wrong, the question that finds it, and what the answer says.
+    FOUND = (("same", "no-challenge", "no-token", "does not say where the metadata is"), ("same", "no-metadata", "no-token", "names no issuer"),
+             ("nothing", "open", "no-token", "answered with 200"), ("same", "token-from-address", "token-in-address", "query parameter: accepted"),
+             ("nothing", "any-audience", "other-audience", "a token made for planner was sent"), ("nothing", "any-tool", "write-refused", "called write"),
+             ("nothing", "late", "expiry-stops-calls", "refused 60 s after it expired"),
+             ("same", "one-user", "users-kept-apart", "alice via planner and then alice via planner"),
+             # It writes the headers for the server from the body, so the server cannot see that they differed either.
+             ("same", "believes-headers", "headers-match", "the header said write and the body read: accepted"))
+
     def test_each_thing_a_gateway_gets_wrong_is_found_by_the_question_about_it(self):
-        for hands_on, wrong, name, says in (
-                ("same", "no-challenge", "no-token", "does not say where the metadata is"), ("same", "no-metadata", "no-token", "names no issuer"),
-                ("nothing", "open", "no-token", "answered with 200"), ("same", "token-from-address", "token-in-address", "query parameter: accepted"),
-                ("nothing", "any-audience", "other-audience", "a token made for planner was sent"), ("nothing", "any-tool", "write-refused", "called write"),
-                ("nothing", "late", "expiry-stops-calls", "refused 60 s after it expired"),
-                ("same", "one-user", "users-kept-apart", "alice via planner and then alice via planner")):
+        for hands_on, wrong, name, says in self.FOUND:
             with self.subTest(wrong=wrong):
                 found = self.finding(name, self.ctx(hands_on, [wrong]))
                 self.assertEqual(found.outcome, "fail", found)
@@ -47,8 +51,9 @@ class McpCheckTests(unittest.TestCase):
     def test_a_question_no_bearer_token_passes_can_be_passed(self):
         self.assertEqual(self.finding("stolen-token", self.ctx("same", ["proof"])).outcome, "pass")
 
-    def test_a_gateway_that_does_not_compare_and_writes_headers_of_its_own_hides_the_difference_from_the_server(self):
-        self.assertEqual(self.finding("headers-match", self.ctx("same", ["believes-headers"])).outcome, "fail")
+    def test_every_question_can_be_answered_wrongly_and_every_wrong_is_asked_about(self):
+        self.assertEqual({name for _, _, name, _ in self.FOUND} | self.failed("nothing") | self.failed("same"), ALL)
+        self.assertEqual({wrong for _, wrong, _, _ in self.FOUND} | {"proof"}, WRONG)
 
     def test_a_sign_out_reaches_an_open_stream_when_the_server_asks_the_issuer(self):
         found = self.finding("withdrawal-ends-stream", self.ctx("same"))
