@@ -57,16 +57,20 @@ def send(ctx: Behind, action: str, login: str, actor: str | None) -> Reply:
     raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
 
 
-def _refused_exchanges(ctx: Behind) -> int:
+def _refused_exchanges(ctx: Context) -> int:
     return sum(event["type"] == "exchange" and event["outcome"] != "ok" for event in ctx.system.issuer_log())
 
 
 def attempt(ctx: Behind, action: str, login: str, actor: str | None) -> Reply:
-    """`send`, for what should be refused. agentgateway answers 500 both when the issuer is down and when it refuses with
+    return or_logged_refusal(ctx, lambda: send(ctx, action, login, actor))
+
+
+def or_logged_refusal(ctx: Context, call: Callable[[], Reply]) -> Reply:
+    """For a call that should be refused. agentgateway answers 500 both when the issuer is down and when it refuses with
     a 401 or 403, so there the issuer's own log has to say that it was a refusal. Without that it stays no answer."""
     before = _refused_exchanges(ctx)
     try:
-        return send(ctx, action, login, actor)
+        return call()
     except SystemFailure as failure:
         if _refused_exchanges(ctx) <= before:
             raise
