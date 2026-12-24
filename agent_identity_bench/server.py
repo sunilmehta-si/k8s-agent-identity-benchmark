@@ -69,9 +69,9 @@ class Introspection:
 class ToolServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], tool: Tool) -> None:
+    def __init__(self, address: tuple[str, int], tool: Tool, handler: type[BaseHTTPRequestHandler] | None = None) -> None:
         self.tool = tool
-        super().__init__(address, _Handler)
+        super().__init__(address, handler or _Handler)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -79,11 +79,13 @@ class _Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "aib-tool", ""
     timeout = 20
 
-    def _answer(self, status: int, document: object) -> None:
+    def _answer(self, status: int, document: object, headers: dict[str, str] | None = None) -> None:
         body = json.dumps(document).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -100,12 +102,18 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._answer(404, {"reason": "not found"})
 
-    def do_POST(self) -> None:
+    def _body(self) -> bytes | None:
+        """What was sent, or None after a refusal."""
         length = self.headers.get("Content-Length", "0")
         if not length.isdecimal() or int(length) > MAX_BODY:
             self.close_connection = True
-            return self._answer(413, {"reason": "body too large"})
-        self.rfile.read(int(length))                # a call has no arguments; what came is drained and ignored
+            self._answer(413, {"reason": "body too large"})
+            return None
+        return self.rfile.read(int(length))
+
+    def do_POST(self) -> None:
+        if self._body() is None:                    # a call has no arguments; what came is drained and ignored
+            return
         scheme, _, token = self.headers.get("Authorization", "").partition(" ")
         if scheme.lower() not in ("bearer", "dpop") or not token:
             return self._answer(401, {"reason": "no token"})
