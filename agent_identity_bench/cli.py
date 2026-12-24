@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import __version__, gateway, keycloak, mcp_checks, report, results, versions, withdrawal
 from .chain import ChainError, actors, describe
-from .checks import CHECKS, QUESTIONS, Check, Context, run_all
+from .checks import QUESTIONS, Check, Context, run_all
 from .clock import RealClock
 from .jose import TokenError, split
 from .reference import FAULTS, ReferenceSystem
@@ -48,8 +48,7 @@ def _run(args: argparse.Namespace) -> int:
     started = system.clock.now()
     result = results.build(ctx, run_all(ctx), name="reference", components=system.components(),
                            validation=system.validation, faults=args.fault, run_url=args.run_url, started=started)
-    _finish(result, args.output)
-    return 0
+    return _finish(result, args.output)
 
 
 def _secrets(path: Path) -> dict[str, str]:
@@ -98,22 +97,14 @@ def _keycloak_withdraw(args: argparse.Namespace) -> int:
     ctx = _keycloak_context(args)
     about = _about(args, ctx)
     result = results.build_withdrawals(ctx, withdrawal.try_all(ctx, args.way), components=dict(args.component), **about)
-    if str(args.output) == "-":
-        print(results.dump(result), end="")
-    else:
-        if args.output:
-            results.save(result, args.output)
-        print(report.markdown([result]), end="")
-    return 1 if any(found["outcome"] == "error" for found in result["ways"].values()) else 0
+    return _finish(result, args.output)
 
 
 def _keycloak_run(args: argparse.Namespace) -> int:
     ctx = _keycloak_context(args)
     about = _about(args, ctx)
     result = results.build(ctx, run_all(ctx), components=dict(args.component) | {"revocation": "the user's session is deleted"}, **about)
-    _finish(result, args.output)
-    # A failed check is a finding. A run in which a check got no usable answer is not one to keep.
-    return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
+    return _finish(result, args.output)
 
 
 def _versions(args: argparse.Namespace) -> int:
@@ -138,16 +129,14 @@ def _keycloak_mcp(args: argparse.Namespace) -> int:
     ctx = mcp_checks.Front(_behind_a_gateway(args), 1, args.objective, args.every, url=args.endpoint, hands_on=args.hands_on)
     about = _about(args, ctx)
     result = results.build_mcp(ctx, mcp_checks.run_all(ctx), components=dict(args.component), **about)
-    _finish(result, args.output, mcp_checks.CHECKS)
-    return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
+    return _finish(result, args.output)
 
 
 def _keycloak_gateway(args: argparse.Namespace) -> int:
     ctx = gateway.Behind(_behind_a_gateway(args), 1, args.objective, args.every, gateway=args.gateway.rstrip("/"))
     about = _about(args, ctx)
     result = results.build_gateway(ctx, gateway.run_all(ctx), cache=args.cache, components=dict(args.component), **about)
-    _finish(result, args.output, gateway.CHECKS)
-    return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
+    return _finish(result, args.output)
 
 
 def _tool(args: argparse.Namespace) -> int:
@@ -171,13 +160,23 @@ def _tool(args: argparse.Namespace) -> int:
     return 0
 
 
-def _finish(result: dict, output: Path | None, asked: list[Check] = CHECKS) -> None:
-    """The file if one was asked for, and a summary a person can read; with `-`, the JSON alone."""
+def _finish(result: dict, output: Path | None) -> int:
+    """The file if one was asked for, and a summary a person can read; with `-`, the JSON alone.
+
+    A failed check is a finding. A run in which something got no usable answer is not one to keep, and exits with 1.
+    """
+    kind = results.kind(result)
     if str(output) == "-":                          # a cluster Job has only its log to hand a result over in
         print(results.dump(result), end="")
-        return
-    if output:
-        results.save(result, output)
+    else:
+        if output:
+            results.save(result, output)
+        print(report.markdown([result]), end="") if kind == results.WITHDRAWALS_KIND else _summary(result, results.ASKED[kind])
+    found = result["ways"] if kind == results.WITHDRAWALS_KIND else result["checks"]
+    return 1 if any(one["outcome"] == "error" for one in found.values()) else 0
+
+
+def _summary(result: dict, asked: list[Check]) -> None:
     if result["evidence"] == "reference":
         print(results.REFERENCE_NOTE)
     for question, text in QUESTIONS.items():
