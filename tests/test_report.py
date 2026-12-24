@@ -1,10 +1,11 @@
 import copy
 import unittest
+from pathlib import Path
 
 from agent_identity_bench import report, results, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.reference import ReferenceSystem
-from agent_identity_bench.results import REFERENCE_NOTE, ResultError
+from agent_identity_bench.results import REFERENCE_NOTE, ResultError, load
 from tests.keys import key
 from tests.test_results import reference_result
 
@@ -103,8 +104,17 @@ class ComparisonTests(unittest.TestCase):
                            ("no results to report", None)):
             with self.subTest(why), self.assertRaisesRegex(ResultError, why):
                 report.comparison([self.after], [other] if other else [])
-        with self.assertRaisesRegex(ResultError, "only runs of the checks"):
+        with self.assertRaisesRegex(ResultError, "only runs of the same checks"):
             report.comparison([withdrawals()], [withdrawals()])
+
+    def test_settings_of_a_gateway_are_configurations_of_their_own(self):
+        folder = Path(__file__).resolve().parents[1] / "results/agentgateway-1.8.1"
+        on, off = (load(folder / f"gateway-{cache}-introspection-r1.json") for cache in ("on", "off"))
+        self.assertEqual(report.comparison([on, off], [off, on]), "2 configurations on both sides, 0 checks changed.\n")
+        broken = copy.deepcopy(off)
+        broken["checks"]["names-kept"]["outcome"] = "fail"
+        self.assertIn("| delegation, 1 agent, cache off | The tool sees the user, and the agent acting for them | pass | **fail** |",
+                      report.comparison([on, off], [on, broken]))
 
 
 class RealmTests(unittest.TestCase):

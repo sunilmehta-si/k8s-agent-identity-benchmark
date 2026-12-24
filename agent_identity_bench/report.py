@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from statistics import median
 
-from .checks import CHECKS, QUESTIONS, Check
-from .results import ASKED, CHECKS_KIND, REFERENCE_NOTE, WITHDRAWALS_KIND, ResultError, kind
+from .checks import QUESTIONS, Check
+from .results import ASKED, REFERENCE_NOTE, WITHDRAWALS_KIND, ResultError, kind
 from .withdrawal import PROBES, WAYS
 
 # Runs that share all of these are repeats of one configuration, and get one column.
@@ -64,26 +64,36 @@ def ending(way: str, probe: str, found: list[dict]) -> str:
 
 
 def comparison(before: list[dict], after: list[dict]) -> str:
-    """The checks that came out differently, for the configurations both sides have. A changed time alone is not listed."""
-    old, new = ({(r["system"], r["mode"], r["hops"], r["validation"], r["tokens"]): group for group in _group(side).values() for r in group[:1]}
+    """The checks that came out differently, for the configurations both sides have. A changed time alone is not listed.
+
+    The realm is left out of what makes a configuration here: what a downscoped one changes is a thing to compare.
+    """
+    old, new = ({tuple(r.get(key) for key in (*_CONFIGURATION, "cache", "hands_on")): group for group in _group(side).values() for r in group[:1]}
                 for side in (before, after))
-    if {kind(r) for r in before + after} != {CHECKS_KIND}:
-        raise ResultError("only runs of the checks can be compared")
+    if len(kinds := {kind(r) for r in before + after}) > 1 or not kinds <= set(ASKED):
+        raise ResultError(f"only runs of the same checks can be compared, not {' and '.join(sorted(kinds))}")
+    asked = ASKED[kind(after[0])]
     _group([group[0] for group in (*old.values(), *new.values())])          # the two sides have to be comparable as well
     if not (shared := [key for key in old if key in new]):
         raise ResultError("the two sides have no configuration in common")
     lines, outcomes = ["| Configuration | Check | Before | After |", "|---|---|---|---|"], lambda found: sorted(f["outcome"] for f in found)
     for key in shared:
-        for item in CHECKS:
+        for item in asked:
             was, now = ([r["checks"][item.id] for r in side[key]] for side in (old, new))
             if set(outcomes(was)) != set(outcomes(now)):
-                lines.append(f"| {key[1]}, {key[2]} agent{'s' if key[2] > 1 else ''}, {key[3]} | {item.title} | {cell(was)} | {cell(now)} |")
+                lines.append(f"| {_where(new[key][0])} | {item.title} | {cell(was)} | {cell(now)} |")
     changed = len(lines) - 2
     head = f"{len(shared)} configuration{'s' if len(shared) > 1 else ''} on both sides, {changed} check{'' if changed == 1 else 's'} changed."
     return "\n".join([head, *(["", *lines] if changed else [])]) + "\n"
 
 
 _HANDS_ON = {"nothing": "hands on nothing", "same": "hands on the same token", "exchanged": "hands on an exchanged token"}
+
+
+def _where(result: dict) -> str:
+    """A configuration in a comparison: what differs between the rows of one, and not what they all share."""
+    setting = f"cache {result['cache']}" if "cache" in result else _HANDS_ON[result["hands_on"]] if "hands_on" in result else result["validation"]
+    return f"{result['mode']}, {result['hops']} agent{'s' if result['hops'] > 1 else ''}, {setting}"
 
 
 def _title(result: dict) -> str:

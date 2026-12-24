@@ -198,17 +198,18 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
-def _checks_in(side: Path) -> list[dict]:
-    """The runs of the checks in a directory. What a workflow hands over has other kinds beside them, which nothing compares."""
-    found = [results.load(path) for path in sorted(side.glob("*.json"))]
-    kept = [result for result in found if results.kind(result) == results.CHECKS_KIND]
-    if len(kept) < len(found):
-        print(f"{side}: {len(found) - len(kept)} of {len(found)} files hold something else than the checks, and are left out", file=sys.stderr)
-    return kept
-
-
 def _compare(args: argparse.Namespace) -> int:
-    print(report.comparison(_checks_in(args.before), _checks_in(args.after)), end="")
+    """Kind by kind, for what a workflow hands over holds several side by side. Withdrawals are times and not checks."""
+    before, after = ([results.load(path) for path in sorted(side.glob("*.json"))] for side in (args.before, args.after))
+    of = lambda side, kind: [result for result in side if results.kind(result) == kind]
+    present = [{results.kind(result) for result in side} for side in (before, after)]
+    shared = [kind for kind in results.ASKED if all(kind in kinds for kinds in present)]
+    if not shared:
+        raise results.ResultError("the two sides have no checks in common")
+    if left_out := sorted(set().union(*present) - set(shared)):
+        print(f"not compared: {', '.join(left_out)}", file=sys.stderr)
+    for kind in shared:
+        print((f"## {kind}\n\n" if len(shared) > 1 else "") + report.comparison(of(before, kind), of(after, kind)), end="" if kind == shared[-1] else "\n")
     return 0
 
 

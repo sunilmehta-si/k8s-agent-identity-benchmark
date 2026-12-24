@@ -55,12 +55,17 @@ class CliTests(unittest.TestCase):
         code, _, err = aib("compare", self.tmp / "before", self.tmp / "nowhere")
         self.assertEqual((code, err.count("\n")), (2, 1))
 
-    def test_a_comparison_leaves_out_what_is_no_run_of_the_checks_and_says_so(self):
+    def test_a_comparison_goes_kind_by_kind_and_names_what_it_leaves_out(self):
         aib("run", "--hops", 1, "-o", self.tmp / "r.json")
         results.save(withdrawals(), self.tmp / "withdrawals.json")
-        code, out, err = aib("compare", self.tmp, self.tmp)
-        self.assertEqual((code, out), (0, "1 configuration on both sides, 0 checks changed.\n"))
-        self.assertEqual(err.count("1 of 2 files hold something else than the checks"), 2)
+        same = "1 configuration on both sides, 0 checks changed.\n"
+        self.assertEqual(aib("compare", self.tmp, self.tmp), (0, same, "not compared: withdrawals\n"))
+        gateway = "results/agentgateway-1.8.1/gateway-off-introspection-r1.json"
+        (self.tmp / "gateway.json").write_text((Path(__file__).resolve().parents[1] / gateway).read_text())
+        self.assertEqual(aib("compare", self.tmp, self.tmp)[:2], (0, f"## checks\n\n{same}\n## gateway\n\n{same}"))
+        (self.tmp / "only").mkdir()
+        results.save(withdrawals(), self.tmp / "only/withdrawals.json")
+        self.assertEqual(aib("compare", self.tmp, self.tmp / "only")[0], 2)
 
     def test_a_dash_prints_the_result_and_nothing_else(self):
         _, out, _ = aib("run", "--hops", 1, "-o", "-")
