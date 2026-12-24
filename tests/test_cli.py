@@ -91,6 +91,9 @@ class CliTests(unittest.TestCase):
         _, faults, _ = aib("faults")
         for item in CHECKS:
             self.assertIn(f"{item.id} ", checks)
+        for kind, asked in results.ASKED.items():
+            named = [line.split()[0] for line in aib("checks", "--of", kind)[1].splitlines() if line.startswith("  ")]
+            self.assertEqual(sorted(named), sorted(item.id for item in asked))
         self.assertEqual([line.split()[0] for line in faults.splitlines()], list(FAULTS))
         self.assertEqual(aib("--version")[1].strip(), f"aib {__version__}")
 

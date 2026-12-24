@@ -212,10 +212,10 @@ def _compare(args: argparse.Namespace) -> int:
     return 0
 
 
-def _checks(_args: argparse.Namespace) -> int:
+def _checks(args: argparse.Namespace) -> int:
     for question, text in QUESTIONS.items():
         print(text)
-        for item in CHECKS:
+        for item in results.ASKED[args.of]:
             if item.question == question:
                 print(f"  {item.id:<26} {item.title}")
     return 0
@@ -330,7 +330,9 @@ def parser() -> argparse.ArgumentParser:
     compare.add_argument("after", type=Path)
     compare.set_defaults(func=_compare)
 
-    commands.add_parser("checks", help="list the five questions and their checks").set_defaults(func=_checks)
+    listed = commands.add_parser("checks", help="list the five questions and their checks")
+    listed.add_argument("--of", choices=results.ASKED, default=results.CHECKS_KIND, help="which set of them (default: %(default)s)")
+    listed.set_defaults(func=_checks)
     commands.add_parser("faults", help="list what the reference can be made to get wrong").set_defaults(func=_faults)
     commands.add_parser("withdrawals", help="list the ways a request can be withdrawn").set_defaults(func=_withdrawals)
     inspect = commands.add_parser("inspect", help="show whom a token names as user and agents, without verifying it")
