@@ -48,6 +48,16 @@ class McpCheckTests(unittest.TestCase):
                 self.assertEqual(found.outcome, "fail", found)
                 self.assertIn(says, found.detail)
 
+    def test_a_token_that_is_also_for_the_server_is_no_token_for_someone_else(self):
+        """Keycloak names every tool the scope reaches, so a sign-in for records is accepted there, and rightly."""
+        ctx = self.ctx("same")
+        login = ctx.system.login
+        ctx.system.login = lambda user, audience, scope, delegate: login(user, audience, ["records.read"], delegate)
+        issue = ctx.system.issuer._issue
+        ctx.system.issuer._issue = lambda claims, *rest: issue({**claims, "aud": ["planner", "records"]} if claims.get("azp") == "portal" else claims, *rest)
+        found = self.finding("other-audience", ctx)
+        self.assertEqual((found.outcome, found.detail), ("error", "the token to try was made for planner and records, which is no wrong audience here"))
+
     def test_a_question_no_bearer_token_passes_can_be_passed(self):
         self.assertEqual(self.finding("stolen-token", self.ctx("same", ["proof"])).outcome, "pass")
 

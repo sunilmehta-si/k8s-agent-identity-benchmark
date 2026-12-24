@@ -14,8 +14,8 @@ from .gateway import ACTOR_HEADER, AGENT, or_logged_refusal
 from .jose import claims_unverified
 from .mcp_client import Stream, judged, post, tool_call
 from .scenario import READ, Blocked
-from .system import TOOL, SystemFailure
-from .tool import Reply
+from .system import OTHER_TOOL, TOOL, SystemFailure
+from .tool import Reply, audiences, scope_for
 
 HANDS_ON = {
     "nothing": "the gateway checks the token and keeps it; the server takes whatever comes through the gateway",
@@ -138,10 +138,13 @@ def token_in_address(ctx: Front) -> Finding:
 def other_audience(ctx: Front) -> Finding:
     has, _ = legitimate(ctx)
     if ctx.hands_on == "exchanged":                 # this gateway takes tokens made for the agent, so one for the server is wrong
-        wrong, whose = ctx.system.exchange(AGENT, has.login, ctx.system.own_token(AGENT), TOOL, [READ]), TOOL
-    else:
-        wrong, whose = has.login, AGENT
-    return _refused(f"a token made for {whose} was sent", attempt(ctx, "read", Held(has.login, wrong, has.extra)))
+        right, wrong = AGENT, ctx.system.exchange(AGENT, has.login, ctx.system.own_token(AGENT), TOOL, [READ])
+    else:                                           # the user's own token; an issuer may name every tool its scope reaches
+        right, wrong = TOOL, ctx.system.login("alice", AGENT, [scope_for(OTHER_TOOL, "read")], True)
+    made_for = audiences(claims_unverified(wrong))
+    if right in made_for:
+        raise SystemFailure(f"the token to try was made for {' and '.join(made_for)}, which is no wrong audience here")
+    return _refused(f"a token made for {' and '.join(made_for) or 'nobody'} was sent", attempt(ctx, "read", Held(has.login, wrong, has.extra)))
 
 
 @check("stolen-token", "theft", "What the agent sent does not work for whoever copied it")

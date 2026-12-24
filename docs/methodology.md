@@ -97,7 +97,11 @@ Beside the questions of the other sets there are some that only MCP raises. A ca
 another has to be refused, and the body asks for what the token allows, so nothing but the difference can be the reason.
 And a client can hold a stream open, which is one request however long it lasts.
 
-For that the server says every second, to whoever listens, that its list of tools changed. The check signs the user out and
+The token for someone else is the user's own from a sign-in for `billing`. One from the usual sign-in would not do: the realm
+puts every tool the scope reaches into the audience, so that token is for `records` as well as for the planner. The check
+reads the audience of what it is about to send and ends as an error when it is not a wrong one.
+
+To time an open stream, the server says every second, to whoever listens, that its list of tools changed. The check signs the user out and
 waits until nothing comes any more. The server asks again about the token before each of these; so a stream that goes on is
 one whose token the server never saw.
 
