@@ -135,7 +135,7 @@ is being tested.
 
 ## What is not covered
 
-- **agentgateway beyond one agent.** It has eight questions of its own and one configuration, with nothing in front of it
+- **agentgateway beyond one agent.** It has eight questions of its own, and thirteen in front of an MCP server, with nothing before it
   that authenticates the caller. The eighteen checks do not go through it.
 - **SPIFFE identities for the agents.** SPIRE is deployed and the planner's pod gets a JWT-SVID, which is printed. The
   agents authenticate to Keycloak with client secrets.

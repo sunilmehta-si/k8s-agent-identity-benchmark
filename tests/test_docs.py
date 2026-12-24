@@ -152,7 +152,7 @@ class GatewayResultTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dir = ROOT / "results/agentgateway-1.8.1"
-        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("*.json"))]
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("gateway-*.json"))]
 
     def found(self, check, cache):
         return [r["checks"][check] for r in self.runs if r["cache"] == cache]
@@ -181,6 +181,54 @@ class GatewayResultTests(unittest.TestCase):
     def test_the_report_is_made_from_the_files_beside_it(self):
         runs = sorted(self.runs, key=lambda r: r["cache"])
         self.assertEqual((self.dir / "gateway.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
+class McpResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/agentgateway-1.8.1"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("mcp-*.json"))]
+        cls.section = README.split("## What an MCP server learns behind it")[1].split("\n## ")[0]
+
+    def found(self, check, hands_on):
+        return [r["checks"][check] for r in self.runs if r["hands_on"] == hands_on]
+
+    def seconds(self, check, hands_on):
+        times = [f["seconds"] for f in self.found(check, hands_on)]
+        return f"{min(times):g} to {max(times):g} seconds"
+
+    def test_the_runs_are_three_per_arrangement_on_the_release_named(self):
+        self.assertEqual(Counter(r["hands_on"] for r in self.runs), {name: 3 for name in mcp_checks.HANDS_ON})
+        self.assertEqual({(r["evidence"], r["components"]["agentgateway"], r["components"]["keycloak"], r["token_lifetime_seconds"], r["tokens"])
+                          for r in self.runs}, {("measured", "v1.8.1", "26.8.4", 60, "bearer")})
+        self.assertEqual({(r["hands_on"], r["validation"]) for r in self.runs},
+                         {("nothing", "none"), ("same", "introspection"), ("exchanged", "introspection")})
+        self.assertIn(self.runs[0]["run_url"], (ROOT / "results/README.md").read_text())
+
+    def test_the_table_has_every_check_that_fails_and_is_the_runs(self):
+        rows = re.findall(r"^\| `([\w-]+)` \| (\w+) \| (\w+) \| (\w+) \|$", self.section, re.M)
+        for item in mcp_checks.CHECKS:
+            outcomes = [{f["outcome"] for f in self.found(item.id, hands_on)} for hands_on in mcp_checks.HANDS_ON]
+            self.assertEqual([len(seen) for seen in outcomes], [1, 1, 1], f"the repeats of {item.id} do not agree")
+            cells = [seen.pop() for seen in outcomes]
+            if item.id in {name for name, *_ in rows}:
+                self.assertIn((item.id, *cells), rows)
+            elif item.id != "users-kept-apart":     # said by names-kept: a server that sees nobody cannot tell two apart
+                self.assertEqual(cells, ["pass"] * 3, item.id)
+
+    def test_the_claims_below_the_table(self):
+        self.assertIn(f"refused {self.seconds('expiry-stops-calls', 'nothing')} after it expired", self.section.replace("\n  ", " "))
+        self.assertIn(f"calls went on for {self.seconds('withdrawal-stops-calls', 'exchanged')} after the sign-out", self.section.replace("\n  ", " "))
+        self.assertIn(f"with the same token**, {self.seconds('withdrawal-stops-calls', 'same')}", self.section.replace("\n  ", " "))
+        for finding in self.found("withdrawal-ends-stream", "nothing"):
+            self.assertIn("past the token's own expiry", finding["detail"])
+        for hands_on in ("same", "exchanged"):
+            self.assertLessEqual(max(f["seconds"] for f in self.found("withdrawal-ends-stream", hands_on)), 61)
+            self.assertLessEqual(max(f["seconds"] for f in self.found("expiry-stops-calls", hands_on)), 1)
+
+    def test_the_report_is_made_from_the_files_beside_it(self):
+        runs = sorted(self.runs, key=lambda r: list(mcp_checks.HANDS_ON).index(r["hands_on"]))
+        self.assertEqual((self.dir / "mcp.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
 class ClaimTests(unittest.TestCase):
