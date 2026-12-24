@@ -26,8 +26,10 @@ source of Keycloak does, with the source linked in `docs/facts.md`.
 
 ## Add a question for a gateway
 
-It goes in `gateway.py`, starts with `legitimate()`, and needs a stand-in gateway in `tests/test_gateway.py` that gets it
-wrong.
+One for a gateway that makes the exchange goes in `gateway.py`, one for a gateway in front of an MCP server in
+`mcp_checks.py`. Either starts with `legitimate()` and needs a stand-in that gets it wrong: in `tests/test_gateway.py`, or
+as a name in `WRONG` in `tests/fake_mcp_gateway.py` with a line in `tests/test_mcp_checks.py` that says what the check then
+answers. An MCP question is asked in every arrangement of `HANDS_ON`, so it has to make sense in each.
 
 ## Add a system
 
