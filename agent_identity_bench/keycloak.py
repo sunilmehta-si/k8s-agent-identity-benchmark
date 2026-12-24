@@ -1,7 +1,7 @@
 """Keycloak as a system under test: the realm the checks need, and the requests that go to it.
 
-Written from Keycloak 26.8.4's source and documentation (docs/facts.md). Until the cluster workflow has run, nothing
-here has spoken to a real Keycloak; the tests use a stand-in that speaks the same endpoints.
+Written from Keycloak 26.8.4's source and documentation (docs/facts.md). The cluster workflow runs it against the real
+one; the unit tests use a stand-in that speaks the same endpoints.
 """
 from __future__ import annotations
 
