@@ -1,0 +1,138 @@
+"""The tool as an MCP server, beside its plain endpoints: the same judgement on the same tokens, spoken in MCP.
+
+POST /mcp   tools/list, tools/call for `read` and `write`, server/discover, and subscriptions/listen
+GET  /.well-known/oauth-protected-resource/mcp   which issuer's tokens it takes (RFC 9728)
+
+An open stream says every `tick` seconds that the list of tools changed. It did not; it is there so that whoever listens
+knows whether the stream is still theirs, and it ends when the token it was opened with no longer stands.
+"""
+from __future__ import annotations
+
+import json
+import time
+
+from . import mcp
+from .server import ToolServer, _Handler
+from .system import SystemFailure
+from .tool import ACTIONS, OPEN_ACTION, Reply, Tool, scope_for
+
+PATH = "/mcp"
+TOOLS = [{"name": action, "description": f"{action} a record; what comes back is what the tool logged about the call",
+          "inputSchema": {"type": "object", "additionalProperties": False}} for action in ACTIONS]
+_FRESH = {"ttlMs": 0, "cacheScope": "private"}      # nothing may be kept: the next caller may be someone else
+
+
+class McpToolServer(ToolServer):
+    def __init__(self, address: tuple[str, int], tool: Tool, tick: float = 1.0) -> None:
+        self.tick = tick
+        super().__init__(address, tool, _McpHandler)
+
+    @property
+    def endpoint(self) -> str:
+        return self.tool.base_url + PATH
+
+
+class _McpHandler(_Handler):
+    server: McpToolServer
+
+    def do_GET(self) -> None:
+        path = self.path.partition("?")[0]
+        if path == mcp.WELL_KNOWN + PATH:
+            tool = self.server.tool
+            return self._answer(200, {"resource": self.server.endpoint, "authorization_servers": [tool.issuer],
+                                      "scopes_supported": [scope_for(tool.name, action) for action in ACTIONS],
+                                      "bearer_methods_supported": ["header"]})
+        if path == PATH:                            # the stream a GET opened, and the session a DELETE ended, are gone
+            return self._answer(405, {"reason": "POST only"})
+        super().do_GET()
+
+    do_DELETE = do_GET
+
+    def do_POST(self) -> None:
+        if self.path.partition("?")[0] != PATH:
+            return super().do_POST()
+        body = self._body()
+        if body is None:
+            return
+        try:
+            message = json.loads(body)
+        except ValueError:
+            return self._error(None, mcp.Unacceptable(400, mcp.PARSE_ERROR, "not JSON"))
+        identifier = message.get("id") if isinstance(message, dict) else None
+        try:
+            mcp.check(message, self.headers)
+            self._serve(message["method"], message["params"], identifier)
+        except mcp.Unacceptable as refused:
+            self._error(identifier, refused)
+        except SystemFailure as failure:            # the issuer could not be asked: neither yes nor no
+            self._answer(503, {"reason": str(failure)})
+
+    def _serve(self, method: str, params: dict, identifier: object) -> None:
+        action, tool = OPEN_ACTION, self.server.tool
+        if method == "tools/call":
+            action = params["name"]
+            if action not in ACTIONS:
+                raise mcp.Unacceptable(400, mcp.INVALID_PARAMS, f"unknown tool: {action}")
+        elif method not in ("tools/list", "server/discover", "subscriptions/listen"):
+            raise mcp.Unacceptable(404, mcp.METHOD_NOT_FOUND, f"no such method: {method}")
+        token = self._token()
+        if token is None and not tool.trusting:
+            return self._challenge(Reply(401, "no token"), action, identifier)
+        reply = tool.call(action, token or "")
+        if not reply.accepted:
+            return self._challenge(reply, action, identifier)
+        if method == "subscriptions/listen":
+            return self._stream(token or "", params, identifier)
+        answers = {"tools/call": {"content": [{"type": "text", "text": reply.reason}], "structuredContent": {"entry": reply.entry}},
+                   "tools/list": {"tools": TOOLS, **_FRESH},
+                   "server/discover": {"supportedVersions": [mcp.VERSION], "capabilities": {"tools": {"listChanged": True}}, **_FRESH}}
+        self._result(identifier, answers[method])
+
+    def _token(self) -> str | None:
+        """From the Authorization header and nowhere else: a token in the address ends up in every log on the way."""
+        scheme, _, token = self.headers.get("Authorization", "").partition(" ")
+        return token.strip() if scheme.lower() == "bearer" and token.strip() else None
+
+    def _result(self, identifier: object, result: dict) -> None:
+        self._answer(200, {"jsonrpc": "2.0", "id": identifier, "result": {"resultType": "complete", **result}})
+
+    def _error(self, identifier: object, refused: mcp.Unacceptable, headers: dict[str, str] | None = None) -> None:
+        error = {"code": refused.code, "message": refused.reason, **({} if refused.data is None else {"data": refused.data})}
+        self._answer(refused.status, {"jsonrpc": "2.0", "id": identifier, "error": error}, headers)
+
+    def _challenge(self, reply: Reply, action: str, identifier: object) -> None:
+        """A 401 or 403 that says what is wrong and where to get a token that would do."""
+        scope = scope_for(self.server.tool.name, "read" if action == OPEN_ACTION else action)
+        about = {"resource_metadata": mcp.metadata_url(self.server.endpoint), "scope": scope}
+        if reply.reason != "no token":              # RFC 6750: a request that brought no token is told of no error
+            about["error"] = "insufficient_scope" if reply.status == 403 else "invalid_token"
+        self._error(identifier, mcp.Unacceptable(reply.status, mcp.INVALID_REQUEST, reply.reason),
+                    {"WWW-Authenticate": mcp.challenged(**about)})
+
+    def _stream(self, token: str, params: dict, identifier: object) -> None:
+        wanted = params.get("notifications")
+        agreed = {"toolsListChanged": True} if isinstance(wanted, dict) and wanted.get("toolsListChanged") is True else {}
+        about = {"_meta": {mcp.SUBSCRIPTION: identifier}}
+        self.close_connection = True                # the end of the connection is the end of the stream
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self._send(method="notifications/subscriptions/acknowledged", params={**about, "notifications": agreed})
+            time.sleep(self.server.tick)
+            while self._stands(token):
+                if agreed:
+                    self._send(method="notifications/tools/list_changed", params=about)
+                time.sleep(self.server.tick)
+            self._send(id=identifier, result={"resultType": "complete", **about})
+        except (OSError, SystemFailure):            # whoever listened has gone, or the issuer: an end without a farewell
+            return
+
+    def _stands(self, token: str) -> bool:
+        tool = self.server.tool
+        return True if tool.trusting and not token else tool.stands(token)
+
+    def _send(self, **message: object) -> None:
+        self.wfile.write(mcp.event({"jsonrpc": "2.0", **message}))
+        self.wfile.flush()
