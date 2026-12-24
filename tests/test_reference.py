@@ -19,6 +19,14 @@ class ReferenceTests(unittest.TestCase):
         handed = s.exchange("planner", login, s.own_token("planner"), "researcher", [READ])
         return login, handed, s.exchange("researcher", handed, s.own_token("researcher"), "records", [READ])
 
+    def test_without_sender_constraint_the_tokens_are_bearer_tokens_the_tool_still_accepts(self):
+        for constrained in (True, False):
+            s = system(sender_constrained=constrained)
+            login = s.login("alice", "planner", [READ], True)
+            token = s.exchange("planner", login, s.own_token("planner"), "records", [READ])
+            self.assertEqual("cnf" in claims_unverified(token), constrained)
+            self.assertTrue(s.send(s.prepare("planner", "records", "read", token)).accepted)
+
     def test_two_hops_name_the_user_and_both_agents_newest_first(self):
         s = system()
         _, handed, final = self.two_hops(s)
