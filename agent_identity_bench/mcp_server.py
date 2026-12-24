@@ -54,6 +54,8 @@ class _McpHandler(_Handler):
         body = self._body()
         if body is None:
             return
+        if self.headers.get("Origin", self.server.tool.base_url) != self.server.tool.base_url:
+            return self._answer(403, {"reason": "called from a page of another site"})
         try:
             message = json.loads(body)
         except ValueError:

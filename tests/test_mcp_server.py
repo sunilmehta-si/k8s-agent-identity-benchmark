@@ -80,6 +80,11 @@ class McpServerTests(ServerCase):
             result = self.post(mcp.request(method), bearer=token(scope=None)).json()["result"]
             self.assertEqual((bool(result[field]), result["cacheScope"], result["ttlMs"]), (True, "private", 0))
 
+    def test_a_page_of_another_site_cannot_call_whatever_token_it_has(self):
+        self.assertEqual(self.call("read", token(), Origin="http://evil.invalid").status, 403)
+        self.assertEqual(self.call("read", token(), Origin=self.tool.base_url).status, 200)
+        self.assertEqual(len(self.tool.log), 1)
+
     def test_only_a_post_reaches_the_endpoint(self):
         self.assertEqual([web.request(method, self.url).status for method in ("GET", "DELETE")], [405, 405])
         self.assertEqual(web.request("GET", f"{self.tool.base_url}/healthz").status, 200)
