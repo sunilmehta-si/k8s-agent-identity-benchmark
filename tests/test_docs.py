@@ -223,6 +223,7 @@ class ClaimTests(unittest.TestCase):
 
     def test_the_mcp_gateway_is_asked_as_many_questions_as_it_says_in_every_arrangement(self):
         self.assertIn(f"asks its {WORDS[len(mcp_checks.CHECKS)]} questions", METHODOLOGY)
+        self.assertIn(f"`aib keycloak mcp`: {WORDS[len(mcp_checks.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
         section = METHODOLOGY.split("## A gateway in front of an MCP server")[1].split("\n## ")[0]
         self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(mcp_checks.HANDS_ON))
         self.assertIn(f"tried for {mcp_checks.LATE:g} seconds after its expiry", section)
