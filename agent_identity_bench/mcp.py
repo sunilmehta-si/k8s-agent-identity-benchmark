@@ -8,6 +8,8 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import re
+import urllib.parse
 from collections.abc import Iterable, Iterator, Mapping
 
 from . import __version__
@@ -19,6 +21,7 @@ SUBSCRIPTION = f"{META}/subscriptionId"
 ACCEPT = "application/json, text/event-stream"
 # The methods whose Mcp-Name has to be sent, and the parameter it repeats.
 NAMED = {"tools/call": "name", "prompts/get": "name", "resources/read": "uri"}
+WELL_KNOWN = "/.well-known/oauth-protected-resource"
 _OPEN, _CLOSE = "=?base64?", "?="
 
 
@@ -114,3 +117,25 @@ def reply(content_type: str, body: bytes, identifier: int = 1) -> dict:
         if isinstance(message, dict) and message.get("id") == identifier and ("result" in message or "error" in message):
             return message
     raise ValueError("no response to the request in the answer")
+
+
+_PARAMETER = re.compile(r'([A-Za-z_]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,"]+))')
+
+
+def challenge(values: Iterable[str]) -> dict[str, str]:
+    """The parameters of the Bearer challenge among a response's WWW-Authenticate headers; empty if there is none."""
+    for value in values:
+        scheme, _, rest = value.strip().partition(" ")
+        if scheme.lower() == "bearer":
+            return {name.lower(): re.sub(r"\\(.)", r"\1", quoted) if quoted else plain for name, quoted, plain in _PARAMETER.findall(rest)}
+    return {}
+
+
+def challenged(**parameters: str) -> str:
+    return "Bearer " + ", ".join(f'{name}="{value}"' for name, value in parameters.items())
+
+
+def metadata_url(endpoint: str) -> str:
+    """RFC 9728: where the metadata of the resource at `endpoint` is, with the resource's own path at the end."""
+    parts = urllib.parse.urlsplit(endpoint)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, WELL_KNOWN + parts.path.rstrip("/"), "", ""))

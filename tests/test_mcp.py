@@ -74,3 +74,18 @@ class StreamTests(unittest.TestCase):
                            ("text/event-stream", mcp.event({"jsonrpc": "2.0", "id": 2, "result": {}}))):
             with self.subTest(body=body), self.assertRaises(ValueError):
                 mcp.reply(kind, body)
+
+
+class ChallengeTests(unittest.TestCase):
+    def test_a_challenge_is_read_back_among_others(self):
+        written = mcp.challenged(error="invalid_token", resource_metadata="http://a/.well-known/x", scope="a b")
+        self.assertEqual(mcp.challenge(["Basic realm=x", written]),
+                         {"error": "invalid_token", "resource_metadata": "http://a/.well-known/x", "scope": "a b"})
+        self.assertEqual(mcp.challenge(['bearer realm=a, error_description="say \\"please\\""']),
+                         {"realm": "a", "error_description": 'say "please"'})
+        self.assertEqual((mcp.challenge([]), mcp.challenge(["Basic x=y"]), mcp.challenge(["Bearer"])), ({}, {}, {}))
+
+    def test_metadata_is_where_rfc_9728_puts_it(self):
+        for endpoint, where in (("http://a:1/x/mcp", "http://a:1/.well-known/oauth-protected-resource/x/mcp"),
+                                ("https://a/", "https://a/.well-known/oauth-protected-resource")):
+            self.assertEqual(mcp.metadata_url(endpoint), where)
