@@ -3,9 +3,8 @@ from __future__ import annotations
 
 from statistics import median
 
-from . import gateway
 from .checks import CHECKS, QUESTIONS, Check
-from .results import CHECKS_KIND, GATEWAY_KIND, REFERENCE_NOTE, WITHDRAWALS_KIND, ResultError, kind
+from .results import ASKED, CHECKS_KIND, REFERENCE_NOTE, WITHDRAWALS_KIND, ResultError, kind
 from .withdrawal import PROBES, WAYS
 
 # Runs that share all of these are repeats of one configuration, and get one column.
@@ -99,8 +98,8 @@ def _title(result: dict) -> str:
 
 def markdown(results: list[dict]) -> str:
     groups = _group(results)
-    asked = _withdrawals(groups) if kind(results[0]) == WITHDRAWALS_KIND \
-        else _checks(groups, gateway.CHECKS if kind(results[0]) == GATEWAY_KIND else CHECKS)
+    what = kind(results[0])
+    asked = _withdrawals(groups) if what == WITHDRAWALS_KIND else _checks(groups, ASKED[what])
     return "\n".join([*_head(results, groups), *asked, *_what_ran(groups)]) + "\n"
 
 
