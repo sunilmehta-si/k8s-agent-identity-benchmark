@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from . import web
 from .chain import describe
-from .checks import Check, Context, Finding, _reply, _stopped, run_check, verdict
+from .checks import Check, Context, Finding, _reply, _stopped, into, run_check, verdict
 from .scenario import READ, Blocked
 from .system import AGENTS, OUTSIDER, SystemFailure
 from .tool import Reply
@@ -35,11 +35,7 @@ class Call:
 CHECKS: list[Check] = []
 
 
-def check(name: str, question: str, title: str):
-    def register(run: Callable[[Behind], Finding]) -> Callable[[Behind], Finding]:
-        CHECKS.append(Check(name, question, title, run))
-        return run
-    return register
+check = into(CHECKS)
 
 
 def send(ctx: Behind, action: str, login: str, actor: str | None) -> Reply:

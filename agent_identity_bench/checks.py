@@ -66,11 +66,17 @@ class Check:
 CHECKS: list[Check] = []
 
 
-def check(name: str, question: str, title: str):
-    def register(run: Callable[[Context], Finding]) -> Callable[[Context], Finding]:
-        CHECKS.append(Check(name, question, title, run))
-        return run
-    return register
+def into(checks: list[Check]):
+    """The decorator that adds a check to `checks`: every set of questions is a list of its own."""
+    def check(name: str, question: str, title: str):
+        def register(run):
+            checks.append(Check(name, question, title, run))
+            return run
+        return register
+    return check
+
+
+check = into(CHECKS)
 
 
 def verdict(good: bool, detail: str, seconds: float | None = None) -> Finding:
