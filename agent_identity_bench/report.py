@@ -23,7 +23,7 @@ def _group(results: list[dict]) -> dict[tuple, list[dict]]:
             raise ResultError(f"these runs are not comparable: {key} is {' and '.join(sorted(map(str, values)))}")
     groups: dict[tuple, list[dict]] = {}
     for result in results:
-        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("cache"), tuple(result.get("faults", [])),), []).append(result)
+        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("cache"), result.get("hands_on"), tuple(result.get("faults", []))), []).append(result)
     for group in groups.values():
         if len({tuple(r["components"].items()) for r in group}) > 1:
             raise ResultError(f"repeats of {group[0]['system']} ran different releases")
@@ -83,12 +83,17 @@ def comparison(before: list[dict], after: list[dict]) -> str:
     return "\n".join([head, *(["", *lines] if changed else [])]) + "\n"
 
 
+_HANDS_ON = {"nothing": "hands on nothing", "same": "hands on the same token", "exchanged": "hands on an exchanged token"}
+
+
 def _title(result: dict) -> str:
     name = f"{result['system']}, {result['mode']}, {result['hops']} agent{'s' if result['hops'] > 1 else ''}"
-    if result["validation"] != "introspection":
+    if result["validation"] not in ("introspection", "none"):       # none only where nothing is handed on, which says it
         name += f", {result['validation']}"
     if result["tokens"] != "bound":
         name += f", {result['tokens']} tokens"
+    if "hands_on" in result:
+        name += f", {_HANDS_ON[result['hands_on']]}"
     if "cache" in result:
         name += f", cache {result['cache']}"
     if "realm" in result:

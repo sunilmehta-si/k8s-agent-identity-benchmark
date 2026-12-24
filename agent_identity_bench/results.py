@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, gateway, withdrawal
+from . import __version__, gateway, mcp_checks, withdrawal
 from .checks import CHECKS, OUTCOMES, Context, Finding
 from .system import AGENTS, MODES
 
@@ -17,8 +17,9 @@ TOKENS = {"bound": "a token for a tool works only with a proof of the agent's ke
 REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product."
 _TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+")
 # What was asked. A file without a kind is from before there were others, and holds the eighteen checks.
-CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND = "checks", "withdrawals", "gateway"
-ASKED = {CHECKS_KIND: CHECKS, GATEWAY_KIND: gateway.CHECKS}     # the kinds that are a list of checks, and which
+CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND, MCP_KIND = "checks", "withdrawals", "gateway", "mcp"
+# The kinds that are a list of checks, and which.
+ASKED = {CHECKS_KIND: CHECKS, GATEWAY_KIND: gateway.CHECKS, MCP_KIND: mcp_checks.CHECKS}
 CACHE = ("on", "off")                               # whether the gateway remembers the tokens it exchanged
 
 
@@ -73,6 +74,10 @@ def build_withdrawals(ctx: Context, found: dict[str, dict], **run) -> dict:
 
 def build_gateway(ctx: Context, findings: dict[str, Finding], *, cache: str, **run) -> dict:
     return build_any(ctx, {"kind": GATEWAY_KIND, "cache": cache, "checks": as_json(findings)}, **run)
+
+
+def build_mcp(ctx: mcp_checks.Front, findings: dict[str, Finding], **run) -> dict:
+    return build_any(ctx, {"kind": MCP_KIND, "hands_on": ctx.hands_on, "checks": as_json(findings)}, **run)
 
 
 def kind(result: dict) -> str:
@@ -143,6 +148,8 @@ def validate(result: object, source: str = "result") -> dict:
     else:
         _need(kind(result) in ASKED, source, f"unknown kind {kind(result)!r}")
         _need(kind(result) != GATEWAY_KIND or result.get("cache") in CACHE, source, f"cache must be one of {', '.join(CACHE)}")
+        _need(kind(result) != MCP_KIND or result.get("hands_on") in mcp_checks.HANDS_ON, source,
+              f"hands_on must be one of {', '.join(mcp_checks.HANDS_ON)}")
         _validate_checks(result, source)
     _need(not _TOKEN.search(json.dumps(result)), source, "contains something that looks like a token")
     return result

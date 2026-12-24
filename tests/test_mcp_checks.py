@@ -1,9 +1,10 @@
 import unittest
 
-from agent_identity_bench import checks, mcp_checks
+from agent_identity_bench import checks, mcp_checks, report, results
 from agent_identity_bench.reference import ReferenceSystem
 from tests.fake_mcp_gateway import front
 from tests.keys import key
+from tests.test_results import reference_result
 
 ALL = {item.id for item in mcp_checks.CHECKS}
 
@@ -69,3 +70,34 @@ class McpCheckTests(unittest.TestCase):
     def test_the_questions_are_the_ones_the_checks_ask(self):
         self.assertEqual({item.question for item in mcp_checks.CHECKS}, set(checks.QUESTIONS))
         self.assertEqual(len(ALL), len(mcp_checks.CHECKS))
+
+
+class McpResultTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.results = []
+        case = unittest.TestCase()
+        cls.addClassCleanup(case.doCleanups)
+        for hands_on in mcp_checks.HANDS_ON:
+            system = ReferenceSystem("delegation", lifetime=30, keys=key, sender_constrained=False)
+            ctx = mcp_checks.Front(system, 1, url=front(case, system, hands_on), hands_on=hands_on, patience=2)
+            cls.results.append(results.build_mcp(ctx, mcp_checks.run_all(ctx), name="reference", components=system.components(), tokens="bearer",
+                                                 validation="none" if hands_on == "nothing" else "introspection"))
+
+    def test_what_is_handed_on_stands_side_by_side(self):
+        text = report.markdown(self.results)
+        self.assertIn("| Check | reference, delegation, 1 agent, bearer tokens, hands on nothing | "
+                      "reference, delegation, 1 agent, bearer tokens, hands on the same token | "
+                      "reference, delegation, 1 agent, bearer tokens, hands on an exchanged token |", text)
+        self.assertIn("| The server is not handed the token the agent sent | pass | **fail** | pass |", text)
+        self.assertEqual(set(report._HANDS_ON), set(mcp_checks.HANDS_ON))
+
+    def test_the_file_has_to_say_what_was_handed_on(self):
+        for why, broken in (("hands_on must be one of nothing, same, exchanged", {**self.results[0], "hands_on": "all"}),
+                            ("not the ones this version knows", {**self.results[0], "kind": "gateway", "cache": "on"})):
+            with self.subTest(why), self.assertRaisesRegex(results.ResultError, why):
+                results.validate(broken)
+
+    def test_it_is_not_put_in_a_table_with_the_checks(self):
+        with self.assertRaisesRegex(results.ResultError, "different things: checks and mcp"):
+            report.markdown([self.results[0], reference_result()])
