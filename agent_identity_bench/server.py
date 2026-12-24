@@ -1,4 +1,4 @@
-"""The tool as a small HTTP server, for a run in a cluster: `aib tool`.
+"""The tool as a small HTTP server, for a run in a cluster: `aib tool`, which also speaks MCP (mcp_server.py).
 
 POST /read, /write, /list   the call; the answer says accepted or why not, and what was logged
 GET  /log                   everything logged so far, for the audit checks
@@ -129,7 +129,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def remote_tool(name: str, issuer: str, jwks_url: str, introspection_url: str | None, secret: str | None,
-                base_url: str | None = None, clock: Clock | None = None) -> Tool:
+                base_url: str | None = None, clock: Clock | None = None, trusting: bool = False) -> Tool:
     keys = RemoteKeys(jwks_url)
     introspect = Introspection(introspection_url, name, secret or "") if introspection_url else None
-    return Tool(name, issuer, keys, clock or RealClock(), introspect, base_url=base_url)
+    return Tool(name, issuer, keys, clock or RealClock(), introspect, base_url=base_url, trusting=trusting)

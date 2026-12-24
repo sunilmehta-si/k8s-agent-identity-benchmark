@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from agent_identity_bench import results, web
+from agent_identity_bench import mcp, results, web
 from agent_identity_bench.clock import RealClock
 from agent_identity_bench.keycloak import EXCHANGE_GRANT
 from agent_identity_bench.system import SystemFailure
@@ -58,6 +58,12 @@ class KeycloakCommandTests(unittest.TestCase):
         self.assertEqual(result["checks"]["chain-complete"]["outcome"], "pass")
         for secret in json.loads(self.secrets.read_text()).values():
             self.assertNotIn(secret, out.read_text() + text)
+
+    def test_every_tool_speaks_mcp_and_one_that_trusts_its_gateway_needs_no_token(self):
+        for options, status in (((), 401), (("--validation", "none"), 200)):
+            records, message = self.start_tool("records", *options), mcp.request("tools/call", {"name": "read", "arguments": {}})
+            self.assertEqual(web.request("POST", f"{records}/mcp", body=message, headers=mcp.headers(message)).status, status)
+            self.assertEqual(web.request("POST", f"{records}/read").status, 401)
 
     def test_a_run_says_by_itself_that_the_realm_was_downscoped(self):
         for option, realm in (((), None), (("--downscope",), "downscoped")):

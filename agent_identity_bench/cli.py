@@ -16,11 +16,13 @@ from .checks import CHECKS, QUESTIONS, Check, Context, run_all
 from .clock import RealClock
 from .jose import TokenError, split
 from .reference import FAULTS, ReferenceSystem
-from .server import ToolServer, remote_tool
+from .mcp_server import McpToolServer
+from .server import remote_tool
 from .system import AGENTS, MODES, OTHER_TOOL, TOOL, SystemFailure
 
 
 VALIDATIONS = ("introspection", "offline")
+TRUSTING = "none"                                   # a tool behind a gateway, taking what comes through it without a token
 
 
 def seconds(text: str) -> float:
@@ -143,8 +145,8 @@ def _tool(args: argparse.Namespace) -> int:
         raise results.ResultError("AIB_TOOL_SECRET is not set, and introspection needs it")
     endpoint = f"{realm}/protocol/openid-connect"
     tool = remote_tool(args.name, realm, f"{endpoint}/certs", f"{endpoint}/token/introspect" if secret else None, secret,
-                       base_url=args.base_url)
-    server = ToolServer((args.listen, args.port), tool)
+                       base_url=args.base_url, trusting=args.validation == TRUSTING)
+    server = McpToolServer((args.listen, args.port), tool)
     # As a container's first process it gets no default handling of SIGTERM, and a pod would take 30 s to go.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     print(f"{args.name} listens on {args.listen}:{server.server_address[1]}, {args.validation}", flush=True)
@@ -293,8 +295,9 @@ def parser() -> argparse.ArgumentParser:
     tool.add_argument("name", choices=(TOOL, OTHER_TOOL))
     tool.add_argument("--url", required=True, help="Keycloak's address")
     tool.add_argument("--base-url", required=True, help="the tool's own address as callers use it: proofs name it")
-    tool.add_argument("--validation", choices=VALIDATIONS, default="introspection",
-                      help="ask the issuer about each token, or trust its signature and expiry (default: %(default)s)")
+    tool.add_argument("--validation", choices=(*VALIDATIONS, TRUSTING), default="introspection",
+                      help="ask the issuer about each token, trust its signature and expiry, or take MCP calls without one "
+                           "(default: %(default)s)")
     tool.add_argument("--listen", default="127.0.0.1")
     tool.add_argument("--port", type=int, default=8080)
     tool.set_defaults(func=_tool)
