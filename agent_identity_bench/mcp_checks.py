@@ -141,7 +141,7 @@ def other_audience(ctx: Front) -> Finding:
         right, wrong = AGENT, ctx.system.exchange(AGENT, has.login, ctx.system.own_token(AGENT), TOOL, [READ])
     else:                                           # the user's own token; an issuer may name every tool its scope reaches
         right, wrong = TOOL, ctx.system.login("alice", AGENT, [scope_for(OTHER_TOOL, "read")], True)
-    made_for = audiences(claims_unverified(wrong))
+    made_for = sorted(audiences(claims_unverified(wrong)))           # Keycloak names them in no fixed order
     if right in made_for:
         raise SystemFailure(f"the token to try was made for {' and '.join(made_for)}, which is no wrong audience here")
     return _refused(f"a token made for {' and '.join(made_for) or 'nobody'} was sent", attempt(ctx, "read", Held(has.login, wrong, has.extra)))
