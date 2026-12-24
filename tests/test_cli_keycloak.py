@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -136,6 +137,21 @@ class KeycloakCommandTests(unittest.TestCase):
         self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
         _, _, result = self.through_a_gateway("exchange")
         self.assertEqual({f["outcome"] for f in result["checks"].values()}, {"unsupported"})
+
+    def test_an_mcp_endpoint_is_asked_and_its_answers_kept(self):
+        """With no gateway in between the agent's token is the one the server gets, which is what `same` means."""
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        records, out = self.start_tool("records", "--port", str(port), "--base-url", f"http://127.0.0.1:{port}"), self.tmp / "mcp.json"
+        code, text, err = aib("keycloak", "mcp", "--url", self.url, "--secrets", self.secrets, "--endpoint", f"{records}/mcp", "--records", records,
+                              "--hands-on", "same", "--validation", "introspection", "--lifetime", 3, "--every", 0.2,
+                              "--component", "keycloak=stand-in", "-o", out)
+        self.assertEqual((code, err), (0, ""), text)
+        result = results.load(out)
+        self.assertEqual((result["kind"], result["hands_on"], result["tokens"]), ("mcp", "same", "bearer"))
+        self.assertEqual({name for name, f in result["checks"].items() if f["outcome"] != "pass"}, {"stolen-token", "token-kept-back"}, text)
 
     def test_what_is_missing_is_named_before_anything_is_sent(self):
         with mock.patch.dict(os.environ, {"AIB_ADMIN_PASSWORD": ""}):

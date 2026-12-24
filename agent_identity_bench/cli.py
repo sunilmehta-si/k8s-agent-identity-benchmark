@@ -10,7 +10,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import __version__, gateway, keycloak, report, results, versions, withdrawal
+from . import __version__, gateway, keycloak, mcp_checks, report, results, versions, withdrawal
 from .chain import ChainError, actors, describe
 from .checks import CHECKS, QUESTIONS, Check, Context, run_all
 from .clock import RealClock
@@ -127,12 +127,24 @@ def _versions(args: argparse.Namespace) -> int:
     return 0 if listed else 1
 
 
-def _keycloak_gateway(args: argparse.Namespace) -> int:
+def _behind_a_gateway(args: argparse.Namespace) -> keycloak.KeycloakSystem:
+    """No token here is bound to a key: a gateway cannot hand on a proof of one, and MCP clients make none."""
     admin = _admin(args)
-    system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/")}, _secrets(args.secrets), admin, mode="delegation",
-                                     lifetime=int(args.lifetime), sender_constrained=False, downscoped=admin.is_downscoped())
-    ctx = gateway.Behind(system, 1, args.objective, args.every, gateway=args.gateway.rstrip("/"))
-    about = {**_about(args, ctx), "tokens": "bearer"}       # the tokens the gateway hands on are bound to no key
+    return keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/")}, _secrets(args.secrets), admin, mode="delegation",
+                                   lifetime=int(args.lifetime), sender_constrained=False, downscoped=admin.is_downscoped())
+
+
+def _keycloak_mcp(args: argparse.Namespace) -> int:
+    ctx = mcp_checks.Front(_behind_a_gateway(args), 1, args.objective, args.every, url=args.endpoint, hands_on=args.hands_on)
+    about = _about(args, ctx)
+    result = results.build_mcp(ctx, mcp_checks.run_all(ctx), components=dict(args.component), **about)
+    _finish(result, args.output, mcp_checks.CHECKS)
+    return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
+
+
+def _keycloak_gateway(args: argparse.Namespace) -> int:
+    ctx = gateway.Behind(_behind_a_gateway(args), 1, args.objective, args.every, gateway=args.gateway.rstrip("/"))
+    about = _about(args, ctx)
     result = results.build_gateway(ctx, gateway.run_all(ctx), cache=args.cache, components=dict(args.component), **about)
     _finish(result, args.output, gateway.CHECKS)
     return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
@@ -263,26 +275,32 @@ def parser() -> argparse.ArgumentParser:
     setup, measure = steps.add_parser("setup", help="create the realm"), steps.add_parser("run", help="run the checks")
     withdraw = steps.add_parser("withdraw", help="withdraw a request in every way there is, and time what goes on working")
     through = steps.add_parser("gateway", help="ask a gateway that makes the exchange itself")
-    for step in (setup, measure, withdraw, through):
+    front = steps.add_parser("mcp", help="ask a gateway in front of an MCP server")
+    for step in (setup, measure, withdraw, through, front):
         step.add_argument("--url", required=True, help="Keycloak's address, the same for everything that talks to it")
         step.add_argument("--admin", default="admin", help="administrator; the password is read from AIB_ADMIN_PASSWORD")
         step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
-    for step in (setup, measure, withdraw, through):
+    for step in (setup, measure, withdraw, through, front):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
     setup.add_argument("--downscope", action="store_true", help="have the realm refuse an exchange for more than the subject token has")
     setup.set_defaults(func=_keycloak_setup)
     through.add_argument("--gateway", required=True, help="the gateway's address")
-    through.add_argument("--records", required=True, help="address of the records tool behind it, for its log")
     through.add_argument("--cache", choices=results.CACHE, required=True, help="whether the gateway was told to remember exchanged tokens")
     through.set_defaults(func=_keycloak_gateway, bearer=True)
-    add_timing_options(through)
+    front.add_argument("--endpoint", required=True, help="the address of the MCP endpoint at the gateway")
+    front.add_argument("--hands-on", choices=mcp_checks.HANDS_ON, required=True, help="what the gateway was told to give the server behind it")
+    front.set_defaults(func=_keycloak_mcp, bearer=True)
+    for step in (through, front):
+        step.add_argument("--records", required=True, help="address of the records tool behind it")
+        add_timing_options(step)
     for step in (measure, withdraw):
         add_run_options(step)
         step.add_argument("--records", required=True, help="address of the records tool")
         step.add_argument("--billing", required=True, help="address of the billing tool")
         step.add_argument("--bearer", action="store_true", help="ask for plain bearer tokens, not ones bound to the agent's key")
-    for step in (measure, withdraw, through):
-        step.add_argument("--validation", choices=VALIDATIONS, required=True, help="how the tools were started")
+    for step in (measure, withdraw, through, front):
+        step.add_argument("--validation", choices=(*VALIDATIONS, TRUSTING) if step is front else VALIDATIONS, required=True,
+                          help="how the tools were started")
         step.add_argument("--name", default="keycloak")
         step.add_argument("--component", type=component, action="append", required=True, metavar="NAME=RELEASE",
                           help="what ran, for the result; may be repeated")
