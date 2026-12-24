@@ -12,6 +12,7 @@ from agent_identity_bench.checks import CHECKS
 from agent_identity_bench.jose import sign_jwt
 from agent_identity_bench.reference import FAULTS, PrivateKey
 from tests.keys import key
+from tests.test_report import withdrawals
 
 
 def aib(*argv, stdin=""):
@@ -53,6 +54,13 @@ class CliTests(unittest.TestCase):
         self.assertIn(", 1 agent, introspection | ", out)
         code, _, err = aib("compare", self.tmp / "before", self.tmp / "nowhere")
         self.assertEqual((code, err.count("\n")), (2, 1))
+
+    def test_a_comparison_leaves_out_what_is_no_run_of_the_checks_and_says_so(self):
+        aib("run", "--hops", 1, "-o", self.tmp / "r.json")
+        results.save(withdrawals(), self.tmp / "withdrawals.json")
+        code, out, err = aib("compare", self.tmp, self.tmp)
+        self.assertEqual((code, out), (0, "1 configuration on both sides, 0 checks changed.\n"))
+        self.assertEqual(err.count("1 of 2 files hold something else than the checks"), 2)
 
     def test_a_dash_prints_the_result_and_nothing_else(self):
         _, out, _ = aib("run", "--hops", 1, "-o", "-")

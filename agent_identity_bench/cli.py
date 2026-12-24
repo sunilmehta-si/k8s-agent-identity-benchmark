@@ -184,9 +184,17 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _checks_in(side: Path) -> list[dict]:
+    """The runs of the checks in a directory. What a workflow hands over has other kinds beside them, which nothing compares."""
+    found = [results.load(path) for path in sorted(side.glob("*.json"))]
+    kept = [result for result in found if results.kind(result) == results.CHECKS_KIND]
+    if len(kept) < len(found):
+        print(f"{side}: {len(found) - len(kept)} of {len(found)} files hold something else than the checks, and are left out", file=sys.stderr)
+    return kept
+
+
 def _compare(args: argparse.Namespace) -> int:
-    before, after = ([results.load(path) for path in sorted(side.glob("*.json"))] for side in (args.before, args.after))
-    print(report.comparison(before, after), end="")
+    print(report.comparison(_checks_in(args.before), _checks_in(args.after)), end="")
     return 0
 
 
