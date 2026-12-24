@@ -1,0 +1,156 @@
+# agentgateway in front of the records tool as an MCP server, three times over: one route for each thing a gateway can hand
+# on. All three check the caller's token themselves, against Keycloak's keys and without asking Keycloak about it.
+#
+# nothing    what it does unless told otherwise: the token stays here, and the server takes what comes (--validation none)
+# same       the token is put back, so the server checks it again; it was made for the server
+# exchanged  the user's token and the agent's, from X-Actor-Token, are exchanged as the planner for one made for the server
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mcp-gateway
+  namespace: aib
+data:
+  config.yaml: |
+    config: {}
+    binds:
+      - port: 3000
+        listeners:
+          - name: default
+            protocol: HTTP
+            routes:
+              - name: nothing
+                matches:
+                  - path: {exact: /nothing/mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/nothing/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [records]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: http://mcp-gateway.aib.svc:3000/nothing/mcp
+                      scopesSupported: [records.read, records.write]
+                  # The server behind sees no token here, so what a token allows has to be looked at before it.
+                  mcpAuthorization:
+                    rules:
+                      - 'mcp.tool.name == "read"'
+                      - 'mcp.tool.name == "write" && jwt.scope.contains("records.write")'
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+              - name: same
+                matches:
+                  - path: {exact: /same/mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/same/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [records]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: http://mcp-gateway.aib.svc:3000/same/mcp
+                      scopesSupported: [records.read, records.write]
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+                          policies:
+                            backendAuth: {passthrough: {}}
+              - name: exchanged
+                matches:
+                  - path: {exact: /exchanged/mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/exchanged/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [planner]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: http://mcp-gateway.aib.svc:3000/exchanged/mcp
+                      scopesSupported: [records.read, records.write]
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+                          policies:
+                            backendAuth:
+                              oauthTokenExchange:
+                                host: keycloak.aib.svc:8080
+                                path: /realms/aib/protocol/openid-connect/token
+                                clientAuth:
+                                  method: clientSecretBasic
+                                  clientId: planner
+                                  clientSecret: {file: /secrets/planner}
+                                audiences: [records]
+                                scopes: [records.read]
+                                # Checking the token takes it out of the request, so it is read from what was checked.
+                                subjectToken: {source: {expression: jwt.rawToken.unredacted()}}
+                                actorToken:
+                                  source: {header: {name: x-actor-token}}
+                                  tokenType: urn:ietf:params:oauth:token-type:access_token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-gateway
+  namespace: aib
+  labels: {app: mcp-gateway}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mcp-gateway}
+  template:
+    metadata:
+      labels: {app: mcp-gateway}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agentgateway
+          image: ${AGENTGATEWAY_IMAGE}
+          args: [-f, /config/config.yaml]
+          ports:
+            - {name: http, containerPort: 3000}
+            - {name: health, containerPort: 15021}
+          startupProbe:
+            httpGet: {path: /healthz/ready, port: health}
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz/ready, port: health}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: mcp-gateway}
+        - name: secrets
+          secret:
+            secretName: aib
+            items: [{key: planner, path: planner}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-gateway
+  namespace: aib
+spec:
+  selector: {app: mcp-gateway}
+  ports:
+    - {name: http, port: 3000, targetPort: http}

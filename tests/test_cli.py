@@ -12,6 +12,7 @@ from agent_identity_bench.checks import CHECKS
 from agent_identity_bench.jose import sign_jwt
 from agent_identity_bench.reference import FAULTS, PrivateKey
 from tests.keys import key
+from tests.test_report import withdrawals
 
 
 def aib(*argv, stdin=""):
@@ -54,6 +55,18 @@ class CliTests(unittest.TestCase):
         code, _, err = aib("compare", self.tmp / "before", self.tmp / "nowhere")
         self.assertEqual((code, err.count("\n")), (2, 1))
 
+    def test_a_comparison_goes_kind_by_kind_and_names_what_it_leaves_out(self):
+        aib("run", "--hops", 1, "-o", self.tmp / "r.json")
+        results.save(withdrawals(), self.tmp / "withdrawals.json")
+        same = "1 configuration on both sides, 0 checks changed.\n"
+        self.assertEqual(aib("compare", self.tmp, self.tmp), (0, same, "not compared: withdrawals\n"))
+        gateway = "results/agentgateway-1.8.1/gateway-off-introspection-r1.json"
+        (self.tmp / "gateway.json").write_text((Path(__file__).resolve().parents[1] / gateway).read_text())
+        self.assertEqual(aib("compare", self.tmp, self.tmp)[:2], (0, f"## checks\n\n{same}\n## gateway\n\n{same}"))
+        (self.tmp / "only").mkdir()
+        results.save(withdrawals(), self.tmp / "only/withdrawals.json")
+        self.assertEqual(aib("compare", self.tmp, self.tmp / "only")[0], 2)
+
     def test_a_dash_prints_the_result_and_nothing_else(self):
         _, out, _ = aib("run", "--hops", 1, "-o", "-")
         self.assertEqual(results.validate(json.loads(out))["hops"], 1)
@@ -83,6 +96,9 @@ class CliTests(unittest.TestCase):
         _, faults, _ = aib("faults")
         for item in CHECKS:
             self.assertIn(f"{item.id} ", checks)
+        for kind, asked in results.ASKED.items():
+            named = [line.split()[0] for line in aib("checks", "--of", kind)[1].splitlines() if line.startswith("  ")]
+            self.assertEqual(sorted(named), sorted(item.id for item in asked))
         self.assertEqual([line.split()[0] for line in faults.splitlines()], list(FAULTS))
         self.assertEqual(aib("--version")[1].strip(), f"aib {__version__}")
 

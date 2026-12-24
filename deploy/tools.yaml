@@ -1,5 +1,6 @@
 # The two tools. `records` is the one the agents are sent to; `billing` is the one they must not get into.
-# VALIDATION is introspection (ask Keycloak about every token) or offline (trust signature and expiry).
+# VALIDATION is introspection (ask Keycloak about every token), offline (trust signature and expiry) or none (take MCP
+# calls without a token: whatever is in front did the checking).
 apiVersion: apps/v1
 kind: Deployment
 metadata:

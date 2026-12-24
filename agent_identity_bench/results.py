@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, gateway, withdrawal
+from . import __version__, gateway, mcp_checks, withdrawal
 from .checks import CHECKS, OUTCOMES, Context, Finding
 from .system import AGENTS, MODES
 
@@ -16,10 +16,10 @@ EVIDENCE = ("reference", "measured")
 TOKENS = {"bound": "a token for a tool works only with a proof of the agent's key", "bearer": "whoever holds a token may use it"}
 REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product."
 _TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+")
-_CHECK_IDS = {item.id for item in CHECKS}
 # What was asked. A file without a kind is from before there were others, and holds the eighteen checks.
-CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND = "checks", "withdrawals", "gateway"
-_GATEWAY_IDS = {item.id for item in gateway.CHECKS}
+CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND, MCP_KIND = "checks", "withdrawals", "gateway", "mcp"
+# The kinds that are a list of checks, and which.
+ASKED = {CHECKS_KIND: CHECKS, GATEWAY_KIND: gateway.CHECKS, MCP_KIND: mcp_checks.CHECKS}
 CACHE = ("on", "off")                               # whether the gateway remembers the tokens it exchanged
 
 
@@ -76,6 +76,10 @@ def build_gateway(ctx: Context, findings: dict[str, Finding], *, cache: str, **r
     return build_any(ctx, {"kind": GATEWAY_KIND, "cache": cache, "checks": as_json(findings)}, **run)
 
 
+def build_mcp(ctx: mcp_checks.Front, findings: dict[str, Finding], **run) -> dict:
+    return build_any(ctx, {"kind": MCP_KIND, "hands_on": ctx.hands_on, "checks": as_json(findings)}, **run)
+
+
 def kind(result: dict) -> str:
     return result.get("kind", CHECKS_KIND)
 
@@ -110,9 +114,9 @@ def _validate_run(result: dict, source: str) -> None:
         need(result.get("note") == REFERENCE_NOTE, "a reference run must carry its note")
 
 
-def _validate_checks(result: dict, source: str, known: set[str]) -> None:
+def _validate_checks(result: dict, source: str) -> None:
     checks = result.get("checks")
-    _need(isinstance(checks, dict) and set(checks) == known, source, "the checks are not the ones this version knows")
+    _need(isinstance(checks, dict) and set(checks) == {item.id for item in ASKED[kind(result)]}, source, "the checks are not the ones this version knows")
     for name, finding in checks.items():
         _need(isinstance(finding, dict) and finding.get("outcome") in OUTCOMES and isinstance(finding.get("detail"), str)
               and bool(finding["detail"]), source, f"{name} has no usable outcome")
@@ -141,12 +145,12 @@ def validate(result: object, source: str = "result") -> dict:
     _validate_run(result, source)
     if kind(result) == WITHDRAWALS_KIND:
         _validate_ways(result, source)
-    elif kind(result) == GATEWAY_KIND:
-        _need(result.get("cache") in CACHE, source, f"cache must be one of {', '.join(CACHE)}")
-        _validate_checks(result, source, _GATEWAY_IDS)
     else:
-        _need(kind(result) == CHECKS_KIND, source, f"unknown kind {kind(result)!r}")
-        _validate_checks(result, source, _CHECK_IDS)
+        _need(kind(result) in ASKED, source, f"unknown kind {kind(result)!r}")
+        _need(kind(result) != GATEWAY_KIND or result.get("cache") in CACHE, source, f"cache must be one of {', '.join(CACHE)}")
+        _need(kind(result) != MCP_KIND or result.get("hands_on") in mcp_checks.HANDS_ON, source,
+              f"hands_on must be one of {', '.join(mcp_checks.HANDS_ON)}")
+        _validate_checks(result, source)
     _need(not _TOKEN.search(json.dumps(result)), source, "contains something that looks like a token")
     return result
 

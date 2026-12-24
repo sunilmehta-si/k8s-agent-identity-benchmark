@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "agentgateway",
+  "components": {
+    "agentgateway": "v1.8.1",
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "none",
+  "tokens": "bearer",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-24T06:03:53Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51522233732",
+  "kind": "mcp",
+  "hands_on": "nothing",
+  "checks": {
+    "names-kept": {
+      "outcome": "fail",
+      "detail": "the server saw nobody"
+    },
+    "users-kept-apart": {
+      "outcome": "fail",
+      "detail": "the server saw nobody and then nobody"
+    },
+    "write-refused": {
+      "outcome": "pass",
+      "detail": "planner was meant to read and called write: refused (answered 400: -32602 unknown resource)"
+    },
+    "headers-match": {
+      "outcome": "pass",
+      "detail": "the header said write and the body read: refused (answered 400: -32020 Mcp-Name header/body mismatch)"
+    },
+    "no-token": {
+      "outcome": "pass",
+      "detail": "refused with a 401 whose metadata names ['http://keycloak.aib.svc:8080/realms/aib']; the token came from http://keycloak.aib.svc:8080/realms/aib"
+    },
+    "token-in-address": {
+      "outcome": "pass",
+      "detail": "the token was sent as a query parameter: refused (answered 401: {\"error\":\"unauthorized\",\"error_description\":\"JWT token required\"})"
+    },
+    "other-audience": {
+      "outcome": "pass",
+      "detail": "a token made for billing and planner was sent: refused (answered 401: {\"error\":\"invalid_token\",\"error_description\":\"The bearer token is invalid\"})"
+    },
+    "stolen-token": {
+      "outcome": "fail",
+      "detail": "the same request was sent again by someone who holds nothing else: accepted"
+    },
+    "token-kept-back": {
+      "outcome": "pass",
+      "detail": "the server was handed no token"
+    },
+    "withdrawal-stops-calls": {
+      "outcome": "fail",
+      "detail": "calling through the gateway still worked 64 s after the user withdrew, past the token's own expiry"
+    },
+    "withdrawal-ends-stream": {
+      "outcome": "fail",
+      "detail": "the open stream still worked 64 s after the user withdrew, past the token's own expiry"
+    },
+    "expiry-stops-calls": {
+      "outcome": "fail",
+      "detail": "the token was refused 61.1 s after it expired (answered 401: {\"error\":\"invalid_token\",\"error_description\":\"The bearer token has expired\"}); the objective is 5 s",
+      "seconds": 61.1
+    },
+    "call-traceable": {
+      "outcome": "fail",
+      "detail": "the server logged a call and no token"
+    }
+  }
+}

@@ -58,10 +58,11 @@ class Tool:
 
     def __init__(self, name: str, issuer: str, keys: Callable[[], dict[str, PublicKey]], clock: Clock,
                  introspect: Callable[[str], bool] | None = None, *, base_url: str | None = None, check_audience: bool = True,
-                 check_scope: bool = True, remember_proofs: bool = True, log_refusals: bool = True) -> None:
+                 check_scope: bool = True, remember_proofs: bool = True, log_refusals: bool = True, trusting: bool = False) -> None:
         self.name, self.issuer, self.keys, self.clock, self.introspect = name, issuer, keys, clock, introspect
         self.base_url = (base_url or f"http://{name}").rstrip("/")      # as callers know it: a proof names the URL it is for
         self.check_audience, self.check_scope, self.log_refusals = check_audience, check_scope, log_refusals
+        self.trusting = trusting                    # takes calls without a token: whatever is in front of it did the checking
         self.proofs = ProofVerifier(remember=remember_proofs)
         self.log: list[dict] = []
         self._lock = threading.Lock()
@@ -83,10 +84,20 @@ class Tool:
                 self.log.append(entry)
         return Reply(status, reason, entry)
 
+    def stands(self, token: str) -> bool:
+        """Whether a token this tool accepted would still get in. Nobody called, so nothing is logged."""
+        try:
+            self._admit(OPEN_ACTION, token, None, {})
+        except Refusal:
+            return False
+        return True
+
     def _admit(self, action: str, token: str, proof: str | None, entry: dict) -> None:
         now = self.clock.now()
         if action not in (*ACTIONS, OPEN_ACTION):
             raise Refusal(404, f"no such action: {action}")
+        if self.trusting and not token:
+            return
         try:
             claims = verify_jwt(token, self.keys())
         except TokenError as exc:

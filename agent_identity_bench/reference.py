@@ -190,8 +190,8 @@ class ReferenceSystem:
     validation = "introspection"
 
     def __init__(self, mode: str = "delegation", faults: Iterable[str] = (), lifetime: float = 300,
-                 clock: Clock | None = None, keys: Callable[[str], PrivateKey] | None = None) -> None:
-        self.faults = frozenset(faults)
+                 clock: Clock | None = None, keys: Callable[[str], PrivateKey] | None = None, sender_constrained: bool = True) -> None:
+        self.faults, self.sender_constrained = frozenset(faults), sender_constrained
         if unknown := self.faults - set(FAULTS):
             raise ValueError(f"no such fault: {', '.join(sorted(unknown))}")
         if mode not in MODES:
@@ -220,7 +220,8 @@ class ReferenceSystem:
         return self.issuer.own_token(agent)
 
     def exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: Iterable[str]) -> str:
-        return self.issuer.exchange(client, subject_token, actor_token, audience, scope, self._keys[client].public.thumbprint)
+        bound_to = self._keys[client].public.thumbprint if self.sender_constrained else None
+        return self.issuer.exchange(client, subject_token, actor_token, audience, scope, bound_to)
 
     def prepare(self, caller: str, tool: str, action: str, token: str) -> Request:
         proof = None

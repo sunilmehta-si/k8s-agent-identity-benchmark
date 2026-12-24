@@ -10,6 +10,7 @@ First stage, with Keycloak 26.8.4 measured, and agentgateway v1.8.1 in front of 
 - Results for Keycloak 26.8.4: every mode, with one agent and with two, three repeats on clusters of their own.
 - Results for nine ways to withdraw a request at Keycloak, three repeats in `exchange` and in `delegation`.
 - Results for Keycloak with its downscoping policy on, and for agentgateway v1.8.1 with its cache on and off.
+- Results for agentgateway v1.8.1 in front of an MCP server, for each of the three things it can hand on.
 - Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
   three modes (`passthrough`, `exchange`, `delegation`).
 - An in-process reference issuer with nineteen faults, which shows that every check can pass and can fail.
@@ -22,6 +23,9 @@ First stage, with Keycloak 26.8.4 measured, and agentgateway v1.8.1 in front of 
 - `aib keycloak setup --downscope`: a realm whose client policy refuses an exchange for more than the subject token has,
   and `aib compare` to list the checks that come out differently on it.
 - `aib keycloak gateway`: eight questions for a gateway that makes the exchange itself, with its cache on or off.
+- `aib keycloak mcp`: thirteen questions for a gateway in front of an MCP server (2026-07-28), once for each thing it can
+  hand on to the server: nothing, the token it was sent, or an exchanged one. `aib tool` answers MCP beside plain HTTP.
+- `aib compare` goes through the kinds of results two directories share, the gateway's answers included.
 - A results format that says whether a run is `reference` or `measured`, holds no tokens, and is never mixed in a table.
 - Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.

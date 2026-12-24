@@ -101,6 +101,49 @@ Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/rel
   A refusal and an outage can therefore be told apart, with one exception: a 401 or 403 from the server is taken for a
   problem with the gateway's own credentials, and the caller gets a 5xx.
 
+### In front of an MCP server
+
+Read on 24 December 2026, at the same release.
+
+- `mcpAuthentication` checks the caller's token against the issuer's keys and never asks the issuer about it
+  ([auth.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/auth.rs)). It serves the
+  protected resource metadata and puts its address into the 401.
+- It then takes the token out of the request
+  ([jwt.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/jwt.rs)), so the server
+  behind it sees none unless a `backendAuth` policy puts one back: `passthrough` the same one, `oauthTokenExchange` another
+  ([auth/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/auth/mod.rs)).
+- A token is accepted for 60 seconds after its `exp`. That is the default leeway of the JWT library
+  ([jsonwebtoken 11.1.0](https://github.com/Keats/jsonwebtoken/blob/v11.1.0/src/validation.rs)), which the code does not
+  change and the configuration has no field for. An exchange looks at the expiry again, without leeway.
+- A tool that a `mcpAuthorization` rule does not allow is reported as unknown, on purpose, so that a caller cannot find out
+  what exists ([mcp/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/mod.rs)).
+- The headers of a 2026-07-28 request are compared with its body, and written again from the body for the server behind
+  ([streamablehttp.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/streamablehttp.rs)).
+  A server behind a gateway that rewrites them without comparing could not notice a difference.
+- Nothing in the code that relays `subscriptions/listen`
+  ([subscriptions.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/subscriptions.rs))
+  looks at the token again once the stream is open.
+
+## MCP
+
+The current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28). It has no sessions: every
+request stands alone and carries its own token.
+
+- A server must check that a token was issued for it, must answer an invalid or expired one with a 401, and must not pass
+  the token it received on to anything behind it
+  ([authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization),
+  [security considerations](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)).
+  Whether a gateway that shares its audience with the server is such a server is not said.
+- A token must not be in the address. The 401 names the metadata that names the issuer
+  ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728.html)).
+- `Mcp-Method` and `Mcp-Name` repeat what the body says, for proxies. A server that reads the body must refuse a request in
+  which they differ
+  ([Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)).
+- A `subscriptions/listen` stream stays open until the client, the server or the connection ends it
+  ([subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)). What happens to
+  it when the token it was opened with expires or is withdrawn is not mentioned.
+- Nothing here binds a token to a key. Whoever copies one can use it.
+
 ## SPIRE
 
 Latest stable release: [v1.17.0](https://github.com/spiffe/spire/releases/tag/v1.17.0) (21 December 2026).
@@ -168,3 +211,12 @@ And [the runs of 23 December](../results/README.md), after the source had been r
 - Overlooked in the first design of the checks: when an actor token does not belong to the agent named in the user's
   token, the caller of the gateway gets a 500 and not a 400. The first run could not tell that from an outage. The check
   now reads Keycloak's log to see that it was a refusal.
+
+And [the runs of 24 December](../results/README.md), with an MCP server behind agentgateway:
+
+- As expected, all of what the source says above: no token for the server unless one is put back, 60 seconds of leeway and
+  the second it takes to notice, a denied tool reported as unknown, and a header that differs from the body refused.
+- As expected from Keycloak, a stream whose server asks about the token ends when the token expires and not at the sign-out.
+- Overlooked in the first design: the user's token names the tools its scope reaches and not only the agent. The first run
+  tried it as a token for someone else, saw it accepted and called that a failure of the gateway. It was a failure of the
+  question.

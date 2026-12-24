@@ -1,10 +1,10 @@
 # Agent identity through a chain of agents
 
-6 runs, 3 per column. Tokens live 60 s; a withdrawn request should stop working within 5 s, measured every 1 s.
+6 runs, 3 per column. Tokens live 60 s; a withdrawn request should stop working within 5 s, measured every 1 s. In every column: keycloak, 1 agent.
 
 ## After it was withdrawn: obtaining a new token
 
-| Withdrawn by | keycloak, exchange, 1 agent | keycloak, delegation, 1 agent |
+| Withdrawn by | exchange | delegation |
 |---|---|---|
 | `nothing`: nothing is withdrawn: the control | went on until it expired (60.6 s, 60.1–60.6) | went on until it expired (60.8 s, 60.4–60.9) |
 | `sign-out`: the user's session is ended | stopped (0 s, 0–0.1) | stopped (0.1 s) |
@@ -19,7 +19,7 @@
 
 ## After it was withdrawn: using the token in hand
 
-| Withdrawn by | keycloak, exchange, 1 agent | keycloak, delegation, 1 agent |
+| Withdrawn by | exchange | delegation |
 |---|---|---|
 | `nothing`: nothing is withdrawn: the control | went on until it expired (59.5 s, 59–59.6) | went on until it expired (59.8 s, 59.3–59.9) |
 | `sign-out`: the user's session is ended | stopped (0.1 s) | **went on until it expired (59.4 s, 59.2–59.4)** |
@@ -34,9 +34,9 @@
 
 ## What ran
 
-- keycloak, exchange, 1 agent: keycloak: 26.8.4; kubernetes: v1.37.0
+- exchange: keycloak: 26.8.4; kubernetes: v1.37.0
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51255148707
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51256772054
-- keycloak, delegation, 1 agent: keycloak: 26.8.4; kubernetes: v1.37.0
+- delegation: keycloak: 26.8.4; kubernetes: v1.37.0
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51255148707
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51256772054

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from agent_identity_bench import keycloak, results, withdrawal
+from agent_identity_bench import keycloak, mcp, mcp_checks, results, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
@@ -76,7 +76,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]}, where)
                 self.assertIs(container["securityContext"]["allowPrivilegeEscalation"], False, where)
                 self.assertIn("memory", container["resources"]["limits"], where)
-        self.assertEqual(len(seen), 8, seen)
+        self.assertEqual(len(seen), 9, seen)
 
     def test_no_secret_is_written_in_a_manifest(self):
         for path in MANIFESTS:
@@ -132,6 +132,40 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(secret["clientSecret"]["file"], f"{mounts['secrets']}/planner")
 
 
+class McpGatewayTests(unittest.TestCase):
+    CONFIG = yaml.safe_load(one("mcp-gateway.yaml", "ConfigMap", "mcp-gateway")["data"]["config.yaml"])
+    ROUTES = {route["name"]: route for route in CONFIG["binds"][0]["listeners"][0]["routes"]}
+
+    def onward(self, name):
+        return self.ROUTES[name]["backends"][0]["mcp"]["targets"][0].get("policies", {}).get("backendAuth", {})
+
+    def test_there_is_a_route_for_each_thing_a_gateway_can_hand_on(self):
+        self.assertEqual(set(self.ROUTES), set(mcp_checks.HANDS_ON))
+        self.assertEqual({name: list(self.onward(name)) for name in self.ROUTES},
+                         {"nothing": [], "same": ["passthrough"], "exchanged": ["oauthTokenExchange"]})
+
+    def test_every_route_checks_the_token_and_says_where_to_get_one(self):
+        for name, route in self.ROUTES.items():
+            endpoint = f"http://mcp-gateway.aib.svc:3000/{name}/mcp"
+            checked = route["policies"]["mcpAuthentication"]
+            self.assertEqual((checked["mode"], checked["issuer"]), ("strict", f"http://keycloak.aib.svc:8080/realms/{keycloak.REALM}"))
+            self.assertEqual(checked["resourceMetadata"]["resource"], endpoint)
+            self.assertEqual(checked["audiences"], ["planner" if name == "exchanged" else "records"])
+            self.assertEqual([match["path"]["exact"] for match in route["matches"]],
+                             [f"/{name}/mcp", mcp.metadata_url(endpoint).removeprefix("http://mcp-gateway.aib.svc:3000")])
+            self.assertEqual(route["backends"][0]["mcp"]["targets"][0]["mcp"], {"host": "http://records.aib.svc:8080/mcp"})
+
+    def test_the_exchange_is_the_one_the_other_gateway_makes(self):
+        """Apart from the cache, which stays as it comes here, and from where the user's token is read."""
+        config = yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"])
+        other = config["binds"][0]["listeners"][0]["routes"][0]["backends"][0]["policies"]["backendAuth"]["oauthTokenExchange"]
+        here = self.onward("exchanged")["oauthTokenExchange"]
+        self.assertEqual({k: v for k, v in other.items() if k != "cache"}, {k: v for k, v in here.items() if k != "subjectToken"})
+
+    def test_only_where_the_server_sees_no_token_does_the_gateway_look_at_the_scope(self):
+        self.assertEqual({name for name, route in self.ROUTES.items() if "mcpAuthorization" in route["policies"]}, {"nothing"})
+
+
 class SpireTests(unittest.TestCase):
     def test_server_agent_and_registration_agree(self):
         server = one("spire-server.yaml", "ConfigMap", "spire-server")["data"]["server.conf"]
@@ -182,7 +216,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_no_script_acts_on_another_cluster(self):
         self.command("kubectl", 'if [ "$1 $2" = "config current-context" ]; then echo production; else exit 97; fi')
-        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "spire.sh", "diagnose.sh"):
+        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "mcp.sh", "spire.sh", "diagnose.sh"):
             with self.subTest(script=name):
                 done, calls = self.run_script(name, "delegation", 1, "introspection", self.tmp)
                 self.assertEqual((done.returncode, calls), (1, ["kubectl config current-context"]), done.stderr)
@@ -253,18 +287,18 @@ esac""")
     KUBECTL = r'''
 case "$*" in
   "config current-context") echo kind-aib ;;
-  *"get deployment records"*) echo '["tool","records","--validation","introspection"]' ;;
+  *"get deployment records"*) echo "[\"tool\",\"records\",\"--validation\",\"${SERVING:-introspection}\"]" ;;
   "version -o json") echo '{"serverVersion": {"gitVersion": "v1.37.0"}}' ;;
   "apply -f -") cat > "$MANIFEST" ;;
   *"get job"*) echo "$CONDITIONS" ;;
   *"logs job/checks") cat "$LOG" ;;
 esac'''
 
-    def measured(self, conditions, log, validation="introspection", script=None):
+    def measured(self, conditions, log, validation="introspection", script=None, serving="introspection"):
         self.command("kubectl", self.KUBECTL)
         (self.tmp / "log").write_text(log)
         script = script or ("run.sh", "delegation", 1, validation, self.tmp / "out", 2)
-        return self.run_script(*script, CONDITIONS=conditions, LOG=str(self.tmp / "log"),
+        return self.run_script(*script, CONDITIONS=conditions, SERVING=serving, LOG=str(self.tmp / "log"),
                                MANIFEST=str(self.tmp / "manifest"), GITHUB_RUN_ID="7", GITHUB_SERVER_URL="https://ci.invalid", GITHUB_REPOSITORY="o/r")
 
     def test_a_run_becomes_one_result_file(self):
@@ -300,6 +334,18 @@ esac'''
         self.assertEqual(dict(args.component)["agentgateway"], PINS["AGENTGATEWAY_IMAGE"].partition("@")[0].rpartition(":")[2])
         self.assertEqual(self.measured("Complete", log, script=("gateway.sh", "maybe", "introspection", self.tmp / "out"))[0].returncode, 2)
 
+    def test_an_mcp_run_starts_the_tools_the_way_its_arrangement_needs_them(self):
+        for hands_on, validation in (("nothing", "none"), ("same", "introspection"), ("exchanged", "introspection")):
+            with self.subTest(hands_on=hands_on):
+                done, calls = self.measured("Complete", "{}", script=("mcp.sh", hands_on, self.tmp / "out", 2), serving=validation)
+                self.assertEqual(done.returncode, 2, done.stderr)       # as above: the stub's log is no result
+                self.assertIn(f"tools ready: records and billing, {validation}", done.stdout)
+                self.assertTrue(any("rollout status deployment/mcp-gateway" in call for call in calls))
+                args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+                self.assertEqual((args.step, args.hands_on, args.validation, args.endpoint),
+                                 ("mcp", hands_on, validation, f"http://mcp-gateway.aib.svc:3000/{hands_on}/mcp"))
+        self.assertEqual(self.measured("Complete", "{}", script=("mcp.sh", "all", self.tmp / "out"))[0].returncode, 2)
+
     def test_a_failed_run_leaves_no_result_and_shows_what_was_said(self):
         done, _ = self.measured("FailureTarget Failed", "aib: http://keycloak: refused\n")
         self.assertEqual(done.returncode, 1)
@@ -321,6 +367,7 @@ class MakefileTests(unittest.TestCase):
         self.assertIn("scripts/keycloak-up.sh 60 downscoped", self.commands("cluster", "REALM=downscoped"))
         self.assertEqual(self.commands("withdrawals", "MODE=exchange"), ["scripts/withdraw.sh exchange introspection runs"])
         self.assertEqual(self.commands("gateway", "CACHE=off"), ["scripts/gateway.sh off introspection runs"])
+        self.assertEqual(self.commands("mcp", "HANDS_ON=nothing"), ["scripts/mcp.sh nothing runs"])
 
 
 class IgnoreTests(unittest.TestCase):

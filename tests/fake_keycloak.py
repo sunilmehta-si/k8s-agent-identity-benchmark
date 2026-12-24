@@ -77,7 +77,8 @@ class FakeKeycloak(ThreadingHTTPServer):
                                       bool(delegated) and self.permission)
             session = str(uuid.uuid4())
             self.sessions[session] = token
-            return {"access_token": self.with_session(token, session)}
+            reached = [s["protocolMappers"][0]["config"]["included.client.audience"] for s in self.scopes if s["name"] in asked]
+            return {"access_token": self.with_session(token, session, list(dict.fromkeys([audience, *reached])))}
         if client["attributes"].get("standard.token.exchange.enabled") != "true":
             return self.error(400, "unauthorized_client", "Standard token exchange is not enabled for the requested client")
         subject = form["subject_token"]
@@ -99,10 +100,10 @@ class FakeKeycloak(ThreadingHTTPServer):
 
     thumbprint = None                               # set per request from the DPoP header
 
-    def with_session(self, token, session):
-        """The reference has no sessions, so the user's token is signed again with one."""
+    def with_session(self, token, session, audiences):
+        """The reference has no sessions and names one audience. Keycloak names whatever the scopes that were asked for reach."""
         from agent_identity_bench.jose import sign_jwt
-        return sign_jwt({**claims_unverified(token), "sid": session}, self.issuer.key, {"kid": self.issuer.kid})
+        return sign_jwt({**claims_unverified(token), "sid": session, "aud": audiences}, self.issuer.key, {"kid": self.issuer.kid})
 
     @staticmethod
     def error(status, code, reason):

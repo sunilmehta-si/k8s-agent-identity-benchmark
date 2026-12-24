@@ -10,17 +10,19 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import __version__, gateway, keycloak, report, results, versions, withdrawal
+from . import __version__, gateway, keycloak, mcp_checks, report, results, versions, withdrawal
 from .chain import ChainError, actors, describe
-from .checks import CHECKS, QUESTIONS, Check, Context, run_all
+from .checks import QUESTIONS, Check, Context, run_all
 from .clock import RealClock
 from .jose import TokenError, split
 from .reference import FAULTS, ReferenceSystem
-from .server import ToolServer, remote_tool
+from .mcp_server import McpToolServer
+from .server import remote_tool
 from .system import AGENTS, MODES, OTHER_TOOL, TOOL, SystemFailure
 
 
 VALIDATIONS = ("introspection", "offline")
+TRUSTING = "none"                                   # a tool behind a gateway, taking what comes through it without a token
 
 
 def seconds(text: str) -> float:
@@ -46,8 +48,7 @@ def _run(args: argparse.Namespace) -> int:
     started = system.clock.now()
     result = results.build(ctx, run_all(ctx), name="reference", components=system.components(),
                            validation=system.validation, faults=args.fault, run_url=args.run_url, started=started)
-    _finish(result, args.output)
-    return 0
+    return _finish(result, args.output)
 
 
 def _secrets(path: Path) -> dict[str, str]:
@@ -96,22 +97,14 @@ def _keycloak_withdraw(args: argparse.Namespace) -> int:
     ctx = _keycloak_context(args)
     about = _about(args, ctx)
     result = results.build_withdrawals(ctx, withdrawal.try_all(ctx, args.way), components=dict(args.component), **about)
-    if str(args.output) == "-":
-        print(results.dump(result), end="")
-    else:
-        if args.output:
-            results.save(result, args.output)
-        print(report.markdown([result]), end="")
-    return 1 if any(found["outcome"] == "error" for found in result["ways"].values()) else 0
+    return _finish(result, args.output)
 
 
 def _keycloak_run(args: argparse.Namespace) -> int:
     ctx = _keycloak_context(args)
     about = _about(args, ctx)
     result = results.build(ctx, run_all(ctx), components=dict(args.component) | {"revocation": "the user's session is deleted"}, **about)
-    _finish(result, args.output)
-    # A failed check is a finding. A run in which a check got no usable answer is not one to keep.
-    return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
+    return _finish(result, args.output)
 
 
 def _versions(args: argparse.Namespace) -> int:
@@ -125,15 +118,25 @@ def _versions(args: argparse.Namespace) -> int:
     return 0 if listed else 1
 
 
-def _keycloak_gateway(args: argparse.Namespace) -> int:
+def _behind_a_gateway(args: argparse.Namespace) -> keycloak.KeycloakSystem:
+    """No token here is bound to a key: a gateway cannot hand on a proof of one, and MCP clients make none."""
     admin = _admin(args)
-    system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/")}, _secrets(args.secrets), admin, mode="delegation",
-                                     lifetime=int(args.lifetime), sender_constrained=False, downscoped=admin.is_downscoped())
-    ctx = gateway.Behind(system, 1, args.objective, args.every, gateway=args.gateway.rstrip("/"))
-    about = {**_about(args, ctx), "tokens": "bearer"}       # the tokens the gateway hands on are bound to no key
+    return keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/")}, _secrets(args.secrets), admin, mode="delegation",
+                                   lifetime=int(args.lifetime), sender_constrained=False, downscoped=admin.is_downscoped())
+
+
+def _keycloak_mcp(args: argparse.Namespace) -> int:
+    ctx = mcp_checks.Front(_behind_a_gateway(args), 1, args.objective, args.every, url=args.endpoint, hands_on=args.hands_on)
+    about = _about(args, ctx)
+    result = results.build_mcp(ctx, mcp_checks.run_all(ctx), components=dict(args.component), **about)
+    return _finish(result, args.output)
+
+
+def _keycloak_gateway(args: argparse.Namespace) -> int:
+    ctx = gateway.Behind(_behind_a_gateway(args), 1, args.objective, args.every, gateway=args.gateway.rstrip("/"))
+    about = _about(args, ctx)
     result = results.build_gateway(ctx, gateway.run_all(ctx), cache=args.cache, components=dict(args.component), **about)
-    _finish(result, args.output, gateway.CHECKS)
-    return 1 if any(f["outcome"] == "error" for f in result["checks"].values()) else 0
+    return _finish(result, args.output)
 
 
 def _tool(args: argparse.Namespace) -> int:
@@ -143,8 +146,8 @@ def _tool(args: argparse.Namespace) -> int:
         raise results.ResultError("AIB_TOOL_SECRET is not set, and introspection needs it")
     endpoint = f"{realm}/protocol/openid-connect"
     tool = remote_tool(args.name, realm, f"{endpoint}/certs", f"{endpoint}/token/introspect" if secret else None, secret,
-                       base_url=args.base_url)
-    server = ToolServer((args.listen, args.port), tool)
+                       base_url=args.base_url, trusting=args.validation == TRUSTING)
+    server = McpToolServer((args.listen, args.port), tool)
     # As a container's first process it gets no default handling of SIGTERM, and a pod would take 30 s to go.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     print(f"{args.name} listens on {args.listen}:{server.server_address[1]}, {args.validation}", flush=True)
@@ -157,13 +160,23 @@ def _tool(args: argparse.Namespace) -> int:
     return 0
 
 
-def _finish(result: dict, output: Path | None, asked: list[Check] = CHECKS) -> None:
-    """The file if one was asked for, and a summary a person can read; with `-`, the JSON alone."""
+def _finish(result: dict, output: Path | None) -> int:
+    """The file if one was asked for, and a summary a person can read; with `-`, the JSON alone.
+
+    A failed check is a finding. A run in which something got no usable answer is not one to keep, and exits with 1.
+    """
+    kind = results.kind(result)
     if str(output) == "-":                          # a cluster Job has only its log to hand a result over in
         print(results.dump(result), end="")
-        return
-    if output:
-        results.save(result, output)
+    else:
+        if output:
+            results.save(result, output)
+        print(report.markdown([result]), end="") if kind == results.WITHDRAWALS_KIND else _summary(result, results.ASKED[kind])
+    found = result["ways"] if kind == results.WITHDRAWALS_KIND else result["checks"]
+    return 1 if any(one["outcome"] == "error" for one in found.values()) else 0
+
+
+def _summary(result: dict, asked: list[Check]) -> None:
     if result["evidence"] == "reference":
         print(results.REFERENCE_NOTE)
     for question, text in QUESTIONS.items():
@@ -185,15 +198,24 @@ def _report(args: argparse.Namespace) -> int:
 
 
 def _compare(args: argparse.Namespace) -> int:
+    """Kind by kind, for what a workflow hands over holds several side by side. Withdrawals are times and not checks."""
     before, after = ([results.load(path) for path in sorted(side.glob("*.json"))] for side in (args.before, args.after))
-    print(report.comparison(before, after), end="")
+    of = lambda side, kind: [result for result in side if results.kind(result) == kind]
+    present = [{results.kind(result) for result in side} for side in (before, after)]
+    shared = [kind for kind in results.ASKED if all(kind in kinds for kinds in present)]
+    if not shared:
+        raise results.ResultError("the two sides have no checks in common")
+    if left_out := sorted(set().union(*present) - set(shared)):
+        print(f"not compared: {', '.join(left_out)}", file=sys.stderr)
+    for kind in shared:
+        print((f"## {kind}\n\n" if len(shared) > 1 else "") + report.comparison(of(before, kind), of(after, kind)), end="" if kind == shared[-1] else "\n")
     return 0
 
 
-def _checks(_args: argparse.Namespace) -> int:
+def _checks(args: argparse.Namespace) -> int:
     for question, text in QUESTIONS.items():
         print(text)
-        for item in CHECKS:
+        for item in results.ASKED[args.of]:
             if item.question == question:
                 print(f"  {item.id:<26} {item.title}")
     return 0
@@ -253,26 +275,32 @@ def parser() -> argparse.ArgumentParser:
     setup, measure = steps.add_parser("setup", help="create the realm"), steps.add_parser("run", help="run the checks")
     withdraw = steps.add_parser("withdraw", help="withdraw a request in every way there is, and time what goes on working")
     through = steps.add_parser("gateway", help="ask a gateway that makes the exchange itself")
-    for step in (setup, measure, withdraw, through):
+    front = steps.add_parser("mcp", help="ask a gateway in front of an MCP server")
+    for step in (setup, measure, withdraw, through, front):
         step.add_argument("--url", required=True, help="Keycloak's address, the same for everything that talks to it")
         step.add_argument("--admin", default="admin", help="administrator; the password is read from AIB_ADMIN_PASSWORD")
         step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
-    for step in (setup, measure, withdraw, through):
+    for step in (setup, measure, withdraw, through, front):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
     setup.add_argument("--downscope", action="store_true", help="have the realm refuse an exchange for more than the subject token has")
     setup.set_defaults(func=_keycloak_setup)
     through.add_argument("--gateway", required=True, help="the gateway's address")
-    through.add_argument("--records", required=True, help="address of the records tool behind it, for its log")
     through.add_argument("--cache", choices=results.CACHE, required=True, help="whether the gateway was told to remember exchanged tokens")
     through.set_defaults(func=_keycloak_gateway, bearer=True)
-    add_timing_options(through)
+    front.add_argument("--endpoint", required=True, help="the address of the MCP endpoint at the gateway")
+    front.add_argument("--hands-on", choices=mcp_checks.HANDS_ON, required=True, help="what the gateway was told to give the server behind it")
+    front.set_defaults(func=_keycloak_mcp, bearer=True)
+    for step in (through, front):
+        step.add_argument("--records", required=True, help="address of the records tool behind it")
+        add_timing_options(step)
     for step in (measure, withdraw):
         add_run_options(step)
         step.add_argument("--records", required=True, help="address of the records tool")
         step.add_argument("--billing", required=True, help="address of the billing tool")
         step.add_argument("--bearer", action="store_true", help="ask for plain bearer tokens, not ones bound to the agent's key")
-    for step in (measure, withdraw, through):
-        step.add_argument("--validation", choices=VALIDATIONS, required=True, help="how the tools were started")
+    for step in (measure, withdraw, through, front):
+        step.add_argument("--validation", choices=(*VALIDATIONS, TRUSTING) if step is front else VALIDATIONS, required=True,
+                          help="how the tools were started")
         step.add_argument("--name", default="keycloak")
         step.add_argument("--component", type=component, action="append", required=True, metavar="NAME=RELEASE",
                           help="what ran, for the result; may be repeated")
@@ -285,8 +313,9 @@ def parser() -> argparse.ArgumentParser:
     tool.add_argument("name", choices=(TOOL, OTHER_TOOL))
     tool.add_argument("--url", required=True, help="Keycloak's address")
     tool.add_argument("--base-url", required=True, help="the tool's own address as callers use it: proofs name it")
-    tool.add_argument("--validation", choices=VALIDATIONS, default="introspection",
-                      help="ask the issuer about each token, or trust its signature and expiry (default: %(default)s)")
+    tool.add_argument("--validation", choices=(*VALIDATIONS, TRUSTING), default="introspection",
+                      help="ask the issuer about each token, trust its signature and expiry, or take MCP calls without one "
+                           "(default: %(default)s)")
     tool.add_argument("--listen", default="127.0.0.1")
     tool.add_argument("--port", type=int, default=8080)
     tool.set_defaults(func=_tool)
@@ -301,7 +330,9 @@ def parser() -> argparse.ArgumentParser:
     compare.add_argument("after", type=Path)
     compare.set_defaults(func=_compare)
 
-    commands.add_parser("checks", help="list the five questions and their checks").set_defaults(func=_checks)
+    listed = commands.add_parser("checks", help="list the five questions and their checks")
+    listed.add_argument("--of", choices=results.ASKED, default=results.CHECKS_KIND, help="which set of them (default: %(default)s)")
+    listed.set_defaults(func=_checks)
     commands.add_parser("faults", help="list what the reference can be made to get wrong").set_defaults(func=_faults)
     commands.add_parser("withdrawals", help="list the ways a request can be withdrawn").set_defaults(func=_withdrawals)
     inspect = commands.add_parser("inspect", help="show whom a token names as user and agents, without verifying it")

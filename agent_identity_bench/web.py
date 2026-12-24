@@ -50,8 +50,9 @@ class Browser:
                                                  urllib.request.HTTPCookieProcessor(CookieJar())).open
         self._timeout = timeout
 
-    def request(self, method: str, url: str, *, form: dict[str, str] | None = None, body: object = None,
-                headers: dict[str, str] | None = None) -> Response:
+    def open(self, method: str, url: str, *, form: dict[str, str] | None = None, body: object = None,
+             headers: dict[str, str] | None = None) -> http.client.HTTPResponse:
+        """The answer with its body still to be read, for one that has no end. Whoever asked closes it."""
         if not url.startswith(("http://", "https://")):
             raise SystemFailure("refusing to open an address that is not http(s)")
         headers = {"User-Agent": "aib", **(headers or {})}
@@ -62,13 +63,17 @@ class Browser:
             data = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
         request = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            return self._open(request, timeout=self._timeout)
+        except urllib.error.HTTPError as error:             # 3xx, 4xx and 5xx are answers like any other here
+            return error
+        except (OSError, http.client.HTTPException) as exc:
+            raise SystemFailure(f"{url.split('?', 1)[0]}: {exc}") from exc
+
+    def request(self, method: str, url: str, **options) -> Response:
         where = url.split("?", 1)[0]
         try:
-            try:
-                answer = self._open(request, timeout=self._timeout)
-            except urllib.error.HTTPError as error:         # 3xx, 4xx and 5xx are answers like any other here
-                answer = error
-            with answer:
+            with self.open(method, url, **options) as answer:
                 content = answer.read(LIMIT + 1)
                 if len(content) > LIMIT:
                     raise SystemFailure(f"{where}: answered with more than {LIMIT} bytes")

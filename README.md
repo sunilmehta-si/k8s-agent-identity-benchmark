@@ -5,9 +5,9 @@ and through which agents?** This project asks that of the software that is suppo
 a kind cluster), with eighteen checks that each pass or fail, and times what stops a
 request that was taken back. The agents are scripts: no LLM, no paid API, no GPU.
 
-> **Keycloak 26.8.4 is measured, and agentgateway v1.8.1 in front of it.** SPIRE runs beside them and is not under
-> test. The tables in [examples/reference](examples/reference/README.md) come from a small reference issuer that shows
-> each check can both pass and fail, and say nothing about any product.
+> **Keycloak 26.8.4 is measured, and agentgateway v1.8.1 with it, also in front of an MCP server.** SPIRE runs
+> beside them and is not under test. The tables in [examples/reference](examples/reference/README.md) come from a
+> small reference issuer that shows each check can both pass and fail, and say nothing about any product.
 
 ## The five questions
 
@@ -116,6 +116,37 @@ Eight questions, three repeats with the gateway's cache on, as it is by default,
 
 The [report](results/agentgateway-1.8.1/gateway.md) has every answer.
 
+## What an MCP server learns behind it
+
+MCP clients send a token with every call, and a gateway can check it for the server. What the server then gets is a choice.
+Thirteen questions, three repeats for each, with an MCP server of the 2026-07-28 revision that asks Keycloak about every
+token it is given:
+
+| Check | Hands on nothing | Hands on the same token | Hands on an exchanged token |
+|---|---|---|---|
+| `names-kept` | fail | pass | pass |
+| `call-traceable` | fail | pass | pass |
+| `token-kept-back` | pass | fail | pass |
+| `stolen-token` | fail | fail | fail |
+| `withdrawal-stops-calls` | fail | fail | fail |
+| `withdrawal-ends-stream` | fail | fail | fail |
+| `expiry-stops-calls` | fail | pass | pass |
+
+- **By default the server learns nothing.** agentgateway checks the token and keeps it, so the server sees a call from nobody
+  and its log leads nowhere. The gateway did hold the caller to the scope, with a rule written for it.
+- **Then an expired token works for another minute.** It was refused 61.1 to 62 seconds after it expired. The JWT library
+  allows 60 seconds for clocks that disagree, and there is no setting for it. Where a token is handed on, an expired one is
+  refused at once.
+- **Then nothing ends a stream.** One that was open when the user signed out still delivered when the token had expired, and
+  the source has nothing that would stop it. Where the server had a token to ask about, the stream ended with the token.
+- **An exchanged token is the best of the three**, and still not enough: calls went on for 45 to 45.3 seconds after the
+  sign-out, because of the cache above, and whoever copies what the agent sent can use it.
+- **A sign-out is no quicker with the same token**, 60 to 60.5 seconds. That is [Keycloak's doing](#what-keycloak-2684-does): a
+  delegated token outlives it.
+
+The [report](results/agentgateway-1.8.1/mcp.md) has every answer, and [docs/facts.md](docs/facts.md#in-front-of-an-mcp-server)
+where in the source each comes from.
+
 ## Run it on a cluster
 
 The [cluster workflow](.github/workflows/cluster.yml) runs every mode, with tools that ask Keycloak about each token
@@ -134,7 +165,8 @@ The scripts act on the kubectl context `kind-aib` and refuse any other. Images a
 - **agentgateway** with more than one agent, or with anything in front of it that asks who is calling.
 - **SPIRE** gives the planner's pod an identity, and it is shown. The agents still sign in to Keycloak with a client
   secret.
-- Agents that call each other across trust domains, and tools behind MCP.
+- Agents that call each other across trust domains.
+- MCP before 2026-07-28, which had sessions, and MCP servers other than the one here.
 
 [docs/methodology.md](docs/methodology.md#what-is-not-covered) has the rest.
 

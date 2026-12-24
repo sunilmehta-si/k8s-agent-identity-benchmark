@@ -23,7 +23,7 @@ for name in ("records", "billing", "planner"):
     (private / name).write_text(found[name])
 (private / "admin-password").write_text(secrets.token_urlsafe(24))
 PY
-kubectl -n "$NS" delete deployment keycloak records billing gateway --ignore-not-found --wait=true >/dev/null
+kubectl -n "$NS" delete deployment keycloak records billing gateway mcp-gateway --ignore-not-found --wait=true >/dev/null
 kubectl -n "$NS" create secret generic aib --from-file="$private" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 render keycloak.yaml | kubectl apply -f - >/dev/null

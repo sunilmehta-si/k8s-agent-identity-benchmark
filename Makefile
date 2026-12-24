@@ -7,8 +7,10 @@ VALIDATION ?= introspection
 # REALM: empty for a realm as Keycloak sets it up, or downscoped. CACHE: whether the gateway remembers tokens, on or off.
 REALM ?=
 CACHE ?= on
+# HANDS_ON: what the gateway gives the MCP server behind it.
+HANDS_ON ?= same
 
-.PHONY: test reference cluster withdrawals gateway versions clean
+.PHONY: test reference cluster withdrawals gateway mcp versions clean
 
 test:  ## run the unit tests
 	$(PY) -W error::SyntaxWarning -m unittest discover -s tests -t .
@@ -27,6 +29,9 @@ withdrawals:  ## on the cluster `make cluster` left: withdraw a request in every
 
 gateway:  ## on the same cluster: ask agentgateway the same questions, CACHE=on or CACHE=off
 	scripts/gateway.sh $(CACHE) $(VALIDATION) runs
+
+mcp:  ## on the same cluster: ask agentgateway in front of an MCP server, HANDS_ON=nothing, same or exchanged
+	scripts/mcp.sh $(HANDS_ON) runs
 
 versions:  ## which pins in deploy/versions.env have a newer release upstream, and from when it can be taken
 	$(PY) -m agent_identity_bench versions

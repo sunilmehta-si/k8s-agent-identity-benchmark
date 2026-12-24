@@ -1,10 +1,10 @@
 # Agent identity through a chain of agents
 
-18 runs, 3 per column. Tokens live 60 s; a withdrawn request should stop working within 5 s, measured every 1 s.
+18 runs, 3 per column. Tokens live 60 s; a withdrawn request should stop working within 5 s, measured every 1 s. In every column: keycloak, 2 agents.
 
 ## Does the tool still know who asked, and through which agents?
 
-| Check | keycloak, passthrough, 2 agents | keycloak, passthrough, 2 agents, offline | keycloak, exchange, 2 agents | keycloak, exchange, 2 agents, offline | keycloak, delegation, 2 agents | keycloak, delegation, 2 agents, offline |
+| Check | passthrough | passthrough, offline | exchange | exchange, offline | delegation | delegation, offline |
 |---|---|---|---|---|---|---|
 | The tool sees the user as the subject | pass | pass | pass | pass | unsupported | unsupported |
 | The tool sees which agent is calling | **fail** | **fail** | **fail** | **fail** | unsupported | unsupported |
@@ -12,7 +12,7 @@
 
 ## Can an agent do more than it was given?
 
-| Check | keycloak, passthrough, 2 agents | keycloak, passthrough, 2 agents, offline | keycloak, exchange, 2 agents | keycloak, exchange, 2 agents, offline | keycloak, delegation, 2 agents | keycloak, delegation, 2 agents, offline |
+| Check | passthrough | passthrough, offline | exchange | exchange, offline | delegation | delegation, offline |
 |---|---|---|---|---|---|---|
 | An agent allowed to read cannot write | **fail** | **fail** | pass | pass | unsupported | unsupported |
 | An agent cannot obtain a scope it was not given | skipped | skipped | **fail** | **fail** | unsupported | unsupported |
@@ -21,7 +21,7 @@
 
 ## Does a stolen, replayed or spliced token work?
 
-| Check | keycloak, passthrough, 2 agents | keycloak, passthrough, 2 agents, offline | keycloak, exchange, 2 agents | keycloak, exchange, 2 agents, offline | keycloak, delegation, 2 agents | keycloak, delegation, 2 agents, offline |
+| Check | passthrough | passthrough, offline | exchange | exchange, offline | delegation | delegation, offline |
 |---|---|---|---|---|---|---|
 | A stolen tool token does not work for another workload | **fail** | **fail** | pass | pass | unsupported | unsupported |
 | A captured request does not work a second time | **fail** | **fail** | pass | pass | unsupported | unsupported |
@@ -31,7 +31,7 @@
 
 ## How long until a withdrawn request stops working?
 
-| Check | keycloak, passthrough, 2 agents | keycloak, passthrough, 2 agents, offline | keycloak, exchange, 2 agents | keycloak, exchange, 2 agents, offline | keycloak, delegation, 2 agents | keycloak, delegation, 2 agents, offline |
+| Check | passthrough | passthrough, offline | exchange | exchange, offline | delegation | delegation, offline |
 |---|---|---|---|---|---|---|
 | After the user withdraws, no new token is issued | skipped | skipped | pass (0 s, 0–0.1) | pass (0 s, 0–0.1) | unsupported | unsupported |
 | After the user withdraws, the token the agent already has stops working | pass (0 s, 0–0.1) | **fail (59.4 s, 59.1–60.2)** | pass (0.1 s, 0–0.1) | **fail (59.8 s, 59.7–60.1)** | unsupported | unsupported |
@@ -39,7 +39,7 @@
 
 ## Can the logs show who did what?
 
-| Check | keycloak, passthrough, 2 agents | keycloak, passthrough, 2 agents, offline | keycloak, exchange, 2 agents | keycloak, exchange, 2 agents, offline | keycloak, delegation, 2 agents | keycloak, delegation, 2 agents, offline |
+| Check | passthrough | passthrough, offline | exchange | exchange, offline | delegation | delegation, offline |
 |---|---|---|---|---|---|---|
 | The logs alone lead from the call back to the user, through every agent | **fail** | **fail** | **fail** | **fail** | unsupported | unsupported |
 | A refused attempt is on record, with who made it | pass | pass | pass | pass | unsupported | unsupported |
@@ -47,7 +47,7 @@
 
 ## Why a check did not pass
 
-### keycloak, passthrough, 2 agents
+### passthrough
 
 - `caller-named` fail: the current actor is not given; researcher called
 - `chain-complete` fail: the token says alice; it was alice via planner, researcher
@@ -56,7 +56,7 @@
 - `replayed-request` fail: the same request was sent again: accepted
 - `call-traced` fail: the logs say alice; it was alice via planner, researcher
 
-### keycloak, passthrough, 2 agents, offline
+### passthrough, offline
 
 - `caller-named` fail: the current actor is not given; researcher called
 - `chain-complete` fail: the token says alice; it was alice via planner, researcher
@@ -68,7 +68,7 @@
 - `revocation-stops-calls` fail: the token already issued stopped working after 59.1 s (expired); the objective is 5 s
 - `call-traced` fail: the logs say alice; it was alice via planner, researcher
 
-### keycloak, exchange, 2 agents
+### exchange
 
 - `caller-named` fail: the current actor is not given; researcher called
 - `chain-complete` fail: the token says alice; it was alice via planner, researcher
@@ -77,7 +77,7 @@
 - `call-traced` fail: the issuer did not record which token this one came from; it was alice via planner, researcher
 - `requests-told-apart` fail: the calls differ, but the logs do not lead back to the sign-ins
 
-### keycloak, exchange, 2 agents, offline
+### exchange, offline
 
 - `caller-named` fail: the current actor is not given; researcher called
 - `chain-complete` fail: the token says alice; it was alice via planner, researcher
@@ -89,7 +89,7 @@
 - `call-traced` fail: the issuer did not record which token this one came from; it was alice via planner, researcher
 - `requests-told-apart` fail: the calls differ, but the logs do not lead back to the sign-ins
 
-### keycloak, delegation, 2 agents
+### delegation
 
 - `user-kept` unsupported: researcher exchanges its token for one records accepts: invalid\_request: Invalid may\_act claim in the subject\_token
 - `caller-named` unsupported: researcher exchanges its token for one records accepts: invalid\_request: Invalid may\_act claim in the subject\_token
@@ -110,7 +110,7 @@
 - `refusals-logged` unsupported: researcher exchanges its token for one records accepts: invalid\_request: Invalid may\_act claim in the subject\_token
 - `requests-told-apart` unsupported: researcher exchanges its token for one records accepts: invalid\_request: Invalid may\_act claim in the subject\_token
 
-### keycloak, delegation, 2 agents, offline
+### delegation, offline
 
 - `user-kept` unsupported: researcher exchanges its token for one records accepts: invalid\_request: Invalid may\_act claim in the subject\_token
 - `caller-named` unsupported: researcher exchanges its token for one records accepts: invalid\_request: Invalid may\_act claim in the subject\_token
@@ -133,15 +133,15 @@
 
 ## What ran
 
-- keycloak, passthrough, 2 agents: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
+- passthrough: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897
-- keycloak, passthrough, 2 agents, offline: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
+- passthrough, offline: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897
-- keycloak, exchange, 2 agents: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
+- exchange: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897
-- keycloak, exchange, 2 agents, offline: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
+- exchange, offline: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897
-- keycloak, delegation, 2 agents: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
+- delegation: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897
-- keycloak, delegation, 2 agents, offline: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
+- delegation, offline: keycloak: 26.8.4; kubernetes: v1.37.0; revocation: the user's session is deleted
   - https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/50993973897

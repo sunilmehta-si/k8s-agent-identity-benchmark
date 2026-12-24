@@ -36,6 +36,20 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(self.tool.log, [{"at": 1000, "tool": "records", "action": "read", "token_id": "t1", "subject": "alice",
                                           "actors": ["researcher", "planner"], "client": "researcher", "status": 200, "reason": "accepted"}])
 
+    def test_a_tool_that_trusts_what_is_in_front_of_it_takes_a_call_from_nobody_and_logs_nobody(self):
+        tool = self.make(trusting=True)
+        self.assertTrue(tool.call("write", "").accepted)
+        self.assertEqual((tool.log[0]["subject"], tool.log[0]["actors"], tool.log[0]["token_id"]), (None, [], None))
+        self.refused(401, "not a signed JWT", "rubbish", tool=tool)     # a token that does come is still read
+        self.refused(401, "not a signed JWT", "")                      # and without the option nothing gets in
+
+    def test_whether_a_token_still_stands_is_asked_without_a_trace_in_the_log(self):
+        token = self.token(scope=None)
+        self.assertTrue(self.tool.stands(token))
+        self.revoked.add(token)
+        self.assertFalse(self.tool.stands(token))
+        self.assertEqual(self.tool.log, [])
+
     def test_what_the_token_does_not_allow_is_refused(self):
         self.refused(403, "needs records.write, has records.read", self.token(), action="write")
         self.refused(403, "has nothing", self.token(scope=None))
