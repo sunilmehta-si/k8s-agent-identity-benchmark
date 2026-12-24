@@ -101,6 +101,9 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(system.names[claims["sub"]], "alice")
         self.assertEqual(self.bench.fake.sign_in_fields, [["password", "username"]])
 
+    def test_the_users_token_is_also_for_the_tool_its_scope_reaches(self):
+        self.assertEqual(claims_unverified(self.bench.system.login("alice", "planner", ["records.read"], True))["aud"], ["planner", "records"])
+
     def test_without_the_permission_the_login_succeeds_and_nothing_may_act(self):
         self.bench.fake.permission = False
         self.assertNotIn("may_act", claims_unverified(self.bench.system.login("alice", "planner", ["records.read"], True)))
