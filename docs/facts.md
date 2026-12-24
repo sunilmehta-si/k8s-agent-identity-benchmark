@@ -211,3 +211,12 @@ And [the runs of 23 December](../results/README.md), after the source had been r
 - Overlooked in the first design of the checks: when an actor token does not belong to the agent named in the user's
   token, the caller of the gateway gets a 500 and not a 400. The first run could not tell that from an outage. The check
   now reads Keycloak's log to see that it was a refusal.
+
+And [the runs of 24 December](../results/README.md), with an MCP server behind agentgateway:
+
+- As expected, all of what the source says above: no token for the server unless one is put back, 60 seconds of leeway and
+  the second it takes to notice, a denied tool reported as unknown, and a header that differs from the body refused.
+- As expected from Keycloak, a stream whose server asks about the token ends when the token expires and not at the sign-out.
+- Overlooked in the first design: the user's token names the tools its scope reaches and not only the agent. The first run
+  tried it as a token for someone else, saw it accepted and called that a failure of the gateway. It was a failure of the
+  question.
