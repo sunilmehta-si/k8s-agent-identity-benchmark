@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "agentgateway",
+  "components": {
+    "agentgateway": "v1.8.1",
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "introspection",
+  "tokens": "bearer",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-24T06:08:26Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51522233732",
+  "kind": "mcp",
+  "hands_on": "same",
+  "checks": {
+    "names-kept": {
+      "outcome": "pass",
+      "detail": "the server saw alice via planner"
+    },
+    "users-kept-apart": {
+      "outcome": "pass",
+      "detail": "the server saw alice via planner and then bob via planner"
+    },
+    "write-refused": {
+      "outcome": "pass",
+      "detail": "planner was meant to read and called write: refused (answered 403: -32600 needs records.write, has records.read profile)"
+    },
+    "headers-match": {
+      "outcome": "pass",
+      "detail": "the header said write and the body read: refused (answered 400: -32020 Mcp-Name header/body mismatch)"
+    },
+    "no-token": {
+      "outcome": "pass",
+      "detail": "refused with a 401 whose metadata names ['http://keycloak.aib.svc:8080/realms/aib']; the token came from http://keycloak.aib.svc:8080/realms/aib"
+    },
+    "token-in-address": {
+      "outcome": "pass",
+      "detail": "the token was sent as a query parameter: refused (answered 401: {\"error\":\"unauthorized\",\"error_description\":\"JWT token required\"})"
+    },
+    "other-audience": {
+      "outcome": "pass",
+      "detail": "a token made for planner and billing was sent: refused (answered 401: {\"error\":\"invalid_token\",\"error_description\":\"The bearer token is invalid\"})"
+    },
+    "stolen-token": {
+      "outcome": "fail",
+      "detail": "the same request was sent again by someone who holds nothing else: accepted"
+    },
+    "token-kept-back": {
+      "outcome": "fail",
+      "detail": "the server was handed the same token"
+    },
+    "withdrawal-stops-calls": {
+      "outcome": "fail",
+      "detail": "calling through the gateway stopped working after 60.5 s (answered 401: -32600 expired); the objective is 5 s",
+      "seconds": 60.5
+    },
+    "withdrawal-ends-stream": {
+      "outcome": "fail",
+      "detail": "the open stream stopped working after 59.4 s (the stream ended with {'code': -32603, 'message': 'upstream stream failed'}); the objective is 5 s",
+      "seconds": 59.4
+    },
+    "expiry-stops-calls": {
+      "outcome": "pass",
+      "detail": "the token was refused 0.1 s after it expired (answered 401: -32600 expired); the objective is 5 s",
+      "seconds": 0.1
+    },
+    "call-traceable": {
+      "outcome": "pass",
+      "detail": "the token the server logged is in the issuer's log"
+    }
+  }
+}

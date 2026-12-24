@@ -10,6 +10,7 @@ First stage, with Keycloak 26.8.4 measured, and agentgateway v1.8.1 in front of 
 - Results for Keycloak 26.8.4: every mode, with one agent and with two, three repeats on clusters of their own.
 - Results for nine ways to withdraw a request at Keycloak, three repeats in `exchange` and in `delegation`.
 - Results for Keycloak with its downscoping policy on, and for agentgateway v1.8.1 with its cache on and off.
+- Results for agentgateway v1.8.1 in front of an MCP server, for each of the three things it can hand on.
 - Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
   three modes (`passthrough`, `exchange`, `delegation`).
 - An in-process reference issuer with nineteen faults, which shows that every check can pass and can fail.
