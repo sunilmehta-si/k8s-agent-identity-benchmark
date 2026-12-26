@@ -108,7 +108,8 @@ Read on 26 December 2026, at the same release, with SPIRE 1.16.0 and the Kuberne
   ([ClientIdAndSecretAuthenticator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/client/ClientIdAndSecretAuthenticator.java)).
   The same code with a 400 says that the client may not do what it asked for. The first run on a cluster showed this; the
   checks had taken a wrong secret for a mistake in the set-up.
-- Kubernetes issues no token for less than 10 minutes, and the kubelet replaces one when 80 % of its life is over
+- Kubernetes issues no token for less than 10 minutes, projects one for an hour unless told otherwise
+  ([Kubernetes](https://kubernetes.io/docs/concepts/storage/projected-volumes/)), and the kubelet replaces one when 80 % of its life is over
   ([Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/)).
 
 What the runs should therefore show, written down before the first of them:
@@ -269,3 +270,11 @@ And [the runs of 24 December](../results/README.md), with an MCP server behind a
 - Overlooked in the first design: the user's token names the tools its scope reaches and not only the agent. The first run
   tried it as a token for someone else, saw it accepted and called that a failure of the gateway. It was a failure of the
   question.
+
+And [the runs of 26 December](../results/README.md), with agents that sign in as workloads:
+
+- As expected, the whole table: what ends by itself, who is refused, that a copy works, that a deleted pod's credential works
+  until it expires, and what Keycloak's log keeps. None of the eighteen checks came out differently.
+- As expected, the limit of 300 seconds for a JWT-SVID, met with one that SPIRE still handed out.
+- Not as expected, two answers of Keycloak's: the code for a wrong secret, above, and that a workload which names another client
+  is told so. The stand-in in the tests had a vaguer refusal for both.
