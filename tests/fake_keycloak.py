@@ -8,7 +8,7 @@ import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from agent_identity_bench import keycloak
+from agent_identity_bench import credentials, keycloak
 from agent_identity_bench.clock import SimulatedClock
 from agent_identity_bench.jose import claims_unverified
 from agent_identity_bench.reference import Issuer
@@ -41,7 +41,7 @@ class FakeIssuer(Issuer):
 class FakeKeycloak(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, clock=None, single_hop=True, link_events=False, own_session=False, faults=()):
+    def __init__(self, clock=None, single_hop=True, link_events=False, own_session=False, faults=(), overlooks=(), also=()):
         self.clock = clock or SimulatedClock()
         self.single_hop, self.link_events, self.own_session = single_hop, link_events, own_session
         self.created = []                           # (path, body) of every admin POST, in order
@@ -49,6 +49,11 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.clients, self.users, self.codes, self.sessions = {}, {}, {}, {}
         self.permission, self.scopes, self.profiles, self.policies = False, [], [], []
         self.sign_in_fields = []
+        self.providers = {}                         # alias -> what the realm was told of a platform it trusts
+        self.platform = None                        # the stand-in for that platform, once a test has one
+        self.sign_ins = []                          # the events of agents that got a token for themselves, or were refused one
+        self.used = set()
+        self.overlooks, self.also = set(overlooks), set(also)       # rules of Keycloak's left out, and rules it does not have
         super().__init__(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
         self.issuer = FakeIssuer(key("issuer"), self.clock, 60, frozenset(faults), url=f"{self.url}/realms/aib",
@@ -60,11 +65,15 @@ class FakeKeycloak(ThreadingHTTPServer):
         kind = form["grant_type"]
         if kind == "password":
             return {"access_token": "admin", "expires_in": 60}
-        client = self.clients.get(form["client_id"])
-        if client is None or client["secret"] != form.get("client_secret"):
-            return self.error(401, "invalid_client", "Invalid client or Invalid client credentials")
-        if form["client_id"] in self.issuer.disabled:
-            return self.error(401, "invalid_client", "Invalid client or Invalid client credentials")
+        details = {}
+        refusal = self.not_let_in(form, details)
+        if kind == "client_credentials":
+            self.sign_ins.append({"time": int(self.clock.now() * 1000), "type": "CLIENT_LOGIN_ERROR" if refusal else "CLIENT_LOGIN",
+                                  "clientId": form["client_id"], "details": {} if "sign-in-log" in self.overlooks else details,
+                                  **({"error": "invalid_client"} if refusal else {})})
+        if refusal:
+            return self.error(400 if refusal in details.values() else 401, "invalid_client", refusal)
+        client = self.clients[form["client_id"]]
         if kind == "client_credentials":
             return {"access_token": self.issuer.own_token(form["client_id"])}
         if kind == "authorization_code":
@@ -97,6 +106,43 @@ class FakeKeycloak(ThreadingHTTPServer):
         if self.own_session and "act" in claims_unverified(token):
             self.issuer.detach(token)               # "always create a transient session for delegation"
         return {"access_token": token}
+
+    def not_let_in(self, form, details):
+        """Why this client is not who it says, or None: the rules of AbstractJWTClientValidator, in its order."""
+        unknown, client = "Invalid client or Invalid client credentials", self.clients.get(form["client_id"])
+        if client is None or form["client_id"] in self.issuer.disabled:
+            return unknown
+        if "client_assertion" not in form:
+            details["client_auth_method"] = "client-secret"
+            return None if client.get("secret") and client["secret"] == form.get("client_secret") else unknown
+        credential = form["client_assertion"]
+        claims, now = claims_unverified(credential), self.clock.now()
+        details |= {"client_assertion_sub": claims["sub"], "client_assertion_issuer": claims["iss"], "client_auth_method": "federated-jwt"}
+        if "jti" in claims:
+            details["client_assertion_id"] = claims["jti"]
+        found = [c for c in self.clients.values() if c["attributes"].get("jwt.credential.sub") == claims["sub"]]
+        provider = self.providers.get(found[0]["attributes"]["jwt.credential.issuer"]) if found else None
+        if not provider or not provider["enabled"] or form["client_assertion_type"] != credentials.ASSERTION[provider["providerId"]]:
+            return unknown
+        if found[0]["clientId"] != form["client_id"] and "client" not in self.overlooks:
+            return unknown                          # its own words for this are lost: the next authenticator is asked, and knows nobody
+        if not self.platform.verified(credential) and "signature" not in self.overlooks:
+            return unknown
+        reason = None
+        if claims["aud"] != [self.issuer.url] and "audience" not in self.overlooks:
+            reason = "Invalid token audience"
+        elif now >= claims["exp"]:
+            reason = "Token is not active"
+        elif now > claims["iat"] + {"kubernetes": 3600, "spiffe": 300}[provider["providerId"]] and "age" not in self.overlooks:
+            reason = "Token was issued too far in the past to be used now"
+        elif "ask-the-platform" in self.also and self.platform.vouches(credential) is False:
+            reason = "Token is not active"
+        elif "once" in self.also and credential in self.used:
+            reason = "Token reuse detected"
+        self.used.add(credential)
+        if reason:
+            details["authentication_error_detail"] = reason
+        return reason
 
     thumbprint = None                               # set per request from the DPoP header
 
@@ -171,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(200, {"active": self.server.issuer.active(form["token"])})
 
     def on_revoke(self, _query, form):
-        if self.server.clients[form["client_id"]]["secret"] != form["client_secret"]:
+        if self.server.not_let_in(form, {}):
             return self.answer(401, {"error": "invalid_client"})
         if claims_unverified(form["token"])["azp"] != form["client_id"]:
             return self.answer(400, {"error": "invalid_request", "error_description": "Unmatching clients"})
@@ -249,15 +295,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(204)
         if self.command == "PUT":
             document, (kind, wanted) = json.loads(body), path.split("/")[2:4]
+            if kind == "identity-provider":
+                alias = path.rpartition("/")[2]
+                assert document["config"] == server.providers[alias]["config"], "sent back whole"
+                server.providers[alias] = document
+                return self.answer(204)
             assert document["id"] == wanted, "sent back whole"
+            if "secret" in document:
+                server.clients[document["clientId"]]["secret"] = document["secret"]
             who = document["clientId"] if kind == "clients" else wanted
             (server.issuer.disabled.discard if document["enabled"] else server.issuer.disabled.add)(who)
             return self.answer(204)
+        if self.command == "POST" and path.endswith("/client-secret"):
+            next(c for n, c in server.clients.items() if identifier(n) == path.split("/")[3])["secret"] = "another"
+            return self.answer(200, {"type": "secret", "value": "another"})
         if self.command == "POST":
             document = json.loads(body)
             server.created.append((path, document))
             if path == "":
                 server.issuer.lifetime = document["accessTokenLifespan"]
+            elif path.endswith("/identity-provider/instances"):
+                server.providers[document["alias"]] = document
             elif path.endswith("/clients"):
                 server.clients[document["clientId"]] = {"attributes": {}, **document}
             elif path.endswith("/client-scopes"):
@@ -287,8 +345,10 @@ class Handler(BaseHTTPRequestHandler):
             wanted = path.split("/")[3]
             name = next(n for n in server.clients if identifier(n) == wanted)
             return self.answer(200, {"id": identifier(f"service-account-{name}")})
+        if "/identity-provider/instances/" in path:
+            return self.answer(200, server.providers[path.rpartition("/")[2]])
         if path.endswith("/events"):
-            return self.answer(200, server.events())
+            return self.answer(200, server.sign_ins[::-1] if query["type"].startswith("CLIENT_LOGIN") else server.events())
         return self.answer(404, {"error": "HTTP 404 Not Found"})
 
     def log_message(self, *_args):
