@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from agent_identity_bench import keycloak, mcp, mcp_checks, results, withdrawal
+from agent_identity_bench import credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
@@ -19,8 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPLOY, SCRIPTS = ROOT / "deploy", ROOT / "scripts"
 MANIFESTS = sorted(DEPLOY.glob("*.yaml"))
 PINS = read_pins()
-FILLED = {**PINS, "VALIDATION": "introspection", "GATEWAY_CACHE_ENTRIES": "8192", "JOB": "checks", "ARGS": '["versions"]'}
-IMAGES = {PINS[f"{name}_IMAGE"] for name in ("KEYCLOAK", "AGENTGATEWAY", "SPIRE_SERVER", "SPIRE_AGENT")} | {"aib:dev"}
+FILLED = {**PINS, "VALIDATION": "introspection", "GATEWAY_CACHE_ENTRIES": "8192", "JOB": "checks", "ARGS": '["versions"]',
+          "ACCOUNT": "default", "AUTOMOUNT": "false", "AGENT": "planner", "TOKEN_SECONDS": "600"}
+IMAGES = {PINS[f"{name}_IMAGE"] for name in ("KEYCLOAK", "AGENTGATEWAY", "SPIRE_SERVER", "SPIRE_AGENT", "SPIRE_KEYS")} | {"aib:dev"}
 
 
 def documents(path):
@@ -50,8 +51,16 @@ class PinTests(unittest.TestCase):
                 if container["image"] == "aib:dev":
                     self.assertEqual(container["imagePullPolicy"], "Never", where)
 
-    def test_the_dockerfile_falls_back_to_the_pinned_base(self):
-        self.assertIn(f"ARG PYTHON_IMAGE={PINS['PYTHON_IMAGE']}\n", (ROOT / "Dockerfile").read_text())
+    def test_the_dockerfile_falls_back_to_the_pinned_images_and_is_given_them(self):
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        for name in ("PYTHON_IMAGE", "SPIRE_AGENT_IMAGE"):
+            self.assertIn(f"ARG {name}={PINS[name]}\n", dockerfile)
+            for path in (SCRIPTS / "cluster-up.sh", ROOT / ".github/workflows/ci.yml"):
+                self.assertIn(f'--build-arg "{name}=${{{name}}}"', path.read_text(), path.name)
+        self.assertEqual(re.findall(r"^FROM (.*)$", dockerfile, re.M), ["${SPIRE_AGENT_IMAGE} AS spire", "${PYTHON_IMAGE}"])
+
+    def test_spire_moves_as_one(self):
+        self.assertEqual(len({PINS[f"SPIRE_{part}_IMAGE"].partition("@")[0].rpartition(":")[2] for part in ("SERVER", "AGENT", "KEYS")}), 1)
 
     def test_the_image_installs_nothing_but_locked_setuptools(self):
         lines = [line for line in (ROOT / "requirements-client.txt").read_text().splitlines() if not line.startswith("#")]
@@ -70,13 +79,14 @@ class ManifestTests(unittest.TestCase):
             self.assertTrue(pod["securityContext"]["runAsNonRoot"], where)
             self.assertGreater(pod["securityContext"]["runAsUser"], 0, where)
             self.assertNotIn("hostNetwork", pod, where)
-            if where != "spire-server.yaml/spire-server":
+            # SPIRE's server asks the API about its agents' tokens. Keycloak reads the keys such tokens are signed with.
+            if where not in ("spire-server.yaml/spire-server", "keycloak.yaml/keycloak"):
                 self.assertIs(pod["automountServiceAccountToken"], False, where)
             for container in pod["containers"]:
                 self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]}, where)
                 self.assertIs(container["securityContext"]["allowPrivilegeEscalation"], False, where)
                 self.assertIn("memory", container["resources"]["limits"], where)
-        self.assertEqual(len(seen), 9, seen)
+        self.assertEqual(len(seen), 10, seen)
 
     def test_no_secret_is_written_in_a_manifest(self):
         for path in MANIFESTS:
@@ -88,7 +98,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_keycloak_runs_with_what_delegation_needs(self):
         container = one("keycloak.yaml", "Deployment", "keycloak")["spec"]["template"]["spec"]["containers"][0]
-        self.assertIn("--features=token-exchange-delegation,parameterized-scopes", container["args"])
+        self.assertIn("--features=token-exchange-delegation,parameterized-scopes,spiffe", container["args"])
         env = {v["name"]: v.get("value") for v in container["env"]}
         self.assertEqual(env["KC_HOSTNAME"], "http://keycloak.aib.svc:8080")     # the issuer in every token
 
@@ -166,6 +176,31 @@ class McpGatewayTests(unittest.TestCase):
         self.assertEqual({name for name, route in self.ROUTES.items() if "mcpAuthorization" in route["policies"]}, {"nothing"})
 
 
+class AgentTests(unittest.TestCase):
+    POD = one("agent.yaml", "Deployment", "planner")["spec"]["template"]["spec"]
+
+    def test_it_is_started_with_options_the_command_has_and_credentials_for_the_realm(self):
+        args = parser().parse_args(self.POD["containers"][0]["args"])
+        issuer = f"http://keycloak.aib.svc:8080/realms/{keycloak.REALM}"
+        self.assertEqual((args.command, args.name, args.audience, args.listen), ("agent", "planner", issuer, "0.0.0.0"))
+        mounts = {m["name"]: m["mountPath"] for m in self.POD["containers"][0]["volumeMounts"]}
+        self.assertEqual((str(args.tokens), str(args.socket.parent)), (mounts["tokens"], mounts["spire"]))
+        volumes = {v["name"]: v for v in self.POD["volumes"]}
+        tokens = {s["serviceAccountToken"]["path"]: s["serviceAccountToken"] for s in volumes["tokens"]["projected"]["sources"]}
+        self.assertEqual({purpose: token["audience"] for purpose, token in tokens.items()}, {"keycloak": issuer, "elsewhere": args.elsewhere})
+        self.assertGreaterEqual(min(token["expirationSeconds"] for token in tokens.values()), 600)
+
+    def test_it_runs_as_the_account_the_realm_knows_it_by(self):
+        self.assertEqual(self.POD["serviceAccountName"], one("agent.yaml", "ServiceAccount", "planner")["metadata"]["name"])
+        self.assertEqual(credentials.subject("kubernetes", "planner"), f"system:serviceaccount:aib:{self.POD['serviceAccountName']}")
+        self.assertEqual(credentials.NAMESPACE, one("agent.yaml", "ServiceAccount", "planner")["metadata"]["namespace"])
+
+    def test_the_checks_may_do_what_they_do_and_no_more(self):
+        role, cluster_role = (one("checks-access.yaml", kind, name)["rules"] for kind, name in (("Role", "checks"), ("ClusterRole", "aib-checks-tokenreview")))
+        self.assertEqual([(rule["resources"], rule.get("resourceNames"), rule["verbs"]) for rule in (*role, *cluster_role)],
+                         [(["pods"], None, ["list"]), (["deployments"], [signin.AGENT], ["delete"]), (["tokenreviews"], None, ["create"])])
+
+
 class SpireTests(unittest.TestCase):
     def test_server_agent_and_registration_agree(self):
         server = one("spire-server.yaml", "ConfigMap", "spire-server")["data"]["server.conf"]
@@ -176,11 +211,22 @@ class SpireTests(unittest.TestCase):
         self.assertIn('"aib" = { service_account_allow_list = ["spire:spire-agent"] }', server)
         self.assertIn('cluster = "aib"', agent)
         self.assertIn("-selector k8s_psat:cluster:aib", script)
-        self.assertIn("spiffe://aib.local/ns/aib/sa/planner", script)
-        job = one("svid.yaml", "Job", "svid")["spec"]["template"]["spec"]
-        self.assertEqual(job["serviceAccountName"], "planner")
+        self.assertEqual(set(re.findall(r'^workload "\$NS" (\w+)', script, re.M)), set(keycloak.WORKLOADS))
+        self.assertIn(f"workload \"$NS\" {signin.LONG_LIVED} -jwtSVIDTTL 900", script)
+        self.assertGreater(900 * 0.45, signin.AGE, "or SPIRE would have replaced it before it is that old")
         socket = re.search(r'socket_path = "(.*)"', agent)[1]
-        self.assertIn(socket, job["containers"][0]["command"])
+        self.assertIn(socket, (SCRIPTS / "agents-up.sh").read_text())
+        self.assertEqual(str(parser().parse_args(["agent", "planner", "--audience", "x"]).socket), socket)
+
+    def test_its_keys_are_served_where_the_realm_looks_for_them(self):
+        conf = one("spire-keys.yaml", "ConfigMap", "spire-keys")["data"]["provider.conf"]
+        service = one("spire-keys.yaml", "Service", "spire-keys")
+        host = f"{service['metadata']['name']}.{service['metadata']['namespace']}.svc"
+        self.assertEqual(credentials.SPIFFE_KEYS, f"http://{host}:{service['spec']['ports'][0]['port']}/keys")
+        self.assertIn(f'domains = ["{host}"]', conf)
+        probe = one("spire-keys.yaml", "Deployment", "spire-keys")["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]["httpGet"]
+        self.assertEqual((probe["path"], probe["httpHeaders"]), ("/keys", [{"name": "Host", "value": host}]))
+        self.assertEqual(credentials.TRUST_DOMAIN, "spiffe://" + re.search(r'trust_domain = "(.*)"', conf)[1])
 
 
 class ScriptTests(unittest.TestCase):
@@ -193,6 +239,7 @@ class ScriptTests(unittest.TestCase):
         (self.tmp / "bin").mkdir()
         for name in ("kubectl", "kind", "docker"):
             self.command(name, "exit 97")
+        self.command("sleep", "exit 0")                 # what is waited for here is there at once or never
 
     def command(self, name, body):
         path = self.tmp / "bin" / name
@@ -205,7 +252,7 @@ class ScriptTests(unittest.TestCase):
         done = subprocess.run(["bash", str(SCRIPTS / name), *map(str, args)], capture_output=True, text=True, timeout=60, env={
             **os.environ, "PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "CALLS": str(calls), "KUBECONFIG": "/dev/null",
             "GITHUB_RUN_ID": "", **env})
-        return done, calls.read_text().splitlines()
+        return done, [call for call in calls.read_text().splitlines() if not call.startswith("sleep ")]
 
     def test_every_script_is_valid_and_stops_at_the_first_error(self):
         for path in SCRIPTS.glob("*.sh"):
@@ -216,7 +263,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_no_script_acts_on_another_cluster(self):
         self.command("kubectl", 'if [ "$1 $2" = "config current-context" ]; then echo production; else exit 97; fi')
-        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "mcp.sh", "spire.sh", "diagnose.sh"):
+        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "mcp.sh", "spire.sh", "agents-up.sh", "signin.sh", "diagnose.sh"):
             with self.subTest(script=name):
                 done, calls = self.run_script(name, "delegation", 1, "introspection", self.tmp)
                 self.assertEqual((done.returncode, calls), (1, ["kubectl config current-context"]), done.stderr)
@@ -229,16 +276,15 @@ class ScriptTests(unittest.TestCase):
         self.assertIn(f"https://kind.sigs.k8s.io/dl/{PINS['KIND_VERSION']}/kind-linux-amd64", calls[0])
         self.assertFalse((self.tmp / "kind").exists())
 
-    def test_diagnostics_go_on_after_an_error_and_leave_the_token_out(self):
+    def test_diagnostics_go_on_after_an_error(self):
         self.command("kubectl", """case "$*" in
   "config current-context") echo kind-aib ;;
-  *"get pods -o name") echo pod/svid-x; echo pod/keycloak-x ;;
+  *"get pods -o name") echo pod/keycloak-x ;;
   *) exit 1 ;;
 esac""")
         done, calls = self.run_script("diagnose.sh")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(any("logs pod/keycloak-x" in call for call in calls))
-        self.assertFalse(any("logs pod/svid-x" in call for call in calls))
 
     def test_the_secrets_go_into_the_cluster_and_are_gone_from_here(self):
         self.command("kubectl", """case "$*" in
@@ -250,33 +296,74 @@ esac""")
 esac""")
         done, calls = self.run_script("keycloak-up.sh", 60, APPLIED=self.tmp / "applied")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual({call[4:] for call in calls if call.startswith("key ")}, {"secrets.json", "admin-password", "records", "billing", "planner"})
+        self.assertEqual({call[4:] for call in calls if call.startswith("key ")}, {"secrets.json", "admin-password", "records", "billing", "planner", "researcher", "outsider", "handover"})
         self.assertFalse(Path(next(call[7:] for call in calls if call.startswith("folder "))).exists())
         self.assertNotIn("--downscope", (self.tmp / "applied").read_text())
         done, _ = self.run_script("keycloak-up.sh", 60, "downscoped", APPLIED=self.tmp / "downscoped")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("tokens live 60 s, downscoped realm", done.stdout)
         self.assertIn("--downscope", (self.tmp / "downscoped").read_text())
+        done, _ = self.run_script("keycloak-up.sh", 60, "spiffe", APPLIED=self.tmp / "spiffe")
+        self.assertIn("tokens live 60 s, agents sign in with spiffe", done.stdout)
+        self.assertIn('"--sign-in", "spiffe"', (self.tmp / "spiffe").read_text())
         self.assertEqual(self.run_script("keycloak-up.sh", 60, "typo", APPLIED="/dev/null")[0].returncode, 2)
 
-    def spire(self, subject):
+    def svid(self, agent, subject):
+        """What the SPIRE agent would give this pod, for the stub to answer with. Returns the token in it."""
         part = lambda document: base64.urlsafe_b64encode(json.dumps(document).encode()).rstrip(b"=").decode()
         token = f"{part({'alg': 'ES256'})}.{part({'sub': subject})}.AA"
-        (self.tmp / "svid").write_text(json.dumps([{"svids": [{"svid": token}]}, {"bundles": {}}]))
+        (self.tmp / f"svid-{agent}").write_text(json.dumps([{"svids": [{"svid": token}]}, {"bundles": {}}]))
+        return token
+
+    def agents(self, **subjects):
+        tokens = [self.svid(agent, subject) for agent, subject in subjects.items()]
+        self.command("kubectl", """case "$*" in
+  "config current-context") echo kind-aib ;;
+  "apply -f -") cat >> "$APPLIED"; echo --- >> "$APPLIED" ;;
+  *"exec deployment/"*) all="$*"; agent="${all#*deployment/}"; cat "$SVID-${agent%% *}" ;;
+esac""")
+        (self.tmp / "applied").write_text("")
+        return tokens, self.run_script("agents-up.sh", "spiffe", SVID=str(self.tmp / "svid"), APPLIED=self.tmp / "applied")[0]
+
+    def test_the_identity_is_shown_and_the_token_is_not(self):
+        right = {name: f"spiffe://aib.local/ns/aib/sa/{name}" for name in keycloak.WORKLOADS}
+        tokens, done = self.agents(**right)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for name, identity in right.items():
+            self.assertIn(f"{name} is {identity}\n", done.stdout)
+        self.assertFalse([token for token in tokens if token in done.stderr + done.stdout])
+        _, done = self.agents(**{**right, "researcher": right["planner"]})
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("SPIRE takes researcher for 'spiffe://aib.local/ns/aib/sa/planner'", done.stderr)
+
+    def test_each_agent_gets_a_pod_and_the_second_one_a_longer_token(self):
+        self.command("kubectl", """case "$*" in
+  "config current-context") echo kind-aib ;;
+  "apply -f -") cat >> "$APPLIED"; echo --- >> "$APPLIED" ;;
+esac""")
+        done, calls = self.run_script("agents-up.sh", APPLIED=self.tmp / "applied")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse([call for call in calls if " exec " in call], "without SPIRE there is nobody to ask")
+        made = {d["metadata"]["name"]: d["spec"]["template"]["spec"] for d in yaml.safe_load_all((self.tmp / "applied").read_text())
+                if d and d["kind"] == "Deployment"}
+        self.assertEqual({name: pod["volumes"][0]["projected"]["sources"][0]["serviceAccountToken"]["expirationSeconds"] for name, pod in made.items()},
+                         {"planner": 600, signin.LONG_LIVED: 900, "outsider": 600})
+
+    def test_spire_is_told_of_every_workload_once(self):
         self.command("kubectl", """case "$*" in
   "config current-context") echo kind-aib ;;
   "apply -f -") cat > /dev/null ;;
   *"get configmap spire-bundle"*) echo certificate ;;
-  *"logs job/svid") cat "$SVID" ;;
+  *"entry show"*) [ -z "$KNOWN" ] || echo "SPIFFE ID        : x" ;;
 esac""")
-        return token, self.run_script("spire.sh", SVID=str(self.tmp / "svid"))[0]
-
-    def test_the_identity_is_shown_and_the_token_is_not(self):
-        token, done = self.spire("spiffe://aib.local/ns/aib/sa/planner")
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn('"sub": "spiffe://aib.local/ns/aib/sa/planner"', done.stderr)
-        self.assertNotIn(token, done.stderr + done.stdout)
-        self.assertNotEqual(self.spire("spiffe://aib.local/ns/aib/sa/default")[1].returncode, 0)
+        for known, created in (("", 5), ("1", 0)):
+            done, calls = self.run_script("spire.sh", KNOWN=known)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            made = [call for call in calls if "entry create" in call]
+            self.assertEqual(len(made), created)
+        done, calls = self.run_script("spire.sh", KNOWN="")
+        planner = next(call for call in calls if "entry create -spiffeID spiffe://aib.local/ns/aib/sa/planner " in call)
+        self.assertIn("-parentID spiffe://aib.local/node -selector k8s:ns:aib -selector k8s:sa:planner", planner)
 
     def test_every_placeholder_is_one_render_fills_in(self):
         listed = set(re.findall(r"\$\{(\w+)\}", re.search(r"envsubst '(.*)'", (SCRIPTS / "lib.sh").read_text())[1]))
@@ -289,8 +376,12 @@ case "$*" in
   "config current-context") echo kind-aib ;;
   *"get deployment records"*) echo "[\"tool\",\"records\",\"--validation\",\"${SERVING:-introspection}\"]" ;;
   "version -o json") echo '{"serverVersion": {"gitVersion": "v1.37.0"}}' ;;
-  "apply -f -") cat > "$MANIFEST" ;;
-  *"get job"*) echo "$CONDITIONS" ;;
+  "apply -f -") cat > "$MANIFEST.all"; ! grep -q "^kind: Job" "$MANIFEST.all" || cp "$MANIFEST.all" "$MANIFEST" ;;
+  *"get job checks "*) echo "$CONDITIONS" ;;
+  *"get job"*) echo Complete ;;
+  *"get configmap spire-bundle"*) echo certificate ;;
+  *"exec deployment/spire-server"*) ;;
+  *"exec deployment/"*) all="$*"; agent="${all#*deployment/}"; cat "$SVID-${agent%% *}" ;;
   *"logs job/checks") cat "$LOG" ;;
 esac'''
 
@@ -298,7 +389,7 @@ esac'''
         self.command("kubectl", self.KUBECTL)
         (self.tmp / "log").write_text(log)
         script = script or ("run.sh", "delegation", 1, validation, self.tmp / "out", 2)
-        return self.run_script(*script, CONDITIONS=conditions, SERVING=serving, LOG=str(self.tmp / "log"),
+        return self.run_script(*script, CONDITIONS=conditions, SERVING=serving, LOG=str(self.tmp / "log"), SVID=str(self.tmp / "svid"),
                                MANIFEST=str(self.tmp / "manifest"), GITHUB_RUN_ID="7", GITHUB_SERVER_URL="https://ci.invalid", GITHUB_REPOSITORY="o/r")
 
     def test_a_run_becomes_one_result_file(self):
@@ -346,6 +437,29 @@ esac'''
                                  ("mcp", hands_on, validation, f"http://mcp-gateway.aib.svc:3000/{hands_on}/mcp"))
         self.assertEqual(self.measured("Complete", "{}", script=("mcp.sh", "all", self.tmp / "out"))[0].returncode, 2)
 
+    def test_the_sign_in_questions_run_with_an_account_and_nothing_else_does(self):
+        for name in keycloak.WORKLOADS:
+            self.svid(name, f"spiffe://aib.local/ns/aib/sa/{name}")
+        done, _ = self.measured("Complete", "{}", script=("signin.sh", "spiffe", self.tmp / "out", 2))
+        self.assertEqual(done.returncode, 2, done.stderr)               # the stub's log is no result, and the report says so
+        job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
+        self.assertEqual((job["serviceAccountName"], job["automountServiceAccountToken"]), ("checks", True))
+        args = parser().parse_args(job["containers"][0]["args"])
+        self.assertEqual((args.step, args.sign_in, args.agents, args.validation), ("signin", "spiffe", "http://NAME.aib.svc:8080", "introspection"))
+        self.assertEqual(dict(args.component)["spire"], "1.16.0")
+        self.assertEqual(self.measured("Complete", "{}", script=("signin.sh", "typo", self.tmp / "out"))[0].returncode, 2)
+        self.measured("Complete", "{}")
+        job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
+        self.assertEqual((job["serviceAccountName"], job["automountServiceAccountToken"]), ("default", False))
+
+    def test_the_checks_can_run_with_agents_that_sign_in_another_way(self):
+        example = (ROOT / "examples/reference/delegation-1.json").read_text()
+        done, _ = self.measured("Complete", example, script=("run.sh", "delegation", 1, "introspection", self.tmp / "out", 2, 60, "kubernetes"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([p.name for p in (self.tmp / "out").iterdir()], ["delegation-1-introspection-kubernetes-r2.json"])
+        args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+        self.assertEqual((args.sign_in, args.agents), ("kubernetes", "http://NAME.aib.svc:8080"))
+
     def test_a_failed_run_leaves_no_result_and_shows_what_was_said(self):
         done, _ = self.measured("FailureTarget Failed", "aib: http://keycloak: refused\n")
         self.assertEqual(done.returncode, 1)
@@ -368,6 +482,7 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(self.commands("withdrawals", "MODE=exchange"), ["scripts/withdraw.sh exchange introspection runs"])
         self.assertEqual(self.commands("gateway", "CACHE=off"), ["scripts/gateway.sh off introspection runs"])
         self.assertEqual(self.commands("mcp", "HANDS_ON=nothing"), ["scripts/mcp.sh nothing runs"])
+        self.assertEqual(self.commands("signin", "SIGN_IN=spiffe"), ["scripts/signin.sh spiffe runs"])
 
 
 class IgnoreTests(unittest.TestCase):
