@@ -10,7 +10,10 @@ CACHE ?= on
 # HANDS_ON: what the gateway gives the MCP server behind it.
 HANDS_ON ?= same
 
-.PHONY: test reference cluster withdrawals gateway mcp versions clean
+# SIGN_IN: what the agents sign in with, secret, kubernetes or spiffe.
+SIGN_IN ?= kubernetes
+
+.PHONY: test reference cluster withdrawals gateway mcp signin versions clean
 
 test:  ## run the unit tests
 	$(PY) -W error::SyntaxWarning -m unittest discover -s tests -t .
@@ -32,6 +35,9 @@ gateway:  ## on the same cluster: ask agentgateway the same questions, CACHE=on 
 
 mcp:  ## on the same cluster: ask agentgateway in front of an MCP server, HANDS_ON=nothing, same or exchanged
 	scripts/mcp.sh $(HANDS_ON) runs
+
+signin:  ## on the same cluster, with a realm of its own: ask how the agents sign in, SIGN_IN=secret, kubernetes or spiffe
+	scripts/signin.sh $(SIGN_IN) runs
 
 versions:  ## which pins in deploy/versions.env have a newer release upstream, and from when it can be taken
 	$(PY) -m agent_identity_bench versions
