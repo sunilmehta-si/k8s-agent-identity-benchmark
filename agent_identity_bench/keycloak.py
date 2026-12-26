@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import secrets
 import urllib.parse
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from html.parser import HTMLParser
 
-from . import keycloak_withdrawal, web
+from . import credentials, keycloak_withdrawal, web
 from .clock import Clock, RealClock
 from .dpop import make_proof
 from .jose import PrivateKey, claims_unverified
@@ -216,11 +216,14 @@ class KeycloakSystem:
     portal = PORTAL
 
     def __init__(self, base: str, tools: dict[str, str], secret: dict[str, str], admin: Admin, *, mode: str, lifetime: float,
-                 sender_constrained: bool = True, downscoped: bool = False, clock: Clock | None = None) -> None:
+                 sender_constrained: bool = True, downscoped: bool = False, clock: Clock | None = None,
+                 sign_in: str = credentials.SECRET, credential: Callable[[str], str] | None = None) -> None:
         self.base, self.tools, self.mode, self.lifetime = base.rstrip("/"), tools, mode, lifetime
         self.clock = clock or RealClock()
         self.sender_constrained, self.downscoped = sender_constrained, downscoped
         self._secret, self.admin = secret, admin
+        # How the agents sign in, and where each one's credential is to be had. The portal and the tools have secrets.
+        self.sign_in, self._credential = sign_in, credential or (lambda agent: self._secret[agent])
         self.disabled: set[str] = set()             # clients this run disabled itself
         self._keys = {name: PrivateKey.generate() for name in WORKLOADS} if sender_constrained else {}
         self._endpoint = f"{self.base}/realms/{REALM}/protocol/openid-connect"
@@ -244,7 +247,7 @@ class KeycloakSystem:
         if audience in AGENTS:
             wanted.append(f"delegation:client:{audience}" if delegate else for_agent(audience))
         code = self._sign_in(user, " ".join(wanted))
-        return self._token({"grant_type": "authorization_code", "client_id": PORTAL, "client_secret": self._secret[PORTAL],
+        return self._token({"grant_type": "authorization_code", **self._as(PORTAL),
                             "code": code, "redirect_uri": REDIRECT})
 
     def _sign_in(self, user: str, scope: str) -> str:
@@ -297,12 +300,17 @@ class KeycloakSystem:
             raise Refused(error, reason)
         raise SystemFailure(f"{answer.where}: answered {answer.status}: {error}: {reason}")
 
+    def _as(self, client: str) -> dict[str, str]:
+        """The part of a request that says who is asking. Asked for every time: a credential from a platform is replaced."""
+        way, credential = (self.sign_in, self._credential(client)) if client in WORKLOADS else (credentials.SECRET, self._secret[client])
+        return {"client_id": client, **credentials.parameters(way, credential)}
+
     def own_token(self, agent: str) -> str:
-        return self._token({"grant_type": "client_credentials", "client_id": agent, "client_secret": self._secret[agent]})
+        return self._token({"grant_type": "client_credentials", **self._as(agent)})
 
     def exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: Iterable[str]) -> str:
         wanted = [*scope, *([for_agent(audience)] if audience in AGENTS and not self.downscoped else [])]
-        form = {"grant_type": EXCHANGE_GRANT, "client_id": client, "client_secret": self._secret[client],
+        form = {"grant_type": EXCHANGE_GRANT, **self._as(client),
                 "subject_token": subject_token, "subject_token_type": ACCESS_TYPE, "requested_token_type": ACCESS_TYPE,
                 "audience": audience, "scope": " ".join(wanted)}
         if actor_token is not None:
@@ -341,7 +349,7 @@ class KeycloakSystem:
         """RFC 7009, as the client the token was issued to: Keycloak takes it from no other."""
         client = claims_unverified(token)["azp"]
         answer = web.request("POST", f"{self._endpoint}/revoke", form={
-            "token": token, "client_id": client, "client_secret": self._secret[client]})
+            "token": token, **self._as(client)})
         if answer.status != 200 or answer.body:         # a token it did not take is a 200 with an error in it
             raise SystemFailure(f"{answer.where}: answered {answer.status} to {client}: {answer.text[:300]}")
 
