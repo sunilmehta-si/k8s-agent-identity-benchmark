@@ -10,4 +10,5 @@ set -- --billing "$BILLING" --mode "$mode" --hops "$hops"
 if [ -n "$sign_in" ]; then               # the realm has to have been made for it, and the agents to be there: scripts/agents-up.sh
   set -- "$@" --sign-in "$sign_in" --agents "$AGENTS"
 fi
+[ "$sign_in" != spiffe ] || set -- "$@" --component "spire=$spire_release"
 measure run "$out/$mode-$hops-$validation${sign_in:+-$sign_in}-r$repeat.json" "$validation" "$lifetime" "$@"

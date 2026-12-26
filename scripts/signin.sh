@@ -5,12 +5,12 @@
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 require_context
-sign_in="$1" out="$2" repeat="${3:-1}" lifetime="${4:-60}" realm="$1" release="${SPIRE_SERVER_IMAGE%@*}"
+sign_in="$1" out="$2" repeat="${3:-1}" lifetime="${4:-60}" realm="$1"
 set --
 case "$sign_in" in
   secret) realm="" ;;
   kubernetes) ;;
-  spiffe) set -- --component "spire=${release##*:}" ;;
+  spiffe) set -- --component "spire=$spire_release" ;;
   *) echo "an agent signs in with a secret, kubernetes or spiffe, not $sign_in" >&2; exit 2 ;;
 esac
 

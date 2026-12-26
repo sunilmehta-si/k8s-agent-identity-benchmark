@@ -459,6 +459,10 @@ esac'''
         self.assertEqual([p.name for p in (self.tmp / "out").iterdir()], ["delegation-1-introspection-kubernetes-r2.json"])
         args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
         self.assertEqual((args.sign_in, args.agents), ("kubernetes", "http://NAME.aib.svc:8080"))
+        self.assertNotIn("spire", dict(args.component))
+        self.measured("Complete", example, script=("run.sh", "delegation", 1, "introspection", self.tmp / "out", 2, 60, "spiffe"))
+        args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+        self.assertEqual(dict(args.component)["spire"], "1.16.0")
 
     def test_a_failed_run_leaves_no_result_and_shows_what_was_said(self):
         done, _ = self.measured("FailureTarget Failed", "aib: http://keycloak: refused\n")

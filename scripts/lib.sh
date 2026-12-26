@@ -11,6 +11,7 @@ NS=aib
 KEYCLOAK=http://keycloak.aib.svc:8080
 RECORDS=http://records.aib.svc:8080
 BILLING=http://billing.aib.svc:8080
+spire_release="${SPIRE_SERVER_IMAGE%@*}" spire_release="${spire_release##*:}"
 AGENTS=http://NAME.aib.svc:8080      # aib puts each agent's name there
 
 require_context() {
