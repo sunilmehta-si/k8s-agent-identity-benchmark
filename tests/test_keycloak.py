@@ -2,13 +2,15 @@ import unittest
 from functools import cached_property
 from unittest import mock
 
-from agent_identity_bench import keycloak, web
+from agent_identity_bench import credentials, keycloak, web
 from agent_identity_bench.checks import CHECKS, Context, run_all
 from agent_identity_bench.jose import PrivateKey, claims_unverified
 from agent_identity_bench.keycloak import Admin, KeycloakSystem, clients, new_secrets, set_up
 from agent_identity_bench.server import ToolServer, remote_tool
 from agent_identity_bench.system import MODES, Refused, SystemFailure
+from agent_identity_bench.credentials import ELSEWHERE, KUBERNETES, SECRET, SPIFFE
 from tests.fake_keycloak import FakeKeycloak, identifier
+from tests.fake_platform import FakePlatform
 from tests.keys import key
 from tests.test_checks import having
 from tests.test_server import serve
@@ -19,12 +21,14 @@ ALL = {item.id for item in CHECKS}
 class Bench:
     """The stand-in, both tools as HTTP servers, and the adapter between them."""
 
-    def __init__(self, test, mode="delegation", introspect=True, sender_constrained=True, downscope=False, **options):
+    def __init__(self, test, mode="delegation", introspect=True, sender_constrained=True, downscope=False, sign_in=SECRET,
+                 platform=None, **options):
         self.fake = FakeKeycloak(**options)
         serve(test, self.fake)
         self.secrets = new_secrets()
         self.admin = Admin(self.fake.url, "admin", "pw", self.fake.clock)
-        set_up(self.admin, self.secrets, 30, downscope)
+        set_up(self.admin, self.secrets, 30, downscope, sign_in)
+        self.platform = self.fake.platform = FakePlatform(sign_in, self.fake.clock, self.secrets, self.fake.issuer.url, **(platform or {}))
         realm = f"{self.fake.url}/realms/aib"
         urls = {}
         for name in ("records", "billing"):
@@ -35,7 +39,8 @@ class Bench:
         ready = iter([key(f"kc-{n}") for n in range(3)])
         with mock.patch.object(PrivateKey, "generate", lambda: next(ready)):
             self.system = KeycloakSystem(self.fake.url, urls, self.secrets, self.admin, mode=mode, lifetime=30,
-                                         sender_constrained=sender_constrained, downscoped=downscope, clock=self.fake.clock)
+                                         sender_constrained=sender_constrained, downscoped=downscope, clock=self.fake.clock,
+                                         sign_in=sign_in, credential=None if sign_in == SECRET else self.platform.credential)
 
     def findings(self, hops):
         return run_all(Context(self.system, hops))
@@ -86,6 +91,78 @@ class AdapterTests(unittest.TestCase):
     def test_unbound_tokens_are_what_they_are(self):
         findings = Bench(self, sender_constrained=False).findings(1)
         self.assertLessEqual({"stolen-token", "replayed-request"}, having(findings, "fail"))
+
+
+class SignInTests(unittest.TestCase):
+    """The agents signing in with what their platform gives them."""
+
+    def test_no_check_comes_out_differently_for_it(self):
+        with_secret = {name: f.outcome for name, f in Bench(self).findings(1).items()}
+        for way in (KUBERNETES, SPIFFE):
+            with self.subTest(way=way):
+                bench = Bench(self, sign_in=way)
+                self.assertEqual({name: f.outcome for name, f in bench.findings(1).items()}, with_secret)
+                self.assertEqual({e["details"]["client_auth_method"] for e in bench.fake.sign_ins}, {"federated-jwt"})
+
+    def test_the_realm_trusts_the_platform_and_the_agents_have_no_secret(self):
+        for way, name in ((KUBERNETES, "system:serviceaccount:aib:"), (SPIFFE, "spiffe://aib.local/ns/aib/sa/")):
+            made = {c["clientId"]: c for c in clients(new_secrets(), way)}
+            for agent in ("planner", "researcher", "outsider"):
+                self.assertNotIn("secret", made[agent])
+                self.assertEqual(made[agent]["attributes"]["jwt.credential.sub"], name + agent)
+                self.assertEqual(made[agent]["attributes"]["jwt.credential.issuer"], keycloak.trusted(way)["alias"])
+                self.assertEqual(made[agent]["attributes"]["standard.token.exchange.enabled"], "true")
+            self.assertTrue(all("secret" in made[name] for name in ("portal", "records", "billing")))
+        self.assertEqual(Bench(self).fake.providers, {})
+
+    def test_a_credential_that_is_not_taken_is_a_refusal_only_where_that_was_asked(self):
+        for way in (SECRET, KUBERNETES):
+            system = Bench(self, sign_in=way).system
+            other = system._credential("outsider")
+            with self.assertRaisesRegex(Refused, "invalid_client"):
+                system.sign_in_as("planner", other)
+            system._credential = lambda _agent, wrong=other: wrong
+            with self.assertRaisesRegex(SystemFailure, "invalid_client"):
+                system.own_token("planner")
+
+    def test_the_log_says_what_keycloak_kept_of_the_credential(self):
+        for way, workload, named in ((SECRET, None, False), (KUBERNETES, "system:serviceaccount:aib:planner", True),
+                                     (SPIFFE, "spiffe://aib.local/ns/aib/sa/planner", False)):
+            with self.subTest(way=way):
+                bench = Bench(self, sign_in=way)
+                credential = bench.platform.credential("planner")
+                bench.system.sign_in_as("planner", credential)
+                with self.assertRaises(Refused):
+                    bench.system.sign_in_as("planner", bench.platform.credential("outsider"))
+                good, bad = bench.system.sign_in_log()
+                self.assertEqual((good["outcome"], good["client"], good["workload"]), ("ok", "planner", workload))
+                self.assertEqual(good["credential_id"], credentials.claims(credential).get("jti"))
+                self.assertEqual(good["credential_id"] is not None, named)
+                self.assertNotEqual(bad["outcome"], "ok")
+                self.assertEqual(bad["workload"], workload and workload.replace("planner", "outsider"))
+
+    def test_trust_is_taken_away_and_given_back(self):
+        for way in (SECRET, KUBERNETES, SPIFFE):
+            with self.subTest(way=way):
+                bench = Bench(self, sign_in=way)
+                credential = bench.platform.credential("planner")
+                give_back = bench.system.distrust("planner")
+                with self.assertRaises(Refused):
+                    bench.system.sign_in_as("planner", credential)
+                give_back()
+                bench.system.sign_in_as("planner", credential)
+
+    def test_the_stand_in_refuses_in_keycloaks_words(self):
+        bench = Bench(self, sign_in=SPIFFE)
+        with self.assertRaisesRegex(Refused, "Invalid token audience"):
+            bench.system.sign_in_as("planner", bench.platform.credential("planner", ELSEWHERE))
+        credential = bench.platform.credential("researcher")
+        bench.fake.clock.sleep(301)
+        with self.assertRaisesRegex(Refused, "issued too far in the past"):
+            bench.system.sign_in_as("researcher", credential)
+        bench.fake.clock.sleep(600)
+        with self.assertRaisesRegex(Refused, "Token is not active"):
+            bench.system.sign_in_as("researcher", credential)
 
 
 class RequestTests(unittest.TestCase):
