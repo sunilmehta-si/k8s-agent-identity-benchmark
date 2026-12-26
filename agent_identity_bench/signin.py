@@ -14,7 +14,7 @@ from .checks import Check, Context, Finding, Skip, _until_refused, into, run_che
 from .credentials import ELSEWHERE, KEYCLOAK, SECRET, claims, subject
 from .jose import PrivateKey, sign_jwt, split
 from .scenario import Blocked, legitimate_call
-from .system import AGENTS, OUTSIDER, TOOL, Refused
+from .system import AGENTS, OUTSIDER, TOOL, Refused, SystemFailure
 
 QUESTIONS = {
     "sign-in": "Can an agent sign in without a stored secret?",
@@ -246,6 +246,8 @@ def whole_life(ctx: Workloads) -> Finding:
 def gone_workload(ctx: Workloads) -> Finding:
     """Last, because the agent does not come back."""
     credential = signed_in(ctx)
+    if ctx.platform.vouches(credential) is False:
+        raise SystemFailure("Kubernetes disowns the token before its pod is deleted, so nothing could be learned from it afterwards")
     ctx.platform.remove(AGENT)
     start, disowned = ctx.system.clock.now(), []
 

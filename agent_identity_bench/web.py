@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import http.client
 import json
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from http.cookiejar import CookieJar
+from pathlib import Path
 
 from .system import SystemFailure
 
@@ -45,9 +47,11 @@ class Response:
 class Browser:
     """A client that keeps cookies, as the sign-in pages need. One per sign-in, so no two share a session."""
 
-    def __init__(self, timeout: float = 20) -> None:
+    def __init__(self, timeout: float = 20, authority: Path | None = None) -> None:
+        """`authority`: the only certificate authority to accept, for a server that has its own."""
+        trusted = [urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(authority)))] if authority else []
         self._open = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect,
-                                                 urllib.request.HTTPCookieProcessor(CookieJar())).open
+                                                 urllib.request.HTTPCookieProcessor(CookieJar()), *trusted).open
         self._timeout = timeout
 
     def open(self, method: str, url: str, *, form: dict[str, str] | None = None, body: object = None,
