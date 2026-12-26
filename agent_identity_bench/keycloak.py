@@ -319,8 +319,10 @@ class KeycloakSystem:
         if answer.status == 200 and isinstance(document.get("access_token"), str):
             return document["access_token"]
         error, reason = str(document.get("error")), str(document.get("error_description", ""))
+        # A wrong secret is `unauthorized_client` with a 401. With a 400 the same code means the client is set up wrong.
+        unknown = error == "invalid_client" or (answer.status == 401 and error == "unauthorized_client")
         if 400 <= answer.status < 500 and "error" in document and (
-                error not in SETUP_ERRORS or form["client_id"] in self.disabled or (may_be_unknown and error == "invalid_client")):
+                error not in SETUP_ERRORS or form["client_id"] in self.disabled or (may_be_unknown and unknown)):
             raise Refused(error, reason)
         raise SystemFailure(f"{answer.where}: answered {answer.status}: {error}: {reason}")
 

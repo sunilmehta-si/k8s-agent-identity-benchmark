@@ -116,14 +116,21 @@ class SignInTests(unittest.TestCase):
         self.assertEqual(Bench(self).fake.providers, {})
 
     def test_a_credential_that_is_not_taken_is_a_refusal_only_where_that_was_asked(self):
-        for way in (SECRET, KUBERNETES):
+        for way, code in ((SECRET, "unauthorized_client"), (KUBERNETES, "invalid_client")):
             system = Bench(self, sign_in=way).system
             other = system._credential("outsider")
-            with self.assertRaisesRegex(Refused, "invalid_client"):
+            with self.assertRaisesRegex(Refused, code):
                 system.sign_in_as("planner", other)
             system._credential = lambda _agent, wrong=other: wrong
-            with self.assertRaisesRegex(SystemFailure, "invalid_client"):
+            with self.assertRaisesRegex(SystemFailure, code):
                 system.own_token("planner")
+
+    def test_a_client_set_up_wrong_is_never_a_refused_credential(self):
+        """Keycloak has one code for a wrong secret and for a client that may not do this. The status tells them apart."""
+        bench = Bench(self)
+        with mock.patch.object(bench.fake, "grant", lambda _form: bench.fake.error(400, "unauthorized_client", "Client not enabled")), \
+                self.assertRaisesRegex(SystemFailure, "Client not enabled"):
+            bench.system.sign_in_as("planner", "whatever")
 
     def test_the_log_says_what_keycloak_kept_of_the_credential(self):
         for way, workload, named in ((SECRET, None, False), (KUBERNETES, "system:serviceaccount:aib:planner", True),
@@ -192,7 +199,7 @@ class RequestTests(unittest.TestCase):
 
     def test_a_wrong_client_secret_is_a_failure_and_not_a_refusal(self):
         self.bench.system._secret = {**self.bench.secrets, "planner": "wrong"}
-        with self.assertRaisesRegex(SystemFailure, "invalid_client"):
+        with self.assertRaisesRegex(SystemFailure, "unauthorized_client"):
             self.bench.system.own_token("planner")
 
     def test_the_password_is_sent_nowhere_but_to_keycloak(self):

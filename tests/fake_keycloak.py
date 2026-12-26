@@ -72,7 +72,8 @@ class FakeKeycloak(ThreadingHTTPServer):
                                   "clientId": form["client_id"], "details": {} if "sign-in-log" in self.overlooks else details,
                                   **({"error": "invalid_client"} if refusal else {})})
         if refusal:
-            return self.error(400 if refusal in details.values() else 401, "invalid_client", refusal)
+            wrong_secret = details.get("client_auth_method") == "client-secret"
+            return self.error(400 if refusal in details.values() else 401, "unauthorized_client" if wrong_secret else "invalid_client", refusal)
         client = self.clients[form["client_id"]]
         if kind == "client_credentials":
             return {"access_token": self.issuer.own_token(form["client_id"])}
