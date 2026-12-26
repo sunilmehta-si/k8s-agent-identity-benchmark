@@ -1,0 +1,75 @@
+# SPIRE's public keys over HTTP, for Keycloak to check a JWT-SVID with: SPIRE's own OIDC discovery provider. It is a workload
+# like any other and gets the keys from the agent on its node, so it needs a registration entry (scripts/spire.sh).
+#
+# Plain HTTP is for a cluster that is thrown away. Whoever can change this answer can sign in as any agent.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: spire-keys, namespace: spire}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: spire-keys, namespace: spire}
+data:
+  provider.conf: |
+    log_level = "INFO"
+    domains = ["spire-keys.spire.svc"]
+    allow_insecure_scheme = true
+    insecure_addr = ":8080"
+    set_key_use = true
+    workload_api {
+      socket_path = "/run/spire/sockets/agent.sock"
+      trust_domain = "aib.local"
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spire-keys
+  namespace: spire
+  labels: {app: spire-keys}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: spire-keys}
+  template:
+    metadata:
+      labels: {app: spire-keys}
+    spec:
+      serviceAccountName: spire-keys
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: provider
+          image: ${SPIRE_KEYS_IMAGE}
+          args: [-config, /run/spire/config/provider.conf]
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:                       # its own health endpoint listens on localhost only, and this says more
+            httpGet: {path: /keys, port: http, httpHeaders: [{name: Host, value: spire-keys.spire.svc}]}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: config, mountPath: /run/spire/config, readOnly: true}
+            - {name: sockets, mountPath: /run/spire/sockets, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: spire-keys}
+        - name: sockets
+          hostPath: {path: /run/spire/sockets, type: Directory}  # acr:ignore[ACR-K8S-003] the agent's socket, read-only
+---
+apiVersion: v1
+kind: Service
+metadata: {name: spire-keys, namespace: spire}
+spec:
+  selector: {app: spire-keys}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
