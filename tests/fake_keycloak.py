@@ -122,7 +122,7 @@ class FakeKeycloak(ThreadingHTTPServer):
             details["client_assertion_id"] = claims["jti"]
         found = [c for c in self.clients.values() if c["attributes"].get("jwt.credential.sub") == claims["sub"]]
         provider = self.providers.get(found[0]["attributes"]["jwt.credential.issuer"]) if found else None
-        if not provider or not provider["enabled"] or form["client_assertion_type"] != credentials.ASSERTION[provider["providerId"]]:
+        if not provider or not (provider["enabled"] or "trust" in self.overlooks) or form["client_assertion_type"] != credentials.ASSERTION[provider["providerId"]]:
             return unknown
         if found[0]["clientId"] != form["client_id"] and "client" not in self.overlooks:
             return unknown                          # its own words for this are lost: the next authenticator is asked, and knows nobody
@@ -214,7 +214,8 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(200, {"keys": [{**self.server.issuer.key.public.jwk(), "kid": self.server.issuer.kid, "use": "sig", "alg": "RS256"}]})
 
     def on_introspect(self, _query, form):
-        self.answer(200, {"active": self.server.issuer.active(form["token"])})
+        distrusted = "end-tokens-with-trust" in self.server.also and not all(p["enabled"] for p in self.server.providers.values())
+        self.answer(200, {"active": self.server.issuer.active(form["token"]) and not distrusted})
 
     def on_revoke(self, _query, form):
         if self.server.not_let_in(form, {}):
