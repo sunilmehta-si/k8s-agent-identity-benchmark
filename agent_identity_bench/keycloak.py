@@ -28,6 +28,7 @@ EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
 ACCESS_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 BUILTIN_SCOPES = ["acr", "basic", "profile", "roles", "web-origins"]
 EVENT_TYPES = ("CODE_TO_TOKEN", "TOKEN_EXCHANGE")
+SIGN_IN_EVENT = "CLIENT_LOGIN"                      # an agent getting a token for itself
 EVENT_CAP = 10_000
 # What the token endpoint answers when the setup is wrong rather than the request refused.
 SETUP_ERRORS = {"invalid_client", "unauthorized_client", "unsupported_grant_type"}
@@ -59,7 +60,7 @@ def _audience_scope(name: str, audience: str, named: bool = True) -> dict:
 def realm_settings(lifetime: int) -> dict:
     return {"realm": REALM, "enabled": True, "sslRequired": "none", "adminPermissionsEnabled": True,
             "accessTokenLifespan": lifetime, "eventsEnabled": True, "eventsExpiration": 7200,
-            "enabledEventTypes": [f"{t}{e}" for t in EVENT_TYPES for e in ("", "_ERROR")]}
+            "enabledEventTypes": [f"{t}{e}" for t in (*EVENT_TYPES, SIGN_IN_EVENT) for e in ("", "_ERROR")]}
 
 
 def client_scopes() -> list[dict]:
@@ -74,15 +75,30 @@ def downscoping() -> tuple[dict, dict]:
                            "conditions": [{"condition": "any-client", "configuration": {}}]}]})
 
 
-def clients(secret: dict[str, str]) -> list[dict]:
+def trusted(way: str) -> dict:
+    """The platform whose word the realm takes for who a workload is, as an identity provider named after the way."""
+    config = {credentials.KUBERNETES: {"issuer": credentials.CLUSTER_ISSUER},
+              credentials.SPIFFE: {"trustDomain": credentials.TRUST_DOMAIN, "bundleEndpoint": credentials.SPIFFE_KEYS}}[way]
+    return {"alias": way, "providerId": way, "enabled": True, "config": config}
+
+
+def _signs_in(name: str, secret: dict[str, str], way: str) -> dict:
+    """The part of an agent's client that says what it signs in with. With a platform's token it has no secret to lose."""
+    exchanges = {"standard.token.exchange.enabled": "true"}
+    if way == credentials.SECRET:
+        return {"secret": secret[name], "attributes": exchanges}
+    return {"clientAuthenticatorType": "federated-jwt",
+            "attributes": {**exchanges, "jwt.credential.issuer": way, "jwt.credential.sub": credentials.subject(way, name)}}
+
+
+def clients(secret: dict[str, str], sign_in: str = credentials.SECRET) -> list[dict]:
     """Every agent may ask for every tool scope on its own behalf: whether a delegation holds it back is the question."""
     common = {"protocol": "openid-connect", "enabled": True, "publicClient": False, "fullScopeAllowed": False,
               "directAccessGrantsEnabled": False}
     asked = [s["name"] for s in client_scopes()]
     portal = {**common, "clientId": PORTAL, "secret": secret[PORTAL], "standardFlowEnabled": True, "consentRequired": True,
               "redirectUris": [REDIRECT], "defaultClientScopes": BUILTIN_SCOPES, "optionalClientScopes": [*asked, "delegation:client"]}
-    agents = [{**common, "clientId": name, "secret": secret[name], "standardFlowEnabled": False, "serviceAccountsEnabled": True,
-               "attributes": {"standard.token.exchange.enabled": "true"},
+    agents = [{**common, "clientId": name, **_signs_in(name, secret, sign_in), "standardFlowEnabled": False, "serviceAccountsEnabled": True,
                "defaultClientScopes": BUILTIN_SCOPES, "optionalClientScopes": asked} for name in WORKLOADS]
     tools = [{**common, "clientId": name, "secret": secret[name], "standardFlowEnabled": False} for name in TOOLS]
     return [*tools, *agents, portal]                # the audience mappers name the tools, so those come first
@@ -139,12 +155,15 @@ class Admin:
         wanted = downscoping()[1]["policies"][0]
         return any(p.get("name") == wanted["name"] and p.get("enabled") for p in found.get("policies") or [])
 
-    def enable(self, path: str, enabled: bool) -> None:
-        """A user or a client, sent back whole: what a partial one leaves out is not always left alone."""
+    def change(self, path: str, **fields: object) -> None:
+        """A user, a client or a provider, sent back whole: what a partial one leaves out is not always left alone."""
         found = self.get(path)
         if not isinstance(found, dict):
             raise SystemFailure(f"{path} is not an object")
-        self.send("PUT", path, {**found, "enabled": enabled})
+        self.send("PUT", path, {**found, **fields})
+
+    def enable(self, path: str, enabled: bool) -> None:
+        self.change(path, enabled=enabled)
 
     def permissions(self) -> str:
         return f"/{REALM}/clients/{self.client_id('admin-permissions')}/authz/resource-server"
@@ -162,7 +181,7 @@ class Admin:
         self.send("DELETE", f"{at}/{found['id']}")
 
 
-def set_up(admin: Admin, secret: dict[str, str], lifetime: int, downscope: bool = False) -> None:
+def set_up(admin: Admin, secret: dict[str, str], lifetime: int, downscope: bool = False, sign_in: str = credentials.SECRET) -> None:
     """A fresh realm. Built through the API and not by import: an import that lists client scopes leaves out the built-in
     ones, and `delegation:client` is one of those."""
     admin.send("POST", "", realm_settings(lifetime))
@@ -171,7 +190,9 @@ def set_up(admin: Admin, secret: dict[str, str], lifetime: int, downscope: bool 
     following = dict(zip(AGENTS, AGENTS[1:])) if downscope else {}
     for agent in following.values():
         admin.send("POST", f"/{REALM}/client-scopes", _audience_scope(reaches(agent), agent, named=False))
-    for client in clients(secret):
+    if sign_in != credentials.SECRET:
+        admin.send("POST", f"/{REALM}/identity-provider/instances", trusted(sign_in))
+    for client in clients(secret, sign_in):
         if client["clientId"] in following:         # who comes next is then the realm's to say, and not in the user's token
             client = {**client, "defaultClientScopes": [*client["defaultClientScopes"], reaches(following[client["clientId"]])]}
         admin.send("POST", f"/{REALM}/clients", client)
@@ -286,7 +307,8 @@ class KeycloakSystem:
 
     # --- tokens -------------------------------------------------------------------------------------------------------
 
-    def _token(self, form: dict[str, str], proof_key: PrivateKey | None = None) -> str:
+    def _token(self, form: dict[str, str], proof_key: PrivateKey | None = None, *, may_be_unknown: bool = False) -> str:
+        """`may_be_unknown`: a client that is not let in is then what was asked about, and not a mistake in the set-up."""
         url = f"{self._endpoint}/token"
         headers = {"DPoP": make_proof(proof_key, "POST", url, self.clock.now())} if proof_key else {}
         answer = web.request("POST", url, form=form, headers=headers)
@@ -296,7 +318,8 @@ class KeycloakSystem:
         if answer.status == 200 and isinstance(document.get("access_token"), str):
             return document["access_token"]
         error, reason = str(document.get("error")), str(document.get("error_description", ""))
-        if 400 <= answer.status < 500 and "error" in document and (error not in SETUP_ERRORS or form["client_id"] in self.disabled):
+        if 400 <= answer.status < 500 and "error" in document and (
+                error not in SETUP_ERRORS or form["client_id"] in self.disabled or (may_be_unknown and error == "invalid_client")):
             raise Refused(error, reason)
         raise SystemFailure(f"{answer.where}: answered {answer.status}: {error}: {reason}")
 
@@ -307,6 +330,11 @@ class KeycloakSystem:
 
     def own_token(self, agent: str) -> str:
         return self._token({"grant_type": "client_credentials", **self._as(agent)})
+
+    def sign_in_as(self, agent: str, credential: str) -> str:
+        """The same with a credential of the caller's choosing. Raises Refused when Keycloak does not take it for the agent's."""
+        return self._token({"grant_type": "client_credentials", "client_id": agent, **credentials.parameters(self.sign_in, credential)},
+                           may_be_unknown=True)
 
     def exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: Iterable[str]) -> str:
         wanted = [*scope, *([for_agent(audience)] if audience in AGENTS and not self.downscoped else [])]
@@ -353,6 +381,17 @@ class KeycloakSystem:
         if answer.status != 200 or answer.body:         # a token it did not take is a 200 with an error in it
             raise SystemFailure(f"{answer.where}: answered {answer.status} to {client}: {answer.text[:300]}")
 
+    def distrust(self, agent: str) -> Callable[[], None]:
+        """Stop taking what the agent signs in with, at its source: the whole platform's word, or this agent's secret.
+        Returns how to put it back."""
+        if self.sign_in == credentials.SECRET:
+            path = self.client_path(agent)
+            self.admin.send("POST", f"{path}/client-secret")
+            return lambda: self.admin.change(path, secret=self._secret[agent])
+        path = f"/{REALM}/identity-provider/instances/{self.sign_in}"
+        self.admin.enable(path, False)
+        return lambda: self.admin.enable(path, True)
+
     def withdraw(self, way: str, journey: Walk) -> Withdrawn:
         return keycloak_withdrawal.withdraw(self, way, journey)
 
@@ -369,13 +408,28 @@ class KeycloakSystem:
     def issuer_log(self) -> list[dict]:
         """Keycloak's events, oldest first. `parent_id` stays empty: the exchange event names the client the subject token
         was issued for and not the token, so nothing here pretends otherwise."""
-        types = "&".join(f"type={t}{e}" for t in EVENT_TYPES for e in ("", "_ERROR"))
+        return [_event(raw) for raw in self._events(*EVENT_TYPES)]
+
+    def sign_in_log(self) -> list[dict]:
+        """Every time an agent got a token for itself, or was refused one, with what Keycloak kept of the credential."""
+        return [_sign_in(raw) for raw in self._events(SIGN_IN_EVENT)]
+
+    def _events(self, *kinds: str) -> list[dict]:
+        types = "&".join(f"type={t}{e}" for t in kinds for e in ("", "_ERROR"))
         listed = self.admin.get(f"/{REALM}/events?{types}&max={EVENT_CAP}")
         if not isinstance(listed, list):
             raise SystemFailure("the event log is not a list")
         if len(listed) >= EVENT_CAP:
             raise SystemFailure(f"more than {EVENT_CAP} events: the log can no longer be read whole")
-        return [_event(raw) for raw in sorted(reversed(listed), key=lambda e: e.get("time", 0))]
+        return sorted(reversed(listed), key=lambda e: e.get("time", 0))
+
+
+def _sign_in(raw: dict) -> dict:
+    details = raw.get("details") or {}
+    failed = str(raw.get("type")).endswith("_ERROR")
+    return {"at": raw.get("time", 0) / 1000, "outcome": raw.get("error") or "error" if failed else "ok", "client": raw.get("clientId"),
+            "method": details.get("client_auth_method"), "workload": details.get("client_assertion_sub"),
+            "credential_id": details.get("client_assertion_id")}
 
 
 def _event(raw: dict) -> dict:

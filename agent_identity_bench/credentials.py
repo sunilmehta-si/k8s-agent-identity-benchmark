@@ -18,6 +18,8 @@ ASSERTION = {
 KEYCLOAK, ELSEWHERE = "keycloak", "elsewhere"
 PURPOSES = (KEYCLOAK, ELSEWHERE)
 NAMESPACE, TRUST_DOMAIN = "aib", "spiffe://aib.local"
+CLUSTER_ISSUER = "https://kubernetes.default.svc.cluster.local"
+SPIFFE_KEYS = "http://spire-keys.spire.svc:8080/keys"
 
 
 def subject(way: str, agent: str) -> str:
