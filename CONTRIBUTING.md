@@ -31,6 +31,13 @@ One for a gateway that makes the exchange goes in `gateway.py`, one for a gatewa
 as a name in `WRONG` in `tests/fake_mcp_gateway.py` with a line in `tests/test_mcp_checks.py` that says what the check then
 answers. An MCP question is asked in every arrangement of `HANDS_ON`, so it has to make sense in each.
 
+## Add a question about signing in
+
+It goes in `signin.py` and starts with `signed_in()`, which shows that the credential works before anything is tried with
+another. `tests/test_signin.py` has to show it pass and fail: with a rule of Keycloak's left out (`overlooks`), one it does
+not have (`also`), or a platform that behaves differently, in `tests/fake_platform.py`. Put it before `gone-workload`, which
+takes the agent away.
+
 ## Add a system
 
 Implement the `System` protocol in `agent_identity_bench/system.py`. The one rule that matters is the difference

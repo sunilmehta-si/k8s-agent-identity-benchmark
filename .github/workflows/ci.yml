@@ -49,11 +49,12 @@ jobs:
       - name: Build the image on the pinned base
         run: |
           . deploy/versions.env
-          docker build -q --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" -t aib:dev . >/dev/null
+          docker build -q --build-arg "PYTHON_IMAGE=${PYTHON_IMAGE}" --build-arg "SPIRE_AGENT_IMAGE=${SPIRE_AGENT_IMAGE}" -t aib:dev . >/dev/null
       - name: Run it as the cluster does, read-only and not as root
         run: |
           [ "$(docker run --rm --entrypoint id aib:dev -u)" = 10001 ]
           docker run --rm --read-only aib:dev run --mode delegation --hops 1 -o - | diff - examples/reference/delegation-1.json
+          docker run --rm --read-only --entrypoint /opt/spire/bin/spire-agent aib:dev --version
           docker run --rm --entrypoint pip aib:dev list --format=freeze | sed 's/==.*//' | sort | tee /dev/stderr \
             | diff - <(printf '%s\n' k8s-agent-identity-benchmark pip setuptools)
 

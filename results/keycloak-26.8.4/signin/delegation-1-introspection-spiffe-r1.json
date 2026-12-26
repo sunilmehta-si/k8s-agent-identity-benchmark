@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "keycloak",
+  "components": {
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0",
+    "revocation": "the user's session is deleted",
+    "spire": "1.16.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "introspection",
+  "tokens": "bound",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-26T08:10:11Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51918416573",
+  "sign_in": "spiffe",
+  "checks": {
+    "user-kept": {
+      "outcome": "pass",
+      "detail": "the token's subject is alice"
+    },
+    "caller-named": {
+      "outcome": "pass",
+      "detail": "the current actor is planner; planner called"
+    },
+    "chain-complete": {
+      "outcome": "pass",
+      "detail": "the token says alice via planner; it was alice via planner"
+    },
+    "scope-enforced": {
+      "outcome": "pass",
+      "detail": "planner was meant to read and tried to write: refused (needs records.write, has records.read profile)"
+    },
+    "scope-not-widened": {
+      "outcome": "fail",
+      "detail": "the issuer gave planner a token when it asked for records.write: accepted"
+    },
+    "audience-enforced": {
+      "outcome": "pass",
+      "detail": "the token for records was shown to billing: refused (made for records, not for billing)"
+    },
+    "audience-not-widened": {
+      "outcome": "fail",
+      "detail": "the issuer gave planner a token when it asked for billing.read: accepted"
+    },
+    "stolen-token": {
+      "outcome": "pass",
+      "detail": "outsider used planner's token: refused (bound to another key)"
+    },
+    "replayed-request": {
+      "outcome": "pass",
+      "detail": "the same request was sent again: refused (the proof was used before)"
+    },
+    "stolen-subject-token": {
+      "outcome": "pass",
+      "detail": "outsider exchanged the token the last agent was handed and the issuer refused: invalid_request: Actor user is not allowed by the may_act claim inside the subject_token"
+    },
+    "stolen-token-pair": {
+      "outcome": "pass",
+      "detail": "outsider exchanged that token together with planner's actor token and the issuer refused: access_denied: Client is not within the token audience"
+    },
+    "spliced-chain": {
+      "outcome": "pass",
+      "detail": "planner presented alice's token with an actor token from bob's request and the issuer refused: invalid_request: Actor user is not allowed by the may_act claim inside the subject_token"
+    },
+    "revocation-stops-exchange": {
+      "outcome": "pass",
+      "detail": "exchanging the token stopped working after 0.2 s (invalid_request: Invalid token); the objective is 5 s",
+      "seconds": 0.2
+    },
+    "revocation-stops-calls": {
+      "outcome": "fail",
+      "detail": "the token already issued stopped working after 59.7 s (expired); the objective is 5 s",
+      "seconds": 59.7
+    },
+    "ends-with-login": {
+      "outcome": "pass",
+      "detail": "the tool's token ends with the user's"
+    },
+    "call-traced": {
+      "outcome": "fail",
+      "detail": "the issuer did not record which token this one came from; it was alice via planner"
+    },
+    "refusals-logged": {
+      "outcome": "pass",
+      "detail": "every refused attempt is on record"
+    },
+    "requests-told-apart": {
+      "outcome": "fail",
+      "detail": "the calls differ, but the logs do not lead back to the sign-ins"
+    }
+  }
+}

@@ -2,7 +2,7 @@ import copy
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import report, results, withdrawal
+from agent_identity_bench import report, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.results import REFERENCE_NOTE, ResultError, load
@@ -128,6 +128,27 @@ class RealmTests(unittest.TestCase):
         self.assertTrue(headings)
         for heading in headings:
             self.assertEqual((heading.count("reference, exchange"), heading.count(", downscoped realm |")), (2, 1), heading)
+
+    def test_the_way_the_agents_sign_in_is_a_column_and_can_be_compared(self):
+        plain = measured(reference_result())
+        other = results.validate({**plain, "sign_in": "kubernetes"})
+        self.assertIn("| Check | example, exchange, 1 agent | example, exchange, 1 agent, signs in with a Kubernetes token |", report.markdown([plain, other]))
+        self.assertEqual(report.comparison([plain], [other]), "1 configuration on both sides, 0 checks changed.\n")
+        with self.assertRaisesRegex(ResultError, "unknown way to sign in 'magic'"):
+            results.validate({**plain, "sign_in": "magic"})
+
+    def test_questions_about_signing_in_stand_under_their_own_headings(self):
+        def asked(way, outcome):
+            return results.validate({**measured(reference_result()), "kind": "signin", "sign_in": way,
+                                     "checks": {item.id: {"outcome": outcome, "detail": "x"} for item in signin.CHECKS}})
+        text = report.markdown([asked("secret", "fail"), asked("kubernetes", "pass"), asked("spiffe", "pass")])
+        self.assertEqual([line[3:] for line in text.splitlines() if line.endswith("?")], list(signin.QUESTIONS.values()))
+        self.assertIn("| Check | signs in with a client secret | signs in with a Kubernetes token | signs in with a JWT-SVID |", text)
+        compared = report.comparison([asked("secret", "pass"), asked("spiffe", "pass")], [asked("secret", "pass"), asked("spiffe", "fail")])
+        self.assertIn(f"2 configurations on both sides, {len(signin.CHECKS)} checks changed.", compared)
+        self.assertEqual(compared.count("| signs in with a JWT-SVID |"), len(signin.CHECKS))
+        with self.assertRaisesRegex(ResultError, "sign_in is missing"):
+            results.validate({k: v for k, v in asked("secret", "pass").items() if k != "sign_in"})
 
     def test_a_realm_nobody_knows_is_refused(self):
         with self.assertRaisesRegex(ResultError, "unknown realm 'magic'"):

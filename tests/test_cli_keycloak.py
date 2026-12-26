@@ -9,11 +9,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from agent_identity_bench import mcp, results, web
+from agent_identity_bench import cli, mcp, results, signin, web
 from agent_identity_bench.clock import RealClock
 from agent_identity_bench.keycloak import EXCHANGE_GRANT
 from agent_identity_bench.system import SystemFailure
 from tests.fake_keycloak import FakeKeycloak
+from tests.fake_platform import FakePlatform
 from tests.test_cli import aib
 from tests.test_server import serve
 
@@ -36,13 +37,16 @@ class KeycloakCommandTests(unittest.TestCase):
         self.secrets.write_text(aib("keycloak", "secrets")[1])
 
     def start_tool(self, name, *options):
-        env = {**os.environ, "AIB_TOOL_SECRET": json.loads(self.secrets.read_text())[name], "PYTHONPATH": str(ROOT)}
-        process = subprocess.Popen([sys.executable, "-m", "agent_identity_bench", "tool", name, "--url", self.url, "--base-url",
-                                    f"http://{name}.invalid", "--port", "0", *options], stdout=subprocess.PIPE, text=True, env=env)
+        return self.start({"AIB_TOOL_SECRET": json.loads(self.secrets.read_text())[name]}, "tool", name, "--url", self.url, "--base-url",
+                          f"http://{name}.invalid", *options)
+
+    def start(self, settings, *command):
+        process = subprocess.Popen([sys.executable, "-m", "agent_identity_bench", *command[:2], "--port", "0", *command[2:]], stdout=subprocess.PIPE,
+                                   text=True, env={**os.environ, **settings, "PYTHONPATH": str(ROOT)})
         self.addCleanup(process.stdout.close)
         self.addCleanup(lambda: self.assertEqual(process.wait(20), 0))      # SIGTERM ends it, as Kubernetes needs
         self.addCleanup(process.terminate)
-        return "http://" + process.stdout.readline().split("listens on ")[1].split(",")[0]
+        return "http://" + process.stdout.readline().split("listens on ")[1].split(",")[0].strip()
 
     def test_secrets_setup_tools_and_run_end_in_a_result(self):
         self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 2)[0], 0)
@@ -59,6 +63,52 @@ class KeycloakCommandTests(unittest.TestCase):
         self.assertEqual(result["checks"]["chain-complete"]["outcome"], "pass")
         for secret in json.loads(self.secrets.read_text()).values():
             self.assertNotIn(secret, out.read_text() + text)
+
+    def start_agents(self, way):
+        """The three agents as processes, and what `--agents` has to say to find them."""
+        secrets, tokens = json.loads(self.secrets.read_text()), self.tmp / "tokens"
+        platform = self.fake.platform = FakePlatform(way, self.fake.clock, secrets, self.fake.issuer.url)
+        addresses = {}
+        for name in ("planner", "researcher", "outsider"):
+            for purpose in ("keycloak", "elsewhere"):
+                (tokens / name).mkdir(parents=True, exist_ok=True)
+                (tokens / name / purpose).write_text(platform.credential(name, purpose))
+            addresses[name] = self.start({"AIB_AGENT_SECRET": secrets[name], "AIB_HANDOVER_KEY": secrets["handover"]}, "agent", name,
+                                         "--audience", self.fake.issuer.url, "--tokens", str(tokens / name))
+        real = cli.workload.Pods
+        patch = mock.patch.object(cli.workload, "Pods", lambda way, _names, key, cluster: real(way, addresses, key, cluster))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def signin(self, way, *options):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, "--sign-in", way)[0], 0)
+        self.start_agents(way)
+        records, out = self.start_tool("records"), self.tmp / "s.json"
+        cluster = mock.Mock(**{"vouches.return_value": True})
+        with mock.patch.object(cli, "Cluster", return_value=cluster), mock.patch.object(signin, "FOREVER", 1), mock.patch.object(signin, "AGE", 1):
+            done = aib("keycloak", "signin", "--url", self.url, "--secrets", self.secrets, "--records", records, "--validation", "introspection",
+                       "--lifetime", 3, "--every", 0.2, "--sign-in", way, "--component", "keycloak=stand-in", "-o", out, *options)
+        return done, cluster, results.load(out) if out.exists() else None
+
+    def test_agents_with_a_secret_are_asked_how_they_sign_in(self):
+        (code, text, err), cluster, result = self.signin("secret", "--agents", "http://NAME.invalid")
+        self.assertEqual((code, err), (0, ""), text)
+        cluster.remove.assert_called_once_with("planner")
+        self.assertEqual((result["kind"], result["sign_in"], result["tokens"]), ("signin", "secret", "bound"))
+        self.assertIn("\nCan someone else sign in as the agent?\n  pass        other-workload:", text)
+        self.assertEqual({name for name, f in result["checks"].items() if f["outcome"] == "skipped"}, {"other-audience", "whole-life"})
+
+    def test_the_checks_run_with_agents_that_sign_in_with_a_platforms_token(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, "--sign-in", "kubernetes")[0], 0)
+        self.start_agents("kubernetes")
+        records, billing, out = self.start_tool("records"), self.start_tool("billing"), self.tmp / "k.json"
+        command = ("keycloak", "run", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, "--records", records, "--billing", billing, "--hops", 1,
+                   "--validation", "introspection", "--every", 0.2, "--component", "keycloak=stand-in", "--sign-in", "kubernetes")
+        code, text, err = aib(*command, "--agents", "http://NAME.invalid", "-o", out)
+        self.assertEqual((code, err), (0, ""), text)
+        self.assertEqual(results.load(out)["sign_in"], "kubernetes")
+        self.assertEqual({e["details"]["client_auth_method"] for e in self.fake.sign_ins}, {"federated-jwt"})
+        self.assertIn("--sign-in kubernetes needs --agents", aib(*command)[2])
 
     def test_every_tool_speaks_mcp_and_one_that_trusts_its_gateway_needs_no_token(self):
         for options, status in (((), 401), (("--validation", "none"), 200)):
@@ -159,6 +209,7 @@ class KeycloakCommandTests(unittest.TestCase):
         self.secrets.write_text("{}")
         self.assertIn("not a file written by", aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[2])
         self.assertIn("AIB_TOOL_SECRET is not set", aib("tool", "records", "--url", self.url, "--base-url", "http://x")[2])
+        self.assertIn("AIB_AGENT_SECRET and AIB_HANDOVER_KEY have to be set", aib("agent", "planner", "--audience", "http://x")[2])
         self.assertEqual(self.fake.created, [])
 
     def test_a_keycloak_that_is_not_there_is_one_line_on_stderr(self):

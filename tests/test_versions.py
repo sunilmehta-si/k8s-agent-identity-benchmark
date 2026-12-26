@@ -55,7 +55,7 @@ class ReportTests(unittest.TestCase):
 
     def test_a_current_pin_and_the_node_image_are_reported(self):
         rows = versions.report(dict.fromkeys(COMPONENTS, "v1.0.0"), lambda _repo: [Release((1, 0, 0), TODAY)])
-        self.assertIn("0 of 5 have a newer release", markdown(rows, True, TODAY))
+        self.assertIn("0 of 6 have a newer release", markdown(rows, True, TODAY))
         self.assertIn("**not listed", markdown(rows, False, TODAY))
 
     def test_the_command_reads_github_and_fails_on_a_node_image_from_another_release(self):

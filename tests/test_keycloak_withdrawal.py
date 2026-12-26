@@ -66,7 +66,7 @@ class WithdrawalTests(unittest.TestCase):
         self.assertEqual(self.tried("disable-agent"), {"exchange": "withdrawal", "call": "withdrawal"})
         self.assertEqual((self.bench.system.disabled, self.bench.fake.issuer.disabled), (set(), set()))
         self.bench.system._secret = {**self.bench.secrets, "planner": "wrong"}
-        with self.assertRaisesRegex(SystemFailure, "invalid_client"):
+        with self.assertRaisesRegex(SystemFailure, "unauthorized_client"):
             self.bench.system.own_token("planner")
 
     def test_a_token_that_keycloak_did_not_take_is_not_taken_for_revoked(self):
