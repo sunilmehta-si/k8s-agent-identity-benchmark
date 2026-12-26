@@ -3,7 +3,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-from agent_identity_bench import __version__, gateway, mcp_checks, report, results
+from agent_identity_bench import __version__, credentials, gateway, mcp_checks, report, results, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -275,6 +275,13 @@ class ClaimTests(unittest.TestCase):
         section = METHODOLOGY.split("## A gateway in front of an MCP server")[1].split("\n## ")[0]
         self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(mcp_checks.HANDS_ON))
         self.assertIn(f"tried for {mcp_checks.LATE:g} seconds after its expiry", section)
+
+    def test_the_questions_about_signing_in_are_the_ones_described(self):
+        section = METHODOLOGY.split("## How the agents sign in")[1].split("\n## ")[0]
+        self.assertIn(f"asks {WORDS[len(signin.CHECKS)]} questions", section)
+        self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(credentials.WAYS))
+        self.assertLessEqual(set(re.findall(r"`([a-z]+-[a-z-]+)`", section)), {item.id for item in signin.CHECKS})
+        self.assertIn(f"is {signin.AGE:g} seconds old", section.replace("\n", " "))
 
     def test_the_ways_to_withdraw_are_as_many_as_it_says(self):
         self.assertIn(f"withdrawn in {WORDS[len(WAYS) - 1]} ways and once not at all", (ROOT / "CHANGELOG.md").read_text())
