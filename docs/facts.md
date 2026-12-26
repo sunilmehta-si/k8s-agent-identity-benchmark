@@ -104,6 +104,10 @@ Read on 26 December 2026, at the same release, with SPIRE 1.16.0 and the Kuberne
   anything is checked, so a refused sign-in should show who tried. Kubernetes puts a `jti` in every token. SPIRE leaves it
   out unless the registration entry asks for one, and then its agent keeps none back
   ([create.go](https://github.com/spiffe/spire/blob/v1.16.0/cmd/spire-server/cli/entry/create.go)).
+- A sign-in that is refused gets `invalid_client`, except with a wrong secret: then it is `unauthorized_client` with a 401
+  ([ClientIdAndSecretAuthenticator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/client/ClientIdAndSecretAuthenticator.java)).
+  The same code with a 400 says that the client may not do what it asked for. The first run on a cluster showed this; the
+  checks had taken a wrong secret for a mistake in the set-up.
 - Kubernetes issues no token for less than 10 minutes, and the kubelet replaces one when 80 % of its life is over
   ([Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/)).
 
