@@ -17,7 +17,7 @@ First stage, with Keycloak 26.8.4 measured, and agentgateway v1.8.1 in front of 
 - Keycloak as a system under test: realm set-up through the Admin API, scripted sign-in with consent, standard and
   delegated exchange with DPoP, revocation by ending the session, and its events as the issuer's log.
 - The tool as an HTTP server that validates tokens by introspection or offline and logs whom each call named.
-- `aib`: `run`, `keycloak`, `tool`, `report`, `compare`, `checks`, `faults`, `withdrawals`, `inspect` and `versions`.
+- `aib`: `run`, `keycloak`, `tool`, `agent`, `report`, `compare`, `checks`, `faults`, `withdrawals`, `inspect` and `versions`.
 - `aib keycloak withdraw`: a request withdrawn in nine ways and once not at all, each timed until neither the exchange nor
   the token in hand works any more.
 - `aib keycloak setup --downscope`: a realm whose client policy refuses an exchange for more than the subject token has,

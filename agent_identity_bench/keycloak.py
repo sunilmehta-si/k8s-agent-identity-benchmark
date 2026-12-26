@@ -28,6 +28,7 @@ EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange"
 ACCESS_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 BUILTIN_SCOPES = ["acr", "basic", "profile", "roles", "web-origins"]
 EVENT_TYPES = ("CODE_TO_TOKEN", "TOKEN_EXCHANGE")
+HANDOVER = "handover"                               # what the checks show an agent's pod to be given its credential
 SIGN_IN_EVENT = "CLIENT_LOGIN"                      # an agent getting a token for itself
 EVENT_CAP = 10_000
 # What the token endpoint answers when the setup is wrong rather than the request refused.
@@ -35,8 +36,8 @@ SETUP_ERRORS = {"invalid_client", "unauthorized_client", "unsupported_grant_type
 
 
 def new_secrets() -> dict[str, str]:
-    """One random secret per client and user, for one run of a throwaway cluster."""
-    return {name: secrets.token_urlsafe(24) for name in (PORTAL, *WORKLOADS, *TOOLS, *USERS)}
+    """One random secret per client and user, and the handover key, for one run of a throwaway cluster."""
+    return {name: secrets.token_urlsafe(24) for name in (PORTAL, *WORKLOADS, *TOOLS, *USERS, HANDOVER)}
 
 
 def for_agent(agent: str) -> str:
