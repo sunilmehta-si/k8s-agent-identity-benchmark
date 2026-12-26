@@ -126,7 +126,8 @@ class FakeKeycloak(ThreadingHTTPServer):
         if not provider or not (provider["enabled"] or "trust" in self.overlooks) or form["client_assertion_type"] != credentials.ASSERTION[provider["providerId"]]:
             return unknown
         if found[0]["clientId"] != form["client_id"] and "client" not in self.overlooks:
-            return unknown                          # its own words for this are lost: the next authenticator is asked, and knows nobody
+            details["authentication_error_detail"] = "client_id parameter does not match authenticated client"
+            return details["authentication_error_detail"]
         if not self.platform.verified(credential) and "signature" not in self.overlooks:
             return unknown
         reason = None

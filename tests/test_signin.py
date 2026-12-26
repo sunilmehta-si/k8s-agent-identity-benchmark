@@ -83,6 +83,11 @@ class SignInCheckTests(unittest.TestCase):
                 run_check(next(item for item in CHECKS if item.id == name), bench.ctx)
                 bench.system.sign_in_as("planner", bench.platform.credential("planner"))
 
+    def test_another_workload_is_told_that_it_is_not_this_client(self):
+        """What the first run on a cluster said. A stand-in that is vaguer than Keycloak would hide a check that tells less."""
+        for way in (KUBERNETES, SPIFFE):
+            self.assertIn("client_id parameter does not match authenticated client", self.one("other-workload", way).detail)
+
     def test_an_agent_that_cannot_sign_in_at_all_answers_nothing(self):
         bench = self.bench(SPIFFE)
         bench.system.distrust("planner")
