@@ -25,7 +25,12 @@ First stage, with Keycloak 26.8.4 measured, and agentgateway v1.8.1 in front of 
 - `aib keycloak gateway`: eight questions for a gateway that makes the exchange itself, with its cache on or off.
 - `aib keycloak mcp`: thirteen questions for a gateway in front of an MCP server (2026-07-28), once for each thing it can
   hand on to the server: nothing, the token it was sent, or an exchanged one. `aib tool` answers MCP beside plain HTTP.
+- `aib keycloak signin`: thirteen questions about how an agent signs in at Keycloak and who else could, with a client secret,
+  a Kubernetes service account token or a JWT-SVID from SPIRE.
+- `aib agent`: an agent as a workload, in a pod with a service account of its own, and `--sign-in` to run the eighteen
+  checks and the withdrawals with agents that hold no secret.
 - `aib compare` goes through the kinds of results two directories share, the gateway's answers included.
 - A results format that says whether a run is `reference` or `measured`, holds no tokens, and is never mixed in a table.
 - Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
+- SPIRE's keys over HTTP, by its OIDC discovery provider, and a registration entry for each of the three agents.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.

@@ -281,6 +281,7 @@ class ClaimTests(unittest.TestCase):
         self.assertIn(f"asks {WORDS[len(signin.CHECKS)]} questions", section)
         self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(credentials.WAYS))
         self.assertLessEqual(set(re.findall(r"`([a-z]+-[a-z-]+)`", section)), {item.id for item in signin.CHECKS})
+        self.assertIn(f"`aib keycloak signin`: {WORDS[len(signin.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
         self.assertIn(f"is {signin.AGE:g} seconds old", section.replace("\n", " "))
 
     def test_the_ways_to_withdraw_are_as_many_as_it_says(self):

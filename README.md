@@ -157,6 +157,14 @@ envsubst:
 make cluster MODE=delegation HOPS=1
 ```
 
+How the agents sign in is asked with a realm and three agent pods of its own, on the same cluster:
+
+```bash
+make signin SIGN_IN=spiffe
+```
+
+It takes about ten minutes, most of which is a wait for a token to run out.
+
 The scripts act on the kubectl context `kind-aib` and refuse any other. Images are pinned by digest in
 [deploy/versions.env](deploy/versions.env).
 
