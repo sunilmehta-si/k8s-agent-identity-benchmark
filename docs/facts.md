@@ -76,6 +76,51 @@ Latest stable release: [26.8.4](https://github.com/keycloak/keycloak/releases/ta
 An earlier note of mine said Keycloak delegation is "single-hop only". For chaining a delegated token that is right
 for 26.8.4 and already wrong for `main`.
 
+### Signing in as a workload
+
+Read on 26 December 2026, at the same release, with SPIRE 1.16.0 and the Kubernetes documentation beside it.
+
+- A client can sign in with a token from somebody the realm trusts, instead of a secret. The trust is an identity provider
+  in the realm, and the client names it and the subject it goes by there
+  ([FederatedJWTClientAuthenticator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/client/FederatedJWTClientAuthenticator.java)).
+  For Kubernetes service accounts this is on by default. For SPIFFE it is a **preview** feature.
+- The token is checked against the platform's published keys and nobody is asked about it: signature, audience, expiry
+  ([KubernetesIdentityProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/broker/kubernetes/KubernetesIdentityProvider.java),
+  [SpiffeIdentityProvider.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/broker/spiffe/SpiffeIdentityProvider.java)). Kubernetes warns that a token checked in
+  this way still counts after its pod is gone, and that a TokenReview is the way to know
+  ([Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)).
+- Its audience has to be the realm's issuer and nothing beside it. A `client_id` sent with it has to be the client it
+  belongs to
+  ([AbstractJWTClientValidator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/client/AbstractJWTClientValidator.java)).
+- It can be used any number of times. Both providers permit that, and the documentation for SPIFFE says so.
+- There is a second limit beside the expiry: a token is refused once it was issued too long ago, after **3600 seconds for
+  Kubernetes and 300 for SPIFFE**, unless the provider's `fedClientAssertionMaxExp` says otherwise
+  ([AbstractBaseJWTValidator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/client/AbstractBaseJWTValidator.java)).
+- SPIRE's agent keeps a JWT-SVID and hands out the same one until about half its life is over
+  ([rotationutil.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/common/rotationutil/rotationutil.go)). The default life
+  is 5 minutes, which fits. With one of 15, the agent hands out for 2 minutes and more what Keycloak no longer takes.
+- The event of a sign-in has room for the token's issuer, subject and `jti`
+  ([ClientAssertionState.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/client/ClientAssertionState.java)). It is filled in before
+  anything is checked, so a refused sign-in should show who tried. Kubernetes puts a `jti` in every token. SPIRE leaves it
+  out unless the registration entry asks for one, and then its agent keeps none back
+  ([create.go](https://github.com/spiffe/spire/blob/v1.16.0/cmd/spire-server/cli/entry/create.go)).
+- Kubernetes issues no token for less than 10 minutes, and the kubelet replaces one when 80 % of its life is over
+  ([Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/)).
+
+What the runs should therefore show, written down before the first of them:
+
+| | A client secret | A Kubernetes token | A JWT-SVID |
+|---|---|---|---|
+| ends by itself | no | after 10 minutes | after 5 minutes |
+| works for as long as the platform hands it out | has no end | yes | not with a life of 15 minutes |
+| another workload's, a forged one, one for another audience | refused | refused | refused |
+| copied from the pod it was made for | works | works | works |
+| after its pod is deleted | works for good | works until it expires | works until it expires |
+| Keycloak's log names the workload | no | yes | yes |
+| Keycloak's log names the credential | no | yes | no |
+
+None of the eighteen checks should come out differently: they begin after the sign-in.
+
 ## agentgateway
 
 Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.1) (1 December 2026).
