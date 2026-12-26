@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from agent_identity_bench.cli import VALIDATIONS
+from agent_identity_bench.credentials import SECRET, WAYS
 from agent_identity_bench.mcp_checks import HANDS_ON
 from agent_identity_bench.system import AGENTS, MODES
 from tests.test_deploy import one
@@ -87,6 +88,15 @@ class ClusterTests(unittest.TestCase):
         self.assertEqual([run.split()[1] for run in runs], list(HANDS_ON))
         reported = re.search(r"runs=\((out/mcp-nothing.*)\)", self.JOBS["report"]["steps"][-2]["run"])[1]
         self.assertEqual(reported.split(), [f"out/mcp-{name}-*.json" for name in HANDS_ON])
+
+    def test_every_way_to_sign_in_is_asked_about_and_the_checks_run_again_with_those_that_are_new(self):
+        job = self.JOBS["signin"]
+        self.assertEqual(job["strategy"]["matrix"]["sign_in"], list(WAYS))
+        again = next(s for s in job["steps"] if "scripts/run.sh" in s.get("run", ""))
+        self.assertIn(f"matrix.sign_in != '{SECRET}'", again["if"])
+        self.assertLess(again["run"].index("scripts/agents-up.sh"), again["run"].index("scripts/run.sh"))
+        reported = re.search(r"runs=\((out/signin/signin-.*)\)", self.JOBS["report"]["steps"][-2]["run"])[1]
+        self.assertEqual(reported.split(), [f"out/signin/signin-{way}-*.json" for way in WAYS])
 
     def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
         parts = set(self.JOBS) - {"report"}

@@ -14,7 +14,7 @@ on:
       what:
         description: What to measure
         type: choice
-        options: [everything, checks, downscoped, withdrawals, gateway, mcp]
+        options: [everything, checks, downscoped, withdrawals, gateway, mcp, signin]
         default: everything
       repeats:
         description: Runs per configuration, each on its own cluster (JSON list)
@@ -172,7 +172,6 @@ jobs:
   gateway:
     # agentgateway making the exchange itself, with its cache on and then off on the same cluster. The tools ask Keycloak
     # about each token, so what still gets through after a sign-out gets through although somebody asked.
-    # An identity from SPIRE comes last: it runs, and is not under test yet.
     if: contains(fromJSON('["", "everything", "gateway"]'), inputs.what || '')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -201,9 +200,6 @@ jobs:
       - name: The gateway with its cache off
         if: success() || failure()
         run: scripts/gateway.sh off introspection out "$REPEAT" "$LIFETIME"
-      - name: A workload identity from SPIRE
-        if: success() || failure()
-        run: scripts/spire.sh
       - name: Diagnostics
         if: failure()
         run: scripts/diagnose.sh
@@ -256,8 +252,50 @@ jobs:
           path: out/*.json
           if-no-files-found: warn
 
+  signin:
+    # The agents as workloads: how they sign in with each kind of credential, and who else could. Then the eighteen checks
+    # again with agents that sign in with their platform's word, which should make no difference to any of them.
+    if: contains(fromJSON('["", "everything", "signin"]'), inputs.what || '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        sign_in: [secret, kubernetes, spiffe]
+        repeat: ${{ fromJSON(inputs.repeats || (github.event_name == 'push' && '[1]' || '[1, 2, 3]')) }}
+    env:
+      SIGN_IN: ${{ matrix.sign_in }}
+      REPEAT: ${{ matrix.repeat }}
+      LIFETIME: ${{ inputs.lifetime || '60' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kind
+        run: |
+          scripts/install-kind.sh "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Cluster and image
+        run: scripts/cluster-up.sh
+      - name: How the agents sign in
+        run: scripts/signin.sh "$SIGN_IN" out/signin "$REPEAT" "$LIFETIME"
+      - name: The checks, with agents that sign in that way
+        if: (success() || failure()) && matrix.sign_in != 'secret'
+        run: |
+          scripts/agents-up.sh "$SIGN_IN"
+          scripts/run.sh delegation 1 introspection out/signin "$REPEAT" "$LIFETIME" "$SIGN_IN"
+      - name: Diagnostics
+        if: failure()
+        run: scripts/diagnose.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: signin-${{ matrix.sign_in }}-r${{ matrix.repeat }}
+          path: out/signin/*.json
+          if-no-files-found: warn
+
   report:
-    needs: [checks, downscoped, withdrawals, gateway, mcp]
+    needs: [checks, downscoped, withdrawals, gateway, mcp, signin]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -275,6 +313,11 @@ jobs:
           pattern: downscoped-*
           merge-multiple: true
           path: out/downscoped
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signin-*
+          merge-multiple: true
+          path: out/signin
       - name: Side by side
         run: |
           shopt -s nullglob
@@ -295,7 +338,14 @@ jobs:
             python3 -m agent_identity_bench report "${runs[@]}" -o "out/$asked.md"
             cat "out/$asked.md" >> "$GITHUB_STEP_SUMMARY"
           done
-          ls out/*.md out/downscoped/*.md
+          for made in signin checks; do
+            runs=(out/signin/signin-secret-*.json out/signin/signin-kubernetes-*.json out/signin/signin-spiffe-*.json)
+            [ "$made" = signin ] || runs=(out/signin/delegation-1-*.json)
+            [ "${#runs[@]}" -gt 0 ] || continue
+            python3 -m agent_identity_bench report "${runs[@]}" -o "out/signin/$made.md"
+            cat "out/signin/$made.md" >> "$GITHUB_STEP_SUMMARY"
+          done
+          ls out/*.md out/downscoped/*.md out/signin/*.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: comparison
