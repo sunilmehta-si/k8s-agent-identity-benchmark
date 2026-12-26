@@ -3,7 +3,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-from agent_identity_bench import __version__, gateway, mcp_checks, report, results
+from agent_identity_bench import __version__, credentials, gateway, mcp_checks, report, results, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -183,6 +183,72 @@ class GatewayResultTests(unittest.TestCase):
         self.assertEqual((self.dir / "gateway.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
+class SignInResultTests(unittest.TestCase):
+    """What the README says about signing in, and the eighteen checks with agents that sign in without a secret."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/keycloak-26.8.4/signin"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("signin-*.json"))]
+        cls.checks = [results.load(path) for path in sorted(cls.dir.glob("delegation-1-*.json"))]
+        cls.section = README.split("## How an agent signs in to Keycloak")[1].split("\n## ")[0]
+
+    def found(self, check, way):
+        return [r["checks"][check] for r in self.runs if r["sign_in"] == way]
+
+    def test_the_runs_are_three_for_each_way_on_the_releases_named(self):
+        self.assertEqual(Counter(r["sign_in"] for r in self.runs), {way: 3 for way in credentials.WAYS})
+        self.assertEqual(Counter(r["sign_in"] for r in self.checks), {way: 3 for way in credentials.WAYS if way != credentials.SECRET})
+        self.assertEqual({(r["evidence"], r["components"]["keycloak"], r["token_lifetime_seconds"]) for r in (*self.runs, *self.checks)},
+                         {("measured", "26.8.4", 60)})
+        self.assertEqual({r["components"]["spire"] for r in self.runs if r["sign_in"] == credentials.SPIFFE}, {"1.16.0"})
+        listed = (ROOT / "results/README.md").read_text()
+        for url in {r["run_url"] for r in (*self.runs, *self.checks)}:
+            self.assertIn(url, listed)
+
+    def test_the_table_has_every_check_that_differs_or_fails_and_is_the_runs(self):
+        rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)` \| (\w+) \| (\w+) \| (\w+) \|$", self.section, re.M)}
+        for item in signin.CHECKS:
+            outcomes = [{f["outcome"] for f in self.found(item.id, way)} for way in credentials.WAYS]
+            self.assertEqual([len(seen) for seen in outcomes], [1, 1, 1], f"the repeats of {item.id} do not agree")
+            cells = tuple(seen.pop() for seen in outcomes)
+            self.assertNotIn("error", cells, item.id)
+            if item.id in rows:
+                self.assertEqual(rows[item.id], cells, item.id)
+            else:
+                self.assertLessEqual(set(cells), {"pass", "skipped"}, f"{item.id} is not in the table")
+
+    def test_the_eighteen_checks_are_what_they_were_with_a_secret(self):
+        before = [results.load(path) for path in sorted(self.dir.parent.glob("delegation-1-introspection-*.json"))]
+        for way in (credentials.KUBERNETES, credentials.SPIFFE):
+            after = [r for r in self.checks if r["sign_in"] == way]
+            for check in CHECKS:
+                self.assertEqual({r["checks"][check.id]["outcome"] for r in after}, {r["checks"][check.id]["outcome"] for r in before}, (way, check.id))
+
+    def test_the_reports_are_made_from_the_files_beside_them(self):
+        order = list(credentials.WAYS).index
+        for name, runs in (("signin", self.runs), ("checks", self.checks)):
+            self.assertEqual((self.dir / f"{name}.md").read_text(encoding="utf-8"),
+                             report.markdown(sorted(runs, key=lambda r: order(r["sign_in"]))))
+
+    def test_the_claims_below_the_table(self):
+        section = " ".join(self.section.split())
+        disowned = [float(re.search(r"disowned it after ([\d.]+) s", f["detail"])[1]) for f in self.found("gone-workload", credentials.KUBERNETES)]
+        self.assertIn(f"disowned the same token within {max(disowned):g} seconds", section)
+        calls = [f["seconds"] for way in credentials.WAYS for f in self.found("distrusted-calls", way)]
+        self.assertIn(f"to the end of its 60-second life, {max(calls):g} seconds at most", section)
+        for way, minutes in ((credentials.KUBERNETES, 10), (credentials.SPIFFE, 5)):
+            self.assertEqual({f["detail"] for f in self.found("expires-by-itself", way)}, {f"it was made to live {minutes * 60} s"})
+            for finding in self.found("gone-workload", way):
+                self.assertIn("Token is not active", finding["detail"])
+            self.assertLessEqual(max(f["seconds"] for f in self.found("distrusted-sign-in", way)), 1)
+        self.assertIn("a copy of the token lasts at most its 10 minutes, a copy of the JWT-SVID its 5", section.lower().replace("jwt-svid", "JWT-SVID"))
+        for finding in self.found("gone-workload", credentials.SECRET):
+            self.assertNotIn("seconds", finding)
+        for finding in self.found("whole-life", credentials.SPIFFE):
+            self.assertIn("a life of 900 s the platform still handed it out, and it was refused (invalid_client: Token was issued too far", finding["detail"])
+
+
 class McpResultTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -275,6 +341,14 @@ class ClaimTests(unittest.TestCase):
         section = METHODOLOGY.split("## A gateway in front of an MCP server")[1].split("\n## ")[0]
         self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(mcp_checks.HANDS_ON))
         self.assertIn(f"tried for {mcp_checks.LATE:g} seconds after its expiry", section)
+
+    def test_the_questions_about_signing_in_are_the_ones_described(self):
+        section = METHODOLOGY.split("## How the agents sign in")[1].split("\n## ")[0]
+        self.assertIn(f"asks {WORDS[len(signin.CHECKS)]} questions", section)
+        self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(credentials.WAYS))
+        self.assertLessEqual(set(re.findall(r"`([a-z]+-[a-z-]+)`", section)), {item.id for item in signin.CHECKS})
+        self.assertIn(f"`aib keycloak signin`: {WORDS[len(signin.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
+        self.assertIn(f"is {signin.AGE:g} seconds old", section.replace("\n", " "))
 
     def test_the_ways_to_withdraw_are_as_many_as_it_says(self):
         self.assertIn(f"withdrawn in {WORDS[len(WAYS) - 1]} ways and once not at all", (ROOT / "CHANGELOG.md").read_text())

@@ -11,6 +11,8 @@ NS=aib
 KEYCLOAK=http://keycloak.aib.svc:8080
 RECORDS=http://records.aib.svc:8080
 BILLING=http://billing.aib.svc:8080
+spire_release="${SPIRE_SERVER_IMAGE%@*}" spire_release="${spire_release##*:}"
+AGENTS=http://NAME.aib.svc:8080      # aib puts each agent's name there
 
 require_context() {
   local current
@@ -24,20 +26,23 @@ require_context() {
 # render FILE: the manifest with its placeholders filled in. Only these names, so a $ in a configuration stays one.
 render() {
   # shellcheck disable=SC2016
-  envsubst '${KEYCLOAK_IMAGE} ${AGENTGATEWAY_IMAGE} ${SPIRE_SERVER_IMAGE} ${SPIRE_AGENT_IMAGE} ${VALIDATION} ${GATEWAY_CACHE_ENTRIES} ${JOB} ${ARGS}' \
+  envsubst '${KEYCLOAK_IMAGE} ${AGENTGATEWAY_IMAGE} ${SPIRE_SERVER_IMAGE} ${SPIRE_AGENT_IMAGE} ${SPIRE_KEYS_IMAGE} ${VALIDATION} ${GATEWAY_CACHE_ENTRIES} ${AGENT} ${TOKEN_SECONDS} ${JOB} ${ARGS} ${ACCOUNT} ${AUTOMOUNT}' \
     < "$ROOT/deploy/$1"
 }
 
 # run_job NAME ARG...: run `aib ARG...` in the cluster and print what it printed. Fails when the command did.
+# With ACCOUNT set it runs as that service account and may use the Kubernetes API; otherwise it has no token for it.
 run_job() {
-  local JOB="$1" ARGS state=""
+  local JOB="$1" ARGS AUTOMOUNT=false state=""
+  [ -z "${ACCOUNT:-}" ] || AUTOMOUNT=true
+  local ACCOUNT="${ACCOUNT:-default}"
   shift
   ARGS="$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@")"
-  export JOB ARGS
+  export JOB ARGS ACCOUNT AUTOMOUNT
   kubectl -n "$NS" delete job "$JOB" --ignore-not-found --wait=true >/dev/null
   render job.yaml | kubectl apply -f - >/dev/null
   # Not `kubectl wait --for=condition=complete`: a Job that failed never completes, and it would wait out its timeout.
-  for _ in $(seq 460); do
+  for _ in $(seq 770); do
     state="$(kubectl -n "$NS" get job "$JOB" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type}{" "}{end}')"
     case "$state" in *Complete* | *Failed*) break ;; esac
     sleep 2

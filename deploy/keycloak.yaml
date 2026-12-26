@@ -1,5 +1,9 @@
 # One Keycloak for one run: development mode, its database in the pod, gone with the cluster. Nothing here is a way to
 # run Keycloak for anyone. Everything talks to it by its in-cluster name, because tokens carry that name as the issuer.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: keycloak, namespace: aib}      # allowed nothing beyond what every account is
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,7 +19,10 @@ spec:
     metadata:
       labels: {app: keycloak}
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: keycloak
+      # With this token Keycloak reads the keys that service account tokens are signed with, and with the authority beside it
+      # it knows the API server. It asks nothing else of the cluster.
+      automountServiceAccountToken: true
       enableServiceLinks: false     # or its own Service would hand it KEYCLOAK_PORT and the like as settings
       securityContext:
         runAsNonRoot: true
@@ -26,8 +33,9 @@ spec:
           image: ${KEYCLOAK_IMAGE}
           args:
             - start-dev
-            # Both are preview features in 26.8: delegation writes `act`, and the scope that asks for it takes a parameter.
-            - --features=token-exchange-delegation,parameterized-scopes
+            # Preview features in 26.8: delegation writes `act`, the scope that asks for it takes a parameter, and clients
+            # can sign in with a JWT-SVID. With a Kubernetes token they can by default.
+            - --features=token-exchange-delegation,parameterized-scopes,spiffe
           env:
             - {name: KC_HOSTNAME, value: "http://keycloak.aib.svc:8080"}
             - {name: KC_HEALTH_ENABLED, value: "true"}

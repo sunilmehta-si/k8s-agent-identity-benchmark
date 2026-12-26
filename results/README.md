@@ -12,11 +12,15 @@ Other questions than the eighteen checks:
 | [51255148707](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51255148707) and [51256772054](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51256772054), 23 December 2026 | nine ways to withdraw a request at Keycloak 26.8.4 | 6, three per mode | [report](keycloak-26.8.4/withdrawals/withdrawals.md) |
 | [51257572969](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51257572969), 23 December 2026 | agentgateway v1.8.1 in front of Keycloak 26.8.4, with its cache on and off | 6, three per setting | [report](agentgateway-1.8.1/gateway.md) |
 | [51522233732](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51522233732), 24 December 2026 | the same agentgateway in front of an MCP server, handing on nothing, the same token or an exchanged one | 9, three per arrangement | [report](agentgateway-1.8.1/mcp.md) |
+| [51918416573](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51918416573), 26 December 2026 | how agents sign in to Keycloak 26.8.4: with a client secret, a Kubernetes token or a JWT-SVID from SPIRE 1.16.0 | 9, three per way | [report](keycloak-26.8.4/signin/signin.md) |
+| the same run | the eighteen checks with agents that sign in with a Kubernetes token or a JWT-SVID | 6, three per way | [report](keycloak-26.8.4/signin/checks.md) |
 
 The JSON files beside each report are the run's own, each with the link to it, and the reports are made from them with
 `aib report`. An earlier run with one repeat gave the same outcome on every check and is not committed. The
 [first run of the MCP questions](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51520006936) is
-not either: its answer to `other-audience` was wrong, because the token it tried was for the server after all.
+not either: its answer to `other-audience` was wrong, because the token it tried was for the server after all. Nor is the
+[first run about signing in](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51916689080): it had
+no answer to four questions about the client secret, because the checks did not know how Keycloak words that refusal.
 
 What the in-process reference issuer produces is in [examples/reference](../examples/reference/README.md), and is not
 a result.

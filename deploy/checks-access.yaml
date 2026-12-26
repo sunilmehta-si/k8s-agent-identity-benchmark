@@ -1,0 +1,37 @@
+# What the questions about signing in need the Kubernetes API for, and nothing else: to take the planner away, to see that
+# its pod is gone, and to ask whether a token still counts. Only their Job runs with this account.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: checks, namespace: aib}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: checks, namespace: aib}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [planner]
+    verbs: [delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: checks, namespace: aib}
+subjects: [{kind: ServiceAccount, name: checks, namespace: aib}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: checks}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: aib-checks-tokenreview}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: aib-checks-tokenreview}
+subjects: [{kind: ServiceAccount, name: checks, namespace: aib}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: aib-checks-tokenreview}

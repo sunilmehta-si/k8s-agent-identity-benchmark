@@ -4,12 +4,14 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
-First stage, with Keycloak 26.8.4 measured, and agentgateway v1.8.1 in front of it. SPIRE runs and is not under test yet.
+First stage, with Keycloak 26.8.4 measured, agents that sign in to it in three ways, SPIRE's identities among them, and
+agentgateway v1.8.1 in front of it.
 
 ### Added
 - Results for Keycloak 26.8.4: every mode, with one agent and with two, three repeats on clusters of their own.
 - Results for nine ways to withdraw a request at Keycloak, three repeats in `exchange` and in `delegation`.
 - Results for Keycloak with its downscoping policy on, and for agentgateway v1.8.1 with its cache on and off.
+- Results for agents that sign in with a client secret, a Kubernetes token or a JWT-SVID, three repeats each.
 - Results for agentgateway v1.8.1 in front of an MCP server, for each of the three things it can hand on.
 - Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
   three modes (`passthrough`, `exchange`, `delegation`).
@@ -17,7 +19,7 @@ First stage, with Keycloak 26.8.4 measured, and agentgateway v1.8.1 in front of 
 - Keycloak as a system under test: realm set-up through the Admin API, scripted sign-in with consent, standard and
   delegated exchange with DPoP, revocation by ending the session, and its events as the issuer's log.
 - The tool as an HTTP server that validates tokens by introspection or offline and logs whom each call named.
-- `aib`: `run`, `keycloak`, `tool`, `report`, `compare`, `checks`, `faults`, `withdrawals`, `inspect` and `versions`.
+- `aib`: `run`, `keycloak`, `tool`, `agent`, `report`, `compare`, `checks`, `faults`, `withdrawals`, `inspect` and `versions`.
 - `aib keycloak withdraw`: a request withdrawn in nine ways and once not at all, each timed until neither the exchange nor
   the token in hand works any more.
 - `aib keycloak setup --downscope`: a realm whose client policy refuses an exchange for more than the subject token has,
@@ -25,7 +27,12 @@ First stage, with Keycloak 26.8.4 measured, and agentgateway v1.8.1 in front of 
 - `aib keycloak gateway`: eight questions for a gateway that makes the exchange itself, with its cache on or off.
 - `aib keycloak mcp`: thirteen questions for a gateway in front of an MCP server (2026-07-28), once for each thing it can
   hand on to the server: nothing, the token it was sent, or an exchanged one. `aib tool` answers MCP beside plain HTTP.
+- `aib keycloak signin`: thirteen questions about how an agent signs in at Keycloak and who else could, with a client secret,
+  a Kubernetes service account token or a JWT-SVID from SPIRE.
+- `aib agent`: an agent as a workload, in a pod with a service account of its own, and `--sign-in` to run the eighteen
+  checks and the withdrawals with agents that hold no secret.
 - `aib compare` goes through the kinds of results two directories share, the gateway's answers included.
 - A results format that says whether a run is `reference` or `measured`, holds no tokens, and is never mixed in a table.
 - Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
+- SPIRE's keys over HTTP, by its OIDC discovery provider, and a registration entry for each of the three agents.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.

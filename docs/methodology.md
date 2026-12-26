@@ -108,6 +108,40 @@ So a stream ends when Keycloak says the token does, unless the server was never 
 An expired token is tried for 90 seconds after its expiry. A server that allows for clocks that disagree is given the same
 five seconds as a withdrawal.
 
+## How the agents sign in
+
+Everything above begins when an agent has a token for itself. `aib keycloak signin` asks thirteen questions about how it got
+that, and about who else could have. They have four headings of their own, and are asked once for each thing an agent can
+sign in with:
+
+| Signs in with | Where it comes from |
+|---|---|
+| `secret` | a client secret, in a Kubernetes Secret and in the agent's environment |
+| `kubernetes` | a service account token made for Keycloak, which the kubelet writes into the pod and replaces |
+| `spiffe` | a JWT-SVID, which the SPIRE agent on the node gives a process after looking up which pod it is in |
+
+For the last two the realm trusts the platform, and an agent's client holds no secret. Each agent is then a pod with a
+service account of its own, because nothing outside that pod is given its credential. The pod hands it to the checks, which
+sign in with it. That hand-over is measuring equipment. It also is the reason `copied-credential` means what it says: every
+credential was made for one pod and is used from another.
+
+`other-workload` uses the outsider's own credential, which is genuine and signs the outsider in just before. `forged` keeps
+every claim and signs with another key. `other-audience` is a credential the platform made for the same agent to show to
+somebody else.
+
+`gone-workload` deletes the planner's Deployment, waits until its pod is gone, and then signs in once a second with the last
+credential it had. With a Kubernetes token the check asks the API server the same question each time, in a TokenReview, to
+show what could have been known. It comes last, because the planner does not come back.
+
+The researcher's credential is made to live 15 minutes, so that there is one to watch as it ages. `whole-life` waits until it
+is 320 seconds old, asks the platform again, and signs in with what it is given then. A platform that has replaced it by
+then is waited for again. The number is there because Keycloak has a limit of 300 seconds for a JWT-SVID.
+
+A secret has no end, so what it still does after a minute counts as what it does for good.
+
+The eighteen checks run as well with agents that sign in with a Kubernetes token and with a JWT-SVID, in delegation with one
+agent. A result says so in `sign_in`, and one that does not say has agents with secrets.
+
 ## Tokens
 
 In `exchange` and `delegation`, the token for a tool is bound to the agent's key
@@ -137,8 +171,11 @@ is being tested.
 
 - **agentgateway beyond one agent.** It has eight questions of its own, and thirteen in front of an MCP server, with nothing before it
   that authenticates the caller. The eighteen checks do not go through it.
-- **SPIFFE identities for the agents.** SPIRE is deployed and the planner's pod gets a JWT-SVID, which is printed. The
-  agents authenticate to Keycloak with client secrets.
+- **Signing in with a certificate.** An X509-SVID, or any client certificate, proves that the caller holds a key, and so do
+  SPIRE's experimental WIT-SVIDs. Those could pass `copied-credential`, which nothing asked here can.
+- **Where the platform's word comes from.** The checks take it that the kubelet and the SPIRE agent give a pod its own identity
+  and no other. A node that was taken over can speak for every pod on it.
+- **A gateway whose own credentials are a workload's.** agentgateway signs in to Keycloak with the planner's client secret.
 - **Keycloak 27**, whose development branch can chain delegations, until it is released.
 - **Consent as a human sees it.** The sign-in is scripted and always agrees.
 - **More than one trust domain.**

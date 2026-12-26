@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from statistics import median
 
-from .checks import QUESTIONS, Check
-from .results import ASKED, REFERENCE_NOTE, WITHDRAWALS_KIND, ResultError, kind
+from .checks import Check
+from .results import ASKED, REFERENCE_NOTE, SIGNIN_KIND, WITHDRAWALS_KIND, ResultError, kind, questions
 from .withdrawal import PROBES, WAYS
 
 # Runs that share all of these are repeats of one configuration, and get one column.
@@ -23,7 +23,8 @@ def _group(results: list[dict]) -> dict[tuple, list[dict]]:
             raise ResultError(f"these runs are not comparable: {key} is {' and '.join(sorted(map(str, values)))}")
     groups: dict[tuple, list[dict]] = {}
     for result in results:
-        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("cache"), result.get("hands_on"), tuple(result.get("faults", []))), []).append(result)
+        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("sign_in"), result.get("cache"), result.get("hands_on"),
+                                                                    tuple(result.get("faults", []))), []).append(result)
     for group in groups.values():
         if len({tuple(r["components"].items()) for r in group}) > 1:
             raise ResultError(f"repeats of {group[0]['system']} ran different releases")
@@ -66,9 +67,10 @@ def ending(way: str, probe: str, found: list[dict]) -> str:
 def comparison(before: list[dict], after: list[dict]) -> str:
     """The checks that came out differently, for the configurations both sides have. A changed time alone is not listed.
 
-    The realm is left out of what makes a configuration here: what a downscoped one changes is a thing to compare.
+    The realm and the way the agents sign in are left out of what makes a configuration here: what those change is a thing to
+    compare.
     """
-    old, new = ({tuple(r.get(key) for key in (*_CONFIGURATION, "cache", "hands_on")): group for group in _group(side).values() for r in group[:1]}
+    old, new = ({tuple(r.get(key) for key in (*_CONFIGURATION, "cache", "hands_on", *(["sign_in"] if kind(r) == SIGNIN_KIND else []))): group for group in _group(side).values() for r in group[:1]}
                 for side in (before, after))
     if len(kinds := {kind(r) for r in before + after}) > 1 or not kinds <= set(ASKED):
         raise ResultError(f"only runs of the same checks can be compared, not {' and '.join(sorted(kinds))}")
@@ -87,11 +89,14 @@ def comparison(before: list[dict], after: list[dict]) -> str:
     return "\n".join([head, *(["", *lines] if changed else [])]) + "\n"
 
 
+_SIGNS_IN = {"secret": "a client secret", "kubernetes": "a Kubernetes token", "spiffe": "a JWT-SVID"}
 _HANDS_ON = {"nothing": "hands on nothing", "same": "hands on the same token", "exchanged": "hands on an exchanged token"}
 
 
 def _where(result: dict) -> str:
     """A configuration in a comparison: what differs between the rows of one, and not what they all share."""
+    if kind(result) == SIGNIN_KIND:
+        return f"signs in with {_SIGNS_IN[result['sign_in']]}"
     setting = f"cache {result['cache']}" if "cache" in result else _HANDS_ON[result["hands_on"]] if "hands_on" in result else result["validation"]
     return f"{result['mode']}, {result['hops']} agent{'s' if result['hops'] > 1 else ''}, {setting}"
 
@@ -108,6 +113,8 @@ def _title(result: dict) -> list[str]:
         parts.append(f"cache {result['cache']}")
     if "realm" in result:
         parts.append(f"{result['realm']} realm")
+    if "sign_in" in result:
+        parts.append(f"signs in with {_SIGNS_IN[result['sign_in']]}")
     return parts + ([f"fault: {', '.join(result['faults'])}"] if result.get("faults") else [])
 
 
@@ -124,7 +131,7 @@ def _named(groups: dict[tuple, list[dict]]) -> tuple[str, dict[str, list[dict]]]
 def markdown(results: list[dict]) -> str:
     shared, groups = _named(_group(results))
     what = kind(results[0])
-    asked = _withdrawals(groups) if what == WITHDRAWALS_KIND else _checks(groups, ASKED[what])
+    asked = _withdrawals(groups) if what == WITHDRAWALS_KIND else _checks(groups, ASKED[what], questions(what))
     return "\n".join([*_head(results, groups, shared), *asked, *_what_ran(groups)]) + "\n"
 
 
@@ -155,9 +162,9 @@ def _withdrawals(groups: dict[str, list[dict]]) -> list[str]:
     return lines
 
 
-def _checks(groups: dict[str, list[dict]], asked: list[Check]) -> list[str]:
+def _checks(groups: dict[str, list[dict]], asked: list[Check], headings: dict[str, str]) -> list[str]:
     lines = []
-    for question, text in QUESTIONS.items():
+    for question, text in headings.items():
         lines += [f"## {text}", "", "| Check | " + " | ".join(groups) + " |",
                   "|---|" + "---|" * len(groups)]
         for item in asked:

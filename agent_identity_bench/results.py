@@ -7,8 +7,8 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, gateway, mcp_checks, withdrawal
-from .checks import CHECKS, OUTCOMES, Context, Finding
+from . import __version__, credentials, gateway, mcp_checks, signin, withdrawal
+from .checks import CHECKS, OUTCOMES, QUESTIONS, Context, Finding
 from .system import AGENTS, MODES
 
 SCHEMA = 1
@@ -17,9 +17,9 @@ TOKENS = {"bound": "a token for a tool works only with a proof of the agent's ke
 REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product."
 _TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+")
 # What was asked. A file without a kind is from before there were others, and holds the eighteen checks.
-CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND, MCP_KIND = "checks", "withdrawals", "gateway", "mcp"
+CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND, MCP_KIND, SIGNIN_KIND = "checks", "withdrawals", "gateway", "mcp", "signin"
 # The kinds that are a list of checks, and which.
-ASKED = {CHECKS_KIND: CHECKS, GATEWAY_KIND: gateway.CHECKS, MCP_KIND: mcp_checks.CHECKS}
+ASKED = {CHECKS_KIND: CHECKS, GATEWAY_KIND: gateway.CHECKS, MCP_KIND: mcp_checks.CHECKS, SIGNIN_KIND: signin.CHECKS}
 CACHE = ("on", "off")                               # whether the gateway remembers the tokens it exchanged
 
 
@@ -27,12 +27,19 @@ class ResultError(ValueError):
     pass
 
 
+def questions(kind: str) -> dict[str, str]:
+    """The headings a kind's checks stand under. Signing in comes before everything the five are about, and has its own."""
+    return signin.QUESTIONS if kind == SIGNIN_KIND else QUESTIONS
+
+
 # How the realm was set up, where that is not as it comes. Left out otherwise, as it was before there was a choice.
+# The same goes for `sign_in`: the agents of a result that does not say have client secrets.
 REALMS = ("downscoped",)
 
 
 def build_any(ctx: Context, asked: dict, *, name: str, components: dict[str, str], validation: str, tokens: str = "bound",
-              faults: list[str] | None = None, realm: str | None = None, run_url: str | None = None, started: float | None = None) -> dict:
+              faults: list[str] | None = None, realm: str | None = None, sign_in: str | None = None, run_url: str | None = None,
+              started: float | None = None) -> dict:
     """`asked` and its answers, with what every result says about its run around them."""
     system = ctx.system
     result = {
@@ -52,6 +59,7 @@ def build_any(ctx: Context, asked: dict, *, name: str, components: dict[str, str
         .strftime("%Y-%m-%dT%H:%M:%SZ"),
         "run_url": run_url,
         **({"realm": realm} if realm else {}),
+        **({"sign_in": sign_in} if sign_in else {}),
         **asked,
     }
     if system.evidence == "reference":
@@ -80,6 +88,10 @@ def build_mcp(ctx: mcp_checks.Front, findings: dict[str, Finding], **run) -> dic
     return build_any(ctx, {"kind": MCP_KIND, "hands_on": ctx.hands_on, "checks": as_json(findings)}, **run)
 
 
+def build_signin(ctx: signin.Workloads, findings: dict[str, Finding], **run) -> dict:
+    return build_any(ctx, {"kind": SIGNIN_KIND, "checks": as_json(findings)}, **run)
+
+
 def kind(result: dict) -> str:
     return result.get("kind", CHECKS_KIND)
 
@@ -101,6 +113,7 @@ def _validate_run(result: dict, source: str) -> None:
     need(result.get("mode") in MODES, f"unknown mode {result.get('mode')!r}")
     need(result.get("tokens") in TOKENS, f"tokens must be one of {', '.join(TOKENS)}")
     need("realm" not in result or result["realm"] in REALMS, f"unknown realm {result.get('realm')!r}")
+    need("sign_in" not in result or result["sign_in"] in credentials.WAYS, f"unknown way to sign in {result.get('sign_in')!r}")
     hops = result.get("hops")
     need(isinstance(hops, int) and not isinstance(hops, bool) and 1 <= hops <= len(AGENTS), f"hops {hops!r}")
     for key in ("system", "validation", "started_at", "tool_version"):
@@ -150,6 +163,7 @@ def validate(result: object, source: str = "result") -> dict:
         _need(kind(result) != GATEWAY_KIND or result.get("cache") in CACHE, source, f"cache must be one of {', '.join(CACHE)}")
         _need(kind(result) != MCP_KIND or result.get("hands_on") in mcp_checks.HANDS_ON, source,
               f"hands_on must be one of {', '.join(mcp_checks.HANDS_ON)}")
+        _need(kind(result) != SIGNIN_KIND or "sign_in" in result, source, "sign_in is missing, and is what this kind is about")
         _validate_checks(result, source)
     _need(not _TOKEN.search(json.dumps(result)), source, "contains something that looks like a token")
     return result

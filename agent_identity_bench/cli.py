@@ -8,17 +8,19 @@ import os
 import signal
 import sys
 from datetime import date
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, gateway, keycloak, mcp_checks, report, results, versions, withdrawal
+from . import __version__, credentials, gateway, keycloak, mcp_checks, report, results, signin, versions, withdrawal, workload
 from .chain import ChainError, actors, describe
-from .checks import QUESTIONS, Check, Context, run_all
+from .checks import Check, Context, run_all
 from .clock import RealClock
+from .cluster import Cluster
 from .jose import TokenError, split
 from .reference import FAULTS, ReferenceSystem
 from .mcp_server import McpToolServer
 from .server import remote_tool
-from .system import AGENTS, MODES, OTHER_TOOL, TOOL, SystemFailure
+from .system import AGENTS, MODES, OTHER_TOOL, OUTSIDER, TOOL, SystemFailure
 
 
 VALIDATIONS = ("introspection", "offline")
@@ -75,22 +77,32 @@ def _keycloak_secrets(args: argparse.Namespace) -> int:
 
 
 def _keycloak_setup(args: argparse.Namespace) -> int:
-    keycloak.set_up(_admin(args), _secrets(args.secrets), int(args.lifetime), args.downscope)
+    keycloak.set_up(_admin(args), _secrets(args.secrets), int(args.lifetime), args.downscope, args.sign_in)
     print(f"realm {keycloak.REALM} is ready at {args.url}")
     return 0
 
 
+def _pods(args: argparse.Namespace, cluster: Cluster | None = None) -> workload.Pods:
+    if not args.agents:
+        raise results.ResultError(f"--sign-in {args.sign_in} needs --agents, for the agents' credentials are in their pods")
+    addresses = {name: args.agents.replace("NAME", name).rstrip("/") for name in (*AGENTS, OUTSIDER)}
+    return workload.Pods(args.sign_in, addresses, _secrets(args.secrets)[keycloak.HANDOVER], cluster)
+
+
 def _keycloak_context(args: argparse.Namespace) -> Context:
     admin = _admin(args)
+    credential = None if args.sign_in == credentials.SECRET else _pods(args).credential
     system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/"), OTHER_TOOL: args.billing.rstrip("/")},
                                      _secrets(args.secrets), admin, mode=args.mode, lifetime=int(args.lifetime),
-                                     sender_constrained=not args.bearer, downscoped=admin.is_downscoped())
+                                     sender_constrained=not args.bearer, downscoped=admin.is_downscoped(),
+                                     sign_in=args.sign_in, credential=credential)
     return Context(system, args.hops, args.objective, args.every)
 
 
 def _about(args: argparse.Namespace, ctx: Context) -> dict:
     return {"name": args.name, "validation": args.validation, "tokens": "bearer" if args.bearer else "bound", "run_url": args.run_url,
-            "realm": "downscoped" if ctx.system.downscoped else None, "started": ctx.system.clock.now()}
+            "realm": "downscoped" if ctx.system.downscoped else None,
+            "sign_in": None if ctx.system.sign_in == credentials.SECRET else ctx.system.sign_in, "started": ctx.system.clock.now()}
 
 
 def _keycloak_withdraw(args: argparse.Namespace) -> int:
@@ -139,6 +151,28 @@ def _keycloak_gateway(args: argparse.Namespace) -> int:
     return _finish(result, args.output)
 
 
+def _keycloak_signin(args: argparse.Namespace) -> int:
+    """The agents' pods hand over a client secret as well, so that all three ways are asked in the same manner."""
+    admin = _admin(args)
+    issuer = f"{args.url.rstrip('/')}/realms/{keycloak.REALM}"
+    pods = _pods(args, Cluster(credentials.NAMESPACE, issuer))
+    system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/")}, _secrets(args.secrets), admin, mode="delegation",
+                                     lifetime=int(args.lifetime), downscoped=admin.is_downscoped(), sign_in=args.sign_in, credential=pods.credential)
+    ctx = signin.Workloads(system, 1, args.objective, args.every, platform=pods)
+    about = _about(args, ctx) | {"sign_in": args.sign_in}
+    result = results.build_signin(ctx, signin.run_all(ctx), components=dict(args.component), **about)
+    return _finish(result, args.output)
+
+
+def _agent(args: argparse.Namespace) -> int:
+    secret, key = os.environ.get("AIB_AGENT_SECRET"), os.environ.get("AIB_HANDOVER_KEY")
+    if not secret or not key:
+        raise results.ResultError("AIB_AGENT_SECRET and AIB_HANDOVER_KEY have to be set")
+    audiences = {credentials.KEYCLOAK: args.audience, credentials.ELSEWHERE: args.elsewhere}
+    server = workload.AgentServer((args.listen, args.port), args.name, key, workload.sources(secret, args.tokens, args.socket, audiences))
+    return _serve(server, f"{args.name} listens on {args.listen}:{server.server_address[1]}")
+
+
 def _tool(args: argparse.Namespace) -> int:
     realm = f"{args.url.rstrip('/')}/realms/{keycloak.REALM}"
     secret = None
@@ -148,9 +182,13 @@ def _tool(args: argparse.Namespace) -> int:
     tool = remote_tool(args.name, realm, f"{endpoint}/certs", f"{endpoint}/token/introspect" if secret else None, secret,
                        base_url=args.base_url, trusting=args.validation == TRUSTING)
     server = McpToolServer((args.listen, args.port), tool)
+    return _serve(server, f"{args.name} listens on {args.listen}:{server.server_address[1]}, {args.validation}")
+
+
+def _serve(server: ThreadingHTTPServer, ready: str) -> int:
     # As a container's first process it gets no default handling of SIGTERM, and a pod would take 30 s to go.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
-    print(f"{args.name} listens on {args.listen}:{server.server_address[1]}, {args.validation}", flush=True)
+    print(ready, flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -171,15 +209,15 @@ def _finish(result: dict, output: Path | None) -> int:
     else:
         if output:
             results.save(result, output)
-        print(report.markdown([result]), end="") if kind == results.WITHDRAWALS_KIND else _summary(result, results.ASKED[kind])
+        print(report.markdown([result]), end="") if kind == results.WITHDRAWALS_KIND else _summary(result, results.ASKED[kind], results.questions(kind))
     found = result["ways"] if kind == results.WITHDRAWALS_KIND else result["checks"]
     return 1 if any(one["outcome"] == "error" for one in found.values()) else 0
 
 
-def _summary(result: dict, asked: list[Check]) -> None:
+def _summary(result: dict, asked: list[Check], headings: dict[str, str]) -> None:
     if result["evidence"] == "reference":
         print(results.REFERENCE_NOTE)
-    for question, text in QUESTIONS.items():
+    for question, text in headings.items():
         print(f"\n{text}")
         for item in asked:
             if item.question == question:
@@ -213,7 +251,7 @@ def _compare(args: argparse.Namespace) -> int:
 
 
 def _checks(args: argparse.Namespace) -> int:
-    for question, text in QUESTIONS.items():
+    for question, text in results.questions(args.of).items():
         print(text)
         for item in results.ASKED[args.of]:
             if item.question == question:
@@ -276,11 +314,16 @@ def parser() -> argparse.ArgumentParser:
     withdraw = steps.add_parser("withdraw", help="withdraw a request in every way there is, and time what goes on working")
     through = steps.add_parser("gateway", help="ask a gateway that makes the exchange itself")
     front = steps.add_parser("mcp", help="ask a gateway in front of an MCP server")
-    for step in (setup, measure, withdraw, through, front):
+    workloads = steps.add_parser("signin", help="ask how the agents sign in, and who else could")
+    for step in (setup, measure, withdraw, through, front, workloads):
         step.add_argument("--url", required=True, help="Keycloak's address, the same for everything that talks to it")
         step.add_argument("--admin", default="admin", help="administrator; the password is read from AIB_ADMIN_PASSWORD")
         step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
-    for step in (setup, measure, withdraw, through, front):
+    for step in (setup, measure, withdraw, workloads):
+        step.add_argument("--sign-in", choices=credentials.WAYS, default=credentials.SECRET, help="what the agents sign in with (default: %(default)s)")
+    for step in (measure, withdraw, workloads):
+        step.add_argument("--agents", metavar="URL", help="address of the agents' pods, with NAME where an agent's name goes")
+    for step in (setup, measure, withdraw, through, front, workloads):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
     setup.add_argument("--downscope", action="store_true", help="have the realm refuse an exchange for more than the subject token has")
     setup.set_defaults(func=_keycloak_setup)
@@ -290,7 +333,8 @@ def parser() -> argparse.ArgumentParser:
     front.add_argument("--endpoint", required=True, help="the address of the MCP endpoint at the gateway")
     front.add_argument("--hands-on", choices=mcp_checks.HANDS_ON, required=True, help="what the gateway was told to give the server behind it")
     front.set_defaults(func=_keycloak_mcp, bearer=True)
-    for step in (through, front):
+    workloads.set_defaults(func=_keycloak_signin, bearer=False)
+    for step in (through, front, workloads):
         step.add_argument("--records", required=True, help="address of the records tool behind it")
         add_timing_options(step)
     for step in (measure, withdraw):
@@ -298,7 +342,7 @@ def parser() -> argparse.ArgumentParser:
         step.add_argument("--records", required=True, help="address of the records tool")
         step.add_argument("--billing", required=True, help="address of the billing tool")
         step.add_argument("--bearer", action="store_true", help="ask for plain bearer tokens, not ones bound to the agent's key")
-    for step in (measure, withdraw, through, front):
+    for step in (measure, withdraw, through, front, workloads):
         step.add_argument("--validation", choices=(*VALIDATIONS, TRUSTING) if step is front else VALIDATIONS, required=True,
                           help="how the tools were started")
         step.add_argument("--name", default="keycloak")
@@ -320,6 +364,16 @@ def parser() -> argparse.ArgumentParser:
     tool.add_argument("--port", type=int, default=8080)
     tool.set_defaults(func=_tool)
 
+    agent = commands.add_parser("agent", help="hold what an agent's platform gives it, and hand it to the checks")
+    agent.add_argument("name", choices=(*AGENTS, OUTSIDER))
+    agent.add_argument("--audience", required=True, help="whom a credential for signing in is made for: the realm's issuer")
+    agent.add_argument("--elsewhere", default="http://elsewhere.invalid", help="whom the other one is made for (default: %(default)s)")
+    agent.add_argument("--tokens", type=Path, default=Path("/var/run/aib/tokens"), help="folder with the projected service account tokens")
+    agent.add_argument("--socket", type=Path, default=Path("/run/spire/sockets/agent.sock"), help="the SPIRE agent's socket")
+    agent.add_argument("--listen", default="127.0.0.1")
+    agent.add_argument("--port", type=int, default=8080)
+    agent.set_defaults(func=_agent)
+
     rep = commands.add_parser("report", help="put results side by side as Markdown")
     rep.add_argument("results", nargs="+", type=Path)
     rep.add_argument("-o", "--output", type=Path)
@@ -330,7 +384,7 @@ def parser() -> argparse.ArgumentParser:
     compare.add_argument("after", type=Path)
     compare.set_defaults(func=_compare)
 
-    listed = commands.add_parser("checks", help="list the five questions and their checks")
+    listed = commands.add_parser("checks", help="list the questions and their checks")
     listed.add_argument("--of", choices=results.ASKED, default=results.CHECKS_KIND, help="which set of them (default: %(default)s)")
     listed.set_defaults(func=_checks)
     commands.add_parser("faults", help="list what the reference can be made to get wrong").set_defaults(func=_faults)

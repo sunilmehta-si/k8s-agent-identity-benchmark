@@ -1,0 +1,74 @@
+# One agent as a workload: a pod with a service account of its own, and what each way of signing in puts into it. Rendered
+# once per agent; scripts/agents-up.sh fills in the name, and how long its token for Keycloak lives.
+#
+# `aib agent` hands these credentials to the checks. It is measuring equipment for a cluster that is thrown away.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: "${AGENT}", namespace: aib}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${AGENT}
+  namespace: aib
+  labels: {app: "${AGENT}", part: agent}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: "${AGENT}"}
+  template:
+    metadata:
+      labels: {app: "${AGENT}", part: agent}
+    spec:
+      serviceAccountName: ${AGENT}
+      automountServiceAccountToken: false       # the token for the Kubernetes API is not what it signs in with
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001                          # or the projected tokens would be readable by root alone
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agent
+          image: aib:dev
+          imagePullPolicy: Never
+          args: [agent, "${AGENT}", --audience, "http://keycloak.aib.svc:8080/realms/aib", --listen, 0.0.0.0]
+          env:
+            - name: AIB_AGENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: aib, key: "${AGENT}"}
+            - name: AIB_HANDOVER_KEY
+              valueFrom:
+                secretKeyRef: {name: aib, key: handover}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+          volumeMounts:
+            - {name: tokens, mountPath: /var/run/aib/tokens, readOnly: true}
+            - {name: spire, mountPath: /run/spire/sockets, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: tokens
+          projected:
+            sources:
+              - serviceAccountToken: {path: keycloak, audience: "http://keycloak.aib.svc:8080/realms/aib", expirationSeconds: ${TOKEN_SECONDS}}
+              - serviceAccountToken: {path: elsewhere, audience: "http://elsewhere.invalid", expirationSeconds: 600}
+        - name: spire                           # empty where SPIRE does not run
+          hostPath: {path: /run/spire/sockets, type: DirectoryOrCreate}  # acr:ignore[ACR-K8S-003] the agent's socket, read-only
+---
+apiVersion: v1
+kind: Service
+metadata: {name: "${AGENT}", namespace: aib}
+spec:
+  selector: {app: "${AGENT}"}
+  ports:
+    - {name: http, port: 8080, targetPort: http}

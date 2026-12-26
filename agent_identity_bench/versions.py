@@ -23,6 +23,7 @@ COMPONENTS = {
     "AGENTGATEWAY_IMAGE": "agentgateway/agentgateway",
     "SPIRE_SERVER_IMAGE": "spiffe/spire",
     "SPIRE_AGENT_IMAGE": "spiffe/spire",
+    "SPIRE_KEYS_IMAGE": "spiffe/spire",
 }
 # Every other line in versions.env, and why it is not compared, so that a new pin has to say which it is.
 NOT_COMPARED = {

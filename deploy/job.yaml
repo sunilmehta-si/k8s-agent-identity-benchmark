@@ -1,5 +1,5 @@
 # One `aib` command inside the cluster, where Keycloak and the tools have the names their tokens and proofs carry.
-# The result is the Job's log. scripts/lib.sh fills in the name and the arguments.
+# The result is the Job's log. scripts/lib.sh fills in the name, the arguments, and the account where one is needed.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -7,13 +7,14 @@ metadata:
   namespace: aib
 spec:
   backoffLimit: 0                 # a second attempt would hide the first
-  activeDeadlineSeconds: 900
+  activeDeadlineSeconds: 1500     # the questions about signing in wait for a 10-minute token to run out
   template:
     metadata:
       labels: {app: checks}
     spec:
       restartPolicy: Never
-      automountServiceAccountToken: false
+      serviceAccountName: ${ACCOUNT}
+      automountServiceAccountToken: ${AUTOMOUNT}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
