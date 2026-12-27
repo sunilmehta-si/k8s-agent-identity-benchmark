@@ -95,7 +95,7 @@ class ClusterTests(unittest.TestCase):
         again = next(s for s in job["steps"] if "scripts/run.sh" in s.get("run", ""))
         self.assertIn(f"matrix.sign_in != '{SECRET}'", again["if"])
         self.assertLess(again["run"].index("scripts/agents-up.sh"), again["run"].index("scripts/run.sh"))
-        reported = re.search(r'for way in (.*); do runs\+=\("out/signin/signin-\$way-r"\*\.json\)', self.JOBS["report"]["steps"][-2]["run"])[1]
+        reported = re.search(r'for way in (.*); do runs\+=\("out/signin/\$named-\$way-r"\*\.json\)', self.JOBS["report"]["steps"][-2]["run"])[1]
         self.assertEqual(reported.split(), list(WAYS))
 
     def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
