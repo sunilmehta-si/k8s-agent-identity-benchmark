@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import binascii
 import re
+import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -21,7 +22,7 @@ _TEXT = {_UTF8, _PRINTABLE, _IA5}
 _WORDS = {"2.5.4.3": "CN", "2.5.4.6": "C", "2.5.4.7": "L", "2.5.4.8": "ST", "2.5.4.9": "STREET", "2.5.4.10": "O", "2.5.4.11": "OU",
           "0.9.2342.19200300.100.1.25": "DC", "0.9.2342.19200300.100.1.1": "UID", "2.5.4.5": "SERIALNUMBER"}
 _SAN = "2.5.29.17"
-_RSA = "1.2.840.113549.1.1.1"
+_RSA, _EC = "1.2.840.113549.1.1.1", "1.2.840.10045.2.1"
 _DNS, _URI = 0x82, 0x86
 _NULL = b"\x05\x00"
 _BLOCK = re.compile(r"-----BEGIN ([A-Z ]+)-----\s+(.*?)-----END \1-----", re.S)
@@ -207,7 +208,31 @@ def forged(text: str, key: PrivateKey) -> str:
 
 
 def private_key(key: PrivateKey) -> str:
-    n, e, p, q = key.public.n, key.public.e, key.p, key.q
+    return _rsa_key(key.public.n, key.public.e, key.p, key.q)
+
+
+def _rsa_key(n: int, e: int, p: int, q: int) -> str:
     d = pow(e, -1, (p - 1) * (q - 1))
     numbers = _value(_SEQUENCE, *map(_integer, (0, n, e, d, p, q, d % (p - 1), d % (q - 1), pow(q, -1, p))))
     return pem("PRIVATE KEY", _value(_SEQUENCE, _integer(0), _value(_SEQUENCE, _oid(_RSA), _NULL), _value(_OCTETS, numbers)))
+
+
+def claimed_key(text: str) -> str:
+    """A key file for the first certificate in `text`, made by somebody who has only the certificate.
+
+    A key file names the public key beside the secret, and OpenSSL compares that alone with the certificate. So this one lets
+    it present a certificate whose key it does not have, and what comes of that is for the other side to say.
+    """
+    *_, (_, content, _) = _fields(text)[:7]
+    algorithm, (_, bits, _) = _parts(content)
+    kind = _number(_parts(algorithm[1])[0][1])
+    if kind == _RSA:
+        own = PrivateKey.generate()
+        n, e = (int.from_bytes(number, "big") for _, number, _ in _parts(_parts(bits[1:])[0][1]))
+        return _rsa_key(n, e, own.p, own.q)
+    if kind != _EC:
+        raise CertificateError(f"no key can be made up for {kind}")
+    size = (len(bits) - 2) // 2                     # an uncompressed point: 04, and two numbers of the curve's size
+    secret = b"\x00" + secrets.token_bytes(size - 1)
+    return pem("PRIVATE KEY", _value(_SEQUENCE, _integer(0), algorithm[2], _value(_OCTETS, _value(
+        _SEQUENCE, _integer(1), _value(_OCTETS, secret), _value(0xA1, _value(_BITS, bits))))))

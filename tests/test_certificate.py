@@ -1,6 +1,8 @@
+import socket
 import ssl
 import subprocess
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -102,6 +104,55 @@ class ForgeryTests(unittest.TestCase):
         (self.tmp / "key").write_text(certificate.private_key(key("leaf")))
         self.assertIn("RSA key ok", openssl("rsa", "-in", self.tmp / "key", "-check", "-noout"))
         self.assertEqual(certificate.blocks(openssl("pkey", "-in", self.tmp / "key", "-pubout"))[0][1], certificate.public_key(key("leaf")))
+
+
+class ClaimedKeyTests(unittest.TestCase):
+    """A certificate presented with a key that is not its own, over a real connection."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.tmp = Path(folder.name)
+
+    def presented(self, crt, secret, version):
+        """What a server that trusts the certificate says to whoever presents it with this key."""
+        (self.tmp / "client").write_text(crt + secret)
+        there, here = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        there.load_cert_chain(self.tmp / "server")
+        there.verify_mode, here.check_hostname, here.verify_mode, here.maximum_version = ssl.CERT_REQUIRED, False, ssl.CERT_NONE, version
+        there.load_verify_locations(cadata=crt)
+        here.load_cert_chain(self.tmp / "client")
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+
+        def serve():
+            try:
+                with there.wrap_socket(theirs, server_side=True) as connection:
+                    connection.sendall(b"welcome")
+            except ssl.SSLError:
+                pass
+        thread = threading.Thread(target=serve)
+        thread.start()
+        self.addCleanup(thread.join)
+        with here.wrap_socket(ours) as connection:
+            return connection.recv(100)
+
+    def test_openssl_presents_it_and_the_other_side_is_not_taken_in(self):
+        for kind in (("ec", "-pkeyopt", "ec_paramgen_curve:P-256"), ("ec", "-pkeyopt", "ec_paramgen_curve:P-384"), ("rsa:2048",)):
+            openssl("req", "-x509", "-newkey", *kind, "-nodes", "-keyout", self.tmp / "key", "-out", self.tmp / "crt", "-subj", "/CN=x", "-days", 2)
+            crt, secret = (self.tmp / "crt").read_text(), (self.tmp / "key").read_text()
+            (self.tmp / "server").write_text(crt + secret)
+            for version in (ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3):
+                with self.subTest(kind=kind[-1], version=version.name):
+                    self.assertEqual(self.presented(crt, secret, version), b"welcome")
+                    with self.assertRaisesRegex(ssl.SSLError, "ALERT_DECRYPT_ERROR|alert decrypt error"):
+                        self.presented(crt, certificate.claimed_key(crt), version)
+
+    def test_a_key_of_another_kind_is_said_to_be_one(self):
+        openssl("req", "-x509", "-newkey", "ed25519", "-nodes", "-keyout", self.tmp / "key", "-out", self.tmp / "crt", "-subj", "/CN=x", "-days", 2)
+        with self.assertRaisesRegex(CertificateError, "no key can be made up for 1.3.101.112"):
+            certificate.claimed_key((self.tmp / "crt").read_text())
 
 
 if __name__ == "__main__":
