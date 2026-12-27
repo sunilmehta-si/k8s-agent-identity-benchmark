@@ -1,4 +1,4 @@
-"""Certificates on the standard library: what one says, one made to order, and a key that is not the one it was made for.
+"""Certificates on the standard library: what one says, a forgery of it, and a key that only claims to be the one it was made for.
 
 Python can present a certificate and check a server's, but reads only the authorities out of a file and writes nothing. The
 checks need a little more: until when a workload's certificate counts, whom it names, and a forgery to try. This is measuring
@@ -8,25 +8,22 @@ from __future__ import annotations
 
 import base64
 import binascii
-import hashlib
 import re
-import secrets
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from .jose import PrivateKey
 
-_SEQUENCE, _SET, _INTEGER, _BITS, _OCTETS, _OID, _BOOLEAN = 0x30, 0x31, 0x02, 0x03, 0x04, 0x06, 0x01
+_SEQUENCE, _INTEGER, _BITS, _OCTETS, _OID = 0x30, 0x02, 0x03, 0x04, 0x06
 _UTF8, _PRINTABLE, _IA5, _UTC, _GENERALIZED = 0x0C, 0x13, 0x16, 0x17, 0x18
 _TEXT = {_UTF8, _PRINTABLE, _IA5}
 # The parts of a name, as RFC 2253 writes them, and the one more that Keycloak has a word for (CertificateValidator.java).
 _WORDS = {"2.5.4.3": "CN", "2.5.4.6": "C", "2.5.4.7": "L", "2.5.4.8": "ST", "2.5.4.9": "STREET", "2.5.4.10": "O", "2.5.4.11": "OU",
           "0.9.2342.19200300.100.1.25": "DC", "0.9.2342.19200300.100.1.1": "UID", "2.5.4.5": "SERIALNUMBER"}
-_NUMBERS = {word: number for number, word in _WORDS.items()}
-_SAN, _BASIC, _USAGE, _EXTENDED, _KEY_ID, _AUTHORITY_ID = "2.5.29.17", "2.5.29.19", "2.5.29.15", "2.5.29.37", "2.5.29.14", "2.5.29.35"
-_RSA, _RSA_SHA256, _EC = "1.2.840.113549.1.1.1", "1.2.840.113549.1.1.11", "1.2.840.10045.2.1"
+_SAN = "2.5.29.17"
+_RSA = "1.2.840.113549.1.1.1"
 _DNS, _URI = 0x82, 0x86
+_NULL = b"\x05\x00"
 _BLOCK = re.compile(r"-----BEGIN ([A-Z ]+)-----\s+(.*?)-----END \1-----", re.S)
 
 
@@ -92,6 +89,9 @@ def _oid(dotted: str) -> bytes:
     return _value(_OID, out)
 
 
+RSA_SHA256 = _value(_SEQUENCE, _oid("1.2.840.113549.1.1.11"), _NULL)
+
+
 # --- PEM --------------------------------------------------------------------------------------------------------------
 
 def blocks(text: str) -> list[tuple[str, bytes]]:
@@ -150,28 +150,34 @@ class Certificate:
     not_after: float
     uris: tuple[str, ...]                           # a SPIFFE ID is one of these, and nowhere in the subject
     dns_names: tuple[str, ...]
-    names: tuple[bytes, bytes]                      # issuer and subject as they are written, for a forgery to repeat
     public_key: bytes                               # with its algorithm in front
 
 
-def read(text: str) -> Certificate:
-    """The first certificate in a PEM text, which is the one whose key the holder has. Nothing about it is verified."""
+def _fields(text: str) -> list[tuple[int, bytes, bytes]]:
+    """What the first certificate in a PEM text has signed: version, number, algorithm, issuer, life, subject, key, extensions."""
     found = next((data for label, data in blocks(text) if label == "CERTIFICATE"), None)
     if found is None:
         raise CertificateError("there is no certificate in it")
     try:
-        body = _parts(_parts(found)[0][1])[0][1]
-        fields = _parts(body)
-        if fields[0][0] == 0xA0:                    # the version, which only a certificate without extensions leaves out
-            fields = fields[1:]
-        (_, serial, _), _, issuer, (_, times, _), subject, key = fields[:6]
-        alternatives = [name for field in fields[6:] if field[0] == 0xA3 for name in _alternatives(field[1])]
+        fields = _parts(_parts(_parts(found)[0][1])[0][1])
+        if len(fields) < 7 or fields[0][0] != 0xA0:     # without a version it is from before there were extensions
+            raise CertificateError("not a certificate this module can read")
+        return fields
+    except IndexError as exc:
+        raise CertificateError("not a certificate this module can read") from exc
+
+
+def read(text: str) -> Certificate:
+    """The first certificate in a PEM text, which is the one whose key the holder has. Nothing about it is verified."""
+    try:
+        _, (_, serial, _), _, issuer, (_, times, _), subject, key, *more = _fields(text)
+        alternatives = [name for tag, content, _ in more if tag == 0xA3 for name in _alternatives(content)]
         begin, end = (_time(tag, content) for tag, content, _ in _parts(times))
     except (IndexError, ValueError) as exc:
         raise exc if isinstance(exc, CertificateError) else CertificateError("not a certificate this module can read") from exc
     names = {kind: tuple(content.decode("ascii", "replace") for tag, content in alternatives if tag == kind) for kind in (_URI, _DNS)}
     return Certificate(_name(subject[1]), _name(issuer[1]), int.from_bytes(serial, "big"), begin, end, names[_URI], names[_DNS],
-                       (issuer[2], subject[2]), key[2])
+                       key[2])
 
 
 def _alternatives(extensions: bytes) -> list[tuple[int, bytes]]:
@@ -180,3 +186,28 @@ def _alternatives(extensions: bytes) -> list[tuple[int, bytes]]:
         if _number(number[1]) == _SAN:
             return [(tag, name) for tag, name, _ in _parts(_parts(content)[0][1])]
     return []
+
+
+# --- a forgery --------------------------------------------------------------------------------------------------------
+
+def public_key(key: PrivateKey) -> bytes:
+    return _value(_SEQUENCE, _value(_SEQUENCE, _oid(_RSA), _NULL), _value(_BITS, b"\x00", _value(_SEQUENCE, _integer(key.public.n), _integer(key.public.e))))
+
+
+def signed(fields: bytes, key: PrivateKey) -> str:
+    """A certificate that says `fields`, whose algorithm has to be this one, with the signature of `key`."""
+    body = _value(_SEQUENCE, fields)
+    return pem("CERTIFICATE", _value(_SEQUENCE, body, RSA_SHA256, _value(_BITS, b"\x00", key.sign(body))))
+
+
+def forged(text: str, key: PrivateKey) -> str:
+    """The same certificate for another key, signed with that key too: every name, date and number is the original's."""
+    version, serial, _, issuer, times, subject, _, *more = (whole for _, _, whole in _fields(text))
+    return signed(b"".join((version, serial, RSA_SHA256, issuer, times, subject, public_key(key), *more)), key)
+
+
+def private_key(key: PrivateKey) -> str:
+    n, e, p, q = key.public.n, key.public.e, key.p, key.q
+    d = pow(e, -1, (p - 1) * (q - 1))
+    numbers = _value(_SEQUENCE, *map(_integer, (0, n, e, d, p, q, d % (p - 1), d % (q - 1), pow(q, -1, p))))
+    return pem("PRIVATE KEY", _value(_SEQUENCE, _integer(0), _value(_SEQUENCE, _oid(_RSA), _NULL), _value(_OCTETS, numbers)))

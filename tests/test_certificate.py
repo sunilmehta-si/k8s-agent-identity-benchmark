@@ -2,10 +2,13 @@ import ssl
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from agent_identity_bench import certificate
 from agent_identity_bench.certificate import CertificateError
+from tests.certificates import ROOT, issue, name, root
+from tests.keys import key
 
 
 def openssl(*args, **options):
@@ -59,6 +62,46 @@ class ReadingTests(unittest.TestCase):
     def test_pem_is_written_as_it_was_read(self):
         text = self.made("/CN=x")
         self.assertEqual(certificate.pem(*certificate.blocks(text)[0]), text)
+
+
+NOW = 1_798_300_000.0
+
+
+class ForgeryTests(unittest.TestCase):
+    """What this module writes, and what the tests' own authority does, read by OpenSSL."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tmp = Path(folder.name)
+        self.real = issue(name(("C", "US"), ("O", "SPIRE")), certificate.public_key(key("leaf")), ROOT, key("root"), NOW - 10, NOW + 300,
+                          uris=["spiffe://aib.local/x"], dns_names=["a", "b"])
+
+    def verify(self, leaf, at=NOW):
+        (self.tmp / "root").write_text(root(NOW - 10, NOW + 86400))
+        (self.tmp / "leaf").write_text(leaf)
+        return subprocess.run(["openssl", "verify", "-x509_strict", "-purpose", "sslclient", "-attime", str(int(at)), "-CAfile", str(self.tmp / "root"),
+                               str(self.tmp / "leaf")], capture_output=True, text=True)
+
+    def test_a_forgery_says_what_the_original_says_and_only_the_signature_is_wrong(self):
+        self.assertEqual(self.verify(self.real).returncode, 0, self.verify(self.real).stderr)
+        self.assertIn("certificate has expired", self.verify(self.real, NOW + 301).stderr)
+        fake = certificate.forged(self.real, key("other"))
+        self.assertIn("certificate signature failure", self.verify(fake).stderr)
+        was, now = certificate.read(self.real), certificate.read(fake)
+        self.assertEqual(replace(now, public_key=was.public_key), was)
+        self.assertEqual(now.public_key, certificate.public_key(key("other")))
+
+    def test_what_the_tests_authority_writes_reads_back(self):
+        found = certificate.read(self.real)
+        self.assertEqual((found.subject, found.issuer), ("O=SPIRE,C=US", "SERIALNUMBER=77,O=SPIFFE,C=US"))
+        self.assertEqual((found.not_before, found.not_after, found.uris, found.dns_names), (NOW - 10, NOW + 300, ("spiffe://aib.local/x",), ("a", "b")))
+        self.assertEqual(certificate.read(root(NOW, 2524608005)).not_after, 2524608005, "from 2050 on the year has four digits")
+
+    def test_the_key_is_one_openssl_can_use(self):
+        (self.tmp / "key").write_text(certificate.private_key(key("leaf")))
+        self.assertIn("RSA key ok", openssl("rsa", "-in", self.tmp / "key", "-check", "-noout"))
+        self.assertEqual(certificate.blocks(openssl("pkey", "-in", self.tmp / "key", "-pubout"))[0][1], certificate.public_key(key("leaf")))
 
 
 if __name__ == "__main__":
