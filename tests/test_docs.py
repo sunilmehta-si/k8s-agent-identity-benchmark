@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
 METHODOLOGY = (ROOT / "docs/methodology.md").read_text()
 DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/**/*.md"), *ROOT.glob("examples/**/*.md")])
-WORDS = {8: "eight", 9: "nine", 13: "thirteen", 18: "eighteen", 19: "nineteen"}
+WORDS = {8: "eight", 9: "nine", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
 
 
 class ResultTests(unittest.TestCase):
