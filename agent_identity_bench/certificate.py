@@ -108,6 +108,11 @@ def pem(label: str, data: bytes) -> str:
     return "\n".join([f"-----BEGIN {label}-----", *(lines[at:at + 64] for at in range(0, len(lines), 64)), f"-----END {label}-----"]) + "\n"
 
 
+def shown(text: str) -> str:
+    """What the other side sees of a certificate and its key: all but the key."""
+    return "".join(pem(kind, content) for kind, content in blocks(text) if kind == "CERTIFICATE")
+
+
 def sequence(data: bytes) -> list[bytes]:
     """The certificates in DER written one after the other, which is how the SPIFFE Workload API hands over a chain."""
     return [whole for _, _, whole in _parts(data)]

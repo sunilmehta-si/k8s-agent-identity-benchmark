@@ -99,7 +99,7 @@ class CertificateTests(unittest.TestCase):
     def test_a_certificate_the_server_does_not_take_is_a_refusal_with_its_reason(self):
         real, own = self.identity(), certificate.private_key(key("other"))
         for wrong, why in ((certificate.forged(real, key("other")) + own, "unknown ca|decrypt error|bad certificate"),
-                           (self.identity(-20, -10), "certificate expired"), (certificate.claimed_key(real) + real.partition("-----BEGIN PRIVATE")[0], "decrypt error")):
+                           (self.identity(-20, -10), "certificate expired"), (certificate.claimed_key(real) + certificate.shown(real), "decrypt error")):
             with self.subTest(why), self.assertRaisesRegex(web.TlsRefused, f"/x: the server ended the handshake: .*({why})"):
                 self.ask(wrong)
 
@@ -110,7 +110,7 @@ class CertificateTests(unittest.TestCase):
             self.assertNotIsInstance(caught.exception, web.TlsRefused)
 
     def test_what_cannot_be_presented_is_said_without_showing_it(self):
-        for wrong in ("s3cret", self.identity().partition("-----BEGIN PRIVATE")[0]):
+        for wrong in ("s3cret", certificate.shown(self.identity())):
             with self.assertRaisesRegex(SystemFailure, "the certificate cannot be presented") as caught:
                 self.ask(wrong)
             self.assertNotIn(wrong, str(caught.exception))

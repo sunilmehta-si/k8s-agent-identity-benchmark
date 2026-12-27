@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .checks import Check, Context, Finding, Skip, _until_refused, into, run_check, verdict
-from .certificate import claimed_key, forged as forged_certificate, private_key
+from .certificate import claimed_key, forged as forged_certificate, private_key, shown
 from .credentials import CERTIFICATES, ELSEWHERE, KEYCLOAK, SECRET, claims, subject
 from .jose import PrivateKey, sign_jwt, split
 from .scenario import Blocked, legitimate_call
@@ -144,8 +144,8 @@ def seen_credential(ctx: Workloads) -> Finding:
     secret or a token. Of a certificate it is not the key, so here somebody presents it who made one up."""
     credential = signed_in(ctx)
     if ctx.way in CERTIFICATES:
-        shown = credential.partition("-----BEGIN PRIVATE KEY")[0]
-        return _impostor(ctx, f"the certificate {AGENT} had shown was presented by somebody without its key", shown + claimed_key(shown))
+        seen = shown(credential)
+        return _impostor(ctx, f"the certificate {AGENT} had shown was presented by somebody without its key", seen + claimed_key(seen))
     return _impostor(ctx, f"what {AGENT} had sent to sign in was sent once more", credential)
 
 
