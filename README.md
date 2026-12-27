@@ -9,6 +9,10 @@ request that was taken back. The agents are scripts: no LLM, no paid API, no GPU
 > v1.8.1 with it, also in front of an MCP server.** The tables in [examples/reference](examples/reference/README.md) come from a
 > small reference issuer that shows each check can both pass and fail, and say nothing about any product.
 
+Some of what the runs showed: a delegated token [goes on working after the user signs out](#what-keycloak-2684-does), until it
+expires. An agent whose pod is deleted [can sign in with what it last had](#how-an-agent-signs-in-to-keycloak). And with
+certificates as SPIRE makes them by default, every workload can sign in to Keycloak as every agent.
+
 ## The five questions
 
 | Question | Checks |
