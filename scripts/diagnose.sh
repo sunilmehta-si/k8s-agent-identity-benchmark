@@ -14,4 +14,7 @@ for ns in "$NS" spire; do
     kubectl -n "$ns" logs "$pod" --all-containers --previous --tail=40 2>/dev/null
   done
 done
+echo "=== what SPIRE knows, and how Keycloak takes certificates"
+kubectl -n spire exec deployment/spire-server -- /opt/spire/bin/spire-server entry show
+kubectl -n "$NS" get configmap keycloak-tls -o jsonpath='{.data}{"\n"}'
 exit 0

@@ -304,6 +304,8 @@ esac""")
         done, calls = self.run_script("diagnose.sh")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(any("logs pod/keycloak-x" in call for call in calls))
+        self.assertTrue(any("entry show" in call for call in calls))
+        self.assertFalse([call for call in calls if "secret" in call], "a log of a public repository is no place for one")
 
     def test_the_secrets_go_into_the_cluster_and_are_gone_from_here(self):
         self.command("kubectl", """case "$*" in
