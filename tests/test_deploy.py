@@ -211,8 +211,8 @@ class SpireTests(unittest.TestCase):
         self.assertIn('"aib" = { service_account_allow_list = ["spire:spire-agent"] }', server)
         self.assertIn('cluster = "aib"', agent)
         self.assertIn("-selector k8s_psat:cluster:aib", script)
-        self.assertEqual(set(re.findall(r'^workload "\$NS" (\w+)', script, re.M)), set(keycloak.WORKLOADS))
-        self.assertIn(f"workload \"$NS\" {signin.LONG_LIVED} -jwtSVIDTTL 900", script)
+        self.assertEqual(dict(re.findall(r"^agent (\w+) -x509SVIDTTL (\d+)", script, re.M)), {name: "900" if name == signin.LONG_LIVED else "300" for name in keycloak.WORKLOADS})
+        self.assertIn(f"agent {signin.LONG_LIVED} -x509SVIDTTL 900 -jwtSVIDTTL 900", script)
         self.assertGreater(900 * 0.45, signin.AGE, "or SPIRE would have replaced it before it is that old")
         socket = re.search(r'socket_path = "(.*)"', agent)[1]
         self.assertIn(socket, (SCRIPTS / "agents-up.sh").read_text())
@@ -354,16 +354,21 @@ esac""")
   "config current-context") echo kind-aib ;;
   "apply -f -") cat > /dev/null ;;
   *"get configmap spire-bundle"*) echo certificate ;;
-  *"entry show"*) [ -z "$KNOWN" ] || echo "SPIFFE ID        : x" ;;
+  *"entry show"*) echo "Found 0 or 1 entries"; [ -z "$KNOWN" ] || printf 'Entry ID         : e-1\\nSPIFFE ID        : x\\n%s' "${KNOWN#1}" ;;
 esac""")
-        for known, created in (("", 5), ("1", 0)):
-            done, calls = self.run_script("spire.sh", KNOWN=known)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            made = [call for call in calls if "entry create" in call]
-            self.assertEqual(len(made), created)
+        dns = "1DNS name         : x\n"
+        # Of the five entries three are agents', and only those can have a DNS name or lose it.
+        for way, known, created, deleted in (("spiffe", "", 5, 0), ("spiffe", "1", 0, 0), ("x509", "1", 0, 0), ("x509-named", "", 5, 0), ("x509-named", "1", 3, 3), ("x509", dns, 5, 5)):
+            with self.subTest(way=way, known=known):
+                done, calls = self.run_script("spire.sh", way, KNOWN=known)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual([sum(f"entry {what}" in call for call in calls) for what in ("create", "delete -entryID e-1")], [created, deleted])
+                self.assertEqual(sum(" -dns " in call for call in calls), 3 if way == "x509-named" else 0)
         done, calls = self.run_script("spire.sh", KNOWN="")
         planner = next(call for call in calls if "entry create -spiffeID spiffe://aib.local/ns/aib/sa/planner " in call)
-        self.assertIn("-parentID spiffe://aib.local/node -selector k8s:ns:aib -selector k8s:sa:planner", planner)
+        self.assertIn("-parentID spiffe://aib.local/node -selector k8s:ns:aib -selector k8s:sa:planner -x509SVIDTTL 300", planner)
+        _, calls = self.run_script("spire.sh", "x509-named", KNOWN="")
+        self.assertEqual({call.rpartition(" -dns ")[2] for call in calls if " -dns " in call}, {credentials.dns_name(agent) for agent in keycloak.WORKLOADS})
 
     def test_every_placeholder_is_one_render_fills_in(self):
         listed = set(re.findall(r"\$\{(\w+)\}", re.search(r"envsubst '(.*)'", (SCRIPTS / "lib.sh").read_text())[1]))
