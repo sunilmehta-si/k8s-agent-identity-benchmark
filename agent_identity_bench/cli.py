@@ -11,7 +11,7 @@ from datetime import date
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, credentials, gateway, keycloak, mcp_checks, report, results, signin, versions, withdrawal, workload
+from . import __version__, certificate, credentials, gateway, keycloak, mcp_checks, report, results, signin, versions, withdrawal, workload
 from .chain import ChainError, actors, describe
 from .checks import Check, Context, run_all
 from .clock import RealClock
@@ -77,7 +77,8 @@ def _keycloak_secrets(args: argparse.Namespace) -> int:
 
 
 def _keycloak_setup(args: argparse.Namespace) -> int:
-    keycloak.set_up(_admin(args), _secrets(args.secrets), int(args.lifetime), args.downscope, args.sign_in)
+    authority = certificate.read(args.workload_authority.read_text(encoding="ascii")).subject if args.workload_authority else None
+    keycloak.set_up(_admin(args), _secrets(args.secrets), int(args.lifetime), args.downscope, args.sign_in, authority)
     print(f"realm {keycloak.REALM} is ready at {args.url}")
     return 0
 
@@ -89,13 +90,22 @@ def _pods(args: argparse.Namespace, cluster: Cluster | None = None) -> workload.
     return workload.Pods(args.sign_in, addresses, _secrets(args.secrets)[keycloak.HANDOVER], cluster)
 
 
+def _tls(args: argparse.Namespace) -> tuple[str, Path] | None:
+    """Where Keycloak takes certificates. Everything else goes on using the address that is in its tokens."""
+    if args.sign_in not in credentials.CERTIFICATES:
+        return None
+    if not args.tls_url or not args.tls_authority:
+        raise results.ResultError(f"--sign-in {args.sign_in} needs --tls-url and --tls-authority, for a certificate is shown over TLS")
+    return args.tls_url.rstrip("/"), args.tls_authority
+
+
 def _keycloak_context(args: argparse.Namespace) -> Context:
     admin = _admin(args)
     credential = None if args.sign_in == credentials.SECRET else _pods(args).credential
     system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/"), OTHER_TOOL: args.billing.rstrip("/")},
                                      _secrets(args.secrets), admin, mode=args.mode, lifetime=int(args.lifetime),
                                      sender_constrained=not args.bearer, downscoped=admin.is_downscoped(),
-                                     sign_in=args.sign_in, credential=credential)
+                                     sign_in=args.sign_in, credential=credential, tls=_tls(args))
     return Context(system, args.hops, args.objective, args.every)
 
 
@@ -152,12 +162,13 @@ def _keycloak_gateway(args: argparse.Namespace) -> int:
 
 
 def _keycloak_signin(args: argparse.Namespace) -> int:
-    """The agents' pods hand over a client secret as well, so that all three ways are asked in the same manner."""
+    """The agents' pods hand over a client secret as well, so that every way is asked in the same manner."""
     admin = _admin(args)
     issuer = f"{args.url.rstrip('/')}/realms/{keycloak.REALM}"
     pods = _pods(args, Cluster(credentials.NAMESPACE, issuer))
     system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/")}, _secrets(args.secrets), admin, mode="delegation",
-                                     lifetime=int(args.lifetime), downscoped=admin.is_downscoped(), sign_in=args.sign_in, credential=pods.credential)
+                                     lifetime=int(args.lifetime), downscoped=admin.is_downscoped(), sign_in=args.sign_in, credential=pods.credential,
+                                     tls=_tls(args))
     ctx = signin.Workloads(system, 1, args.objective, args.every, platform=pods)
     about = _about(args, ctx) | {"sign_in": args.sign_in}
     result = results.build_signin(ctx, signin.run_all(ctx), components=dict(args.component), **about)
@@ -323,9 +334,12 @@ def parser() -> argparse.ArgumentParser:
         step.add_argument("--sign-in", choices=credentials.WAYS, default=credentials.SECRET, help="what the agents sign in with (default: %(default)s)")
     for step in (measure, withdraw, workloads):
         step.add_argument("--agents", metavar="URL", help="address of the agents' pods, with NAME where an agent's name goes")
+        step.add_argument("--tls-url", metavar="URL", help="where Keycloak takes certificates, for agents that sign in with one")
+        step.add_argument("--tls-authority", type=Path, metavar="FILE", help="the authority Keycloak's own certificate is from, in PEM")
     for step in (setup, measure, withdraw, through, front, workloads):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
     setup.add_argument("--downscope", action="store_true", help="have the realm refuse an exchange for more than the subject token has")
+    setup.add_argument("--workload-authority", type=Path, metavar="FILE", help="the authority the agents' certificates are from, in PEM")
     setup.set_defaults(func=_keycloak_setup)
     through.add_argument("--gateway", required=True, help="the gateway's address")
     through.add_argument("--cache", choices=results.CACHE, required=True, help="whether the gateway was told to remember exchanged tokens")
@@ -402,6 +416,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return args.func(args)
-    except (results.ResultError, TokenError, ChainError, SystemFailure, versions.VersionsError, OSError, UnicodeDecodeError) as exc:
+    except (results.ResultError, TokenError, ChainError, SystemFailure, versions.VersionsError, certificate.CertificateError, OSError, UnicodeDecodeError) as exc:
         print(f"aib: {exc}", file=sys.stderr)
         return 2

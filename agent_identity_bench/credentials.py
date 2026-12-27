@@ -9,6 +9,8 @@ WAYS = {
     SECRET: "a client secret, stored where the agent can read it",
     KUBERNETES: "the service account token Kubernetes puts into its pod",
     SPIFFE: "a JWT-SVID from the SPIRE agent on its node",
+    X509: "a certificate from the SPIRE agent on its node, as SPIRE makes it",
+    NAMED: "the same certificate, with a DNS name that SPIRE was told to put into it",
 }
 # Shown while the connection is made and not in the request, by somebody who holds its key.
 CERTIFICATES = (X509, NAMED)

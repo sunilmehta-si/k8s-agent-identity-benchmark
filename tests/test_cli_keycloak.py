@@ -4,6 +4,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,7 +14,9 @@ from agent_identity_bench import cli, mcp, results, signin, web
 from agent_identity_bench.clock import RealClock
 from agent_identity_bench.keycloak import EXCHANGE_GRANT
 from agent_identity_bench.system import SystemFailure
-from tests.fake_keycloak import FakeKeycloak
+from tests import fake_platform
+from tests.certificates import ROOT_NAME, TlsServer, root
+from tests.fake_keycloak import FakeKeycloak, Handler
 from tests.fake_platform import FakePlatform
 from tests.test_cli import aib
 from tests.test_server import serve
@@ -109,6 +112,28 @@ class KeycloakCommandTests(unittest.TestCase):
         self.assertEqual(results.load(out)["sign_in"], "kubernetes")
         self.assertEqual({e["details"]["client_auth_method"] for e in self.fake.sign_ins}, {"federated-jwt"})
         self.assertIn("--sign-in kubernetes needs --agents", aib(*command)[2])
+
+    def test_a_certificate_goes_to_its_own_address_and_the_rest_to_the_usual_one(self):
+        now, authority = time.time(), self.tmp / "authority"
+        authority.write_text(root(now - 10, now + 3600))
+        setup = ("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, "--sign-in", "x509-named")
+        self.assertIn("has to be told whose", aib(*setup)[2])
+        self.assertEqual(aib(*setup, "--workload-authority", authority)[0], 0)
+        self.assertEqual(self.fake.clients["planner"]["attributes"]["x509.casubjectdn"], ROOT_NAME)
+        tls = TlsServer(Handler, authority, self.fake)
+        serve(self, tls)
+        records, out = self.start_tool("records"), self.tmp / "c.json"
+        pods = FakePlatform("x509-named", self.fake.clock, {}, self.fake.issuer.url)
+        command = ("keycloak", "signin", "--url", self.url, "--secrets", self.secrets, "--records", records, "--validation", "introspection", "--lifetime", 3,
+                   "--every", 0.2, "--sign-in", "x509-named", "--agents", "http://NAME.invalid", "--component", "keycloak=stand-in", "-o", out)
+        life = {**fake_platform.LIFE, "x509-named": {"planner": 3, "researcher": 30, "outsider": 3}}
+        with mock.patch.object(cli.workload, "Pods", return_value=pods), mock.patch.object(signin, "AGE", 1), mock.patch.object(fake_platform, "LIFE", life):
+            self.assertIn("--sign-in x509-named needs --tls-url and --tls-authority", aib(*command)[2])
+            code, text, err = aib(*command, "--tls-url", f"{tls.url}/", "--tls-authority", authority)
+        self.assertEqual((code, err), (0, ""), text)
+        outcomes = {name: finding["outcome"] for name, finding in results.load(out)["checks"].items()}
+        self.assertEqual({name for name in ("other-workload", "seen-credential", "whole-life") if outcomes[name] != "pass"}, set(), text)
+        self.assertEqual({e["details"]["client_auth_method"] for e in self.fake.sign_ins}, {"client-x509"})
 
     def test_every_tool_speaks_mcp_and_one_that_trusts_its_gateway_needs_no_token(self):
         for options, status in (((), 401), (("--validation", "none"), 200)):

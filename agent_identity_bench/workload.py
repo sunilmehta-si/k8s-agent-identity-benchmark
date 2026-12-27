@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import certificate, web
-from .credentials import KEYCLOAK, KUBERNETES, PURPOSES, SECRET, SPIFFE, WAYS
+from .credentials import CERTIFICATES, KEYCLOAK, KUBERNETES, PURPOSES, SECRET, SPIFFE, WAYS
 from .system import SystemFailure
 
 SPIRE_AGENT = "/opt/spire/bin/spire-agent"
@@ -147,6 +147,8 @@ class Pods:
 
 
 def sources(secret: str, tokens: Path, socket: Path, audiences: Mapping[str, str]) -> dict[str, Callable[[str], str]]:
-    found = {SECRET: lambda _purpose: secret, KUBERNETES: projected(tokens), SPIFFE: from_spire(socket, audiences)}
+    # What is in the certificate is for the registration entry to say, so both ways with one ask for it alike.
+    found = {SECRET: lambda _purpose: secret, KUBERNETES: projected(tokens), SPIFFE: from_spire(socket, audiences),
+             **dict.fromkeys(CERTIFICATES, certificate_from_spire(socket))}
     assert set(found) == set(WAYS)
     return found
