@@ -325,3 +325,13 @@ And [the runs of 26 December](../results/README.md), with agents that sign in as
 - As expected, the limit of 300 seconds for a JWT-SVID, met with one that SPIRE still handed out.
 - Not as expected, two answers of Keycloak's: the code for a wrong secret, above, and that a workload which names another client
   is told so. The stand-in in the tests had a vaguer refusal for both.
+
+And [the runs of 27 December](../results/README.md), with agents that show a certificate:
+
+- As expected, the whole table: with the subject SPIRE gives by default the other workload is let in as the planner, with a DNS
+  name it is refused, and neither time does the log say whose certificate it was. The certificate alone is of no use.
+- As expected, no second limit: a certificate of 15 minutes is taken after 320 seconds, where a JWT-SVID is not.
+- Not as expected, the address in a DPoP proof. It was read as the server's own, from `KC_HOSTNAME`. What Keycloak compares is
+  the address the request came to
+  ([DPoPUtil.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/util/DPoPUtil.java)),
+  so an agent that connects over TLS to one name has to put that one into its proof, whatever the issuer is called.
