@@ -131,6 +131,12 @@ class SignInTests(unittest.TestCase):
                 clients(new_secrets(), way)
         self.assertEqual(Bench(self, sign_in=X509).fake.providers, {}, "the realm itself is told of no platform")
 
+    def test_a_proof_keycloak_does_not_take_is_a_mistake_of_ours_and_no_answer(self):
+        bench = Bench(self)
+        bench.fake.grant = lambda *_: (400, {"error": "invalid_request", "error_description": "DPoP HTTP URL mismatch"})
+        with self.assertRaisesRegex(SystemFailure, "DPoP HTTP URL mismatch"):
+            bench.system.exchange("planner", "token", None, "records", ["records.read"])
+
     def test_a_certificate_goes_to_the_address_that_takes_one_and_no_further(self):
         bench = Bench(self, sign_in=NAMED)
         bench.system.own_token("planner")

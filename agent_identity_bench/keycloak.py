@@ -354,7 +354,8 @@ class KeycloakSystem:
         error, reason = str(document.get("error")), str(document.get("error_description", ""))
         # A wrong secret is `unauthorized_client` with a 401. With a 400 the same code means the client is set up wrong.
         unknown = error == "invalid_client" or (answer.status == 401 and error == "unauthorized_client")
-        if 400 <= answer.status < 500 and "error" in document and (
+        # The proof is made right here, and nobody asks what Keycloak does with a wrong one.
+        if 400 <= answer.status < 500 and "error" in document and not reason.startswith("DPoP") and (
                 error not in SETUP_ERRORS or client in self.disabled or (credential is not None and unknown)):
             raise Refused(error, reason)
         raise SystemFailure(f"{answer.where}: answered {answer.status}: {error}: {reason}")
