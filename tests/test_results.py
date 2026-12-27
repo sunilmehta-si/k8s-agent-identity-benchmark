@@ -57,8 +57,8 @@ class ResultTests(unittest.TestCase):
 
     def test_a_token_never_reaches_a_result_file(self):
         self.assertNotIn("eyJ", results.dump(self.good))
-        leaked = {**self.good["checks"], "user-kept": {"outcome": "pass", "detail": "got eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhIn0.x"}}
-        self.broken("looks like a token", checks=leaked)
+        for secret in ("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhIn0.x", "-----BEGIN " + "PRIVATE KEY-----\nMII", "-----BEGIN CERTIFICATE-----\nMII"):
+            self.broken("looks like a token or a key", checks={**self.good["checks"], "user-kept": {"outcome": "pass", "detail": f"got {secret}"}})
 
     def test_files_that_are_not_results_raise_one_kind_of_error(self):
         with tempfile.TemporaryDirectory() as tmp:
