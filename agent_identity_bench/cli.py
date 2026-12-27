@@ -7,7 +7,7 @@ import math
 import os
 import signal
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -283,8 +283,15 @@ def _withdrawals(_args: argparse.Namespace) -> int:
 
 
 def _inspect(args: argparse.Namespace) -> int:
-    """What a token says about who asked and who is acting. The signature is not printed, and nothing is verified."""
+    """What a token says about who asked and who is acting, or a certificate about whose it is. Neither the signature nor a
+    key that comes with it is printed, and nothing is verified."""
     token = (sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")).strip()
+    if "-----BEGIN CERTIFICATE" in token:
+        found = certificate.read(token)
+        dates = {name: datetime.fromtimestamp(at, timezone.utc).isoformat() for name, at in (("not_before", found.not_before), ("not_after", found.not_after))}
+        print(json.dumps({"subject": found.subject, "issuer": found.issuer, "uris": list(found.uris), "serial": f"{found.serial:x}", **dates}, indent=2))
+        print("\nnot verified; whoever looks only at the subject sees nothing of what is under uris")
+        return 0
     header, claims, _, _ = split(token)
     chain = actors(claims)
     print(json.dumps({"header": header, "claims": claims}, indent=2, ensure_ascii=False))

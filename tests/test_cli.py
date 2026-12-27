@@ -8,9 +8,11 @@ from pathlib import Path
 from unittest import mock
 
 from agent_identity_bench import __version__, cli, results
+from agent_identity_bench.certificate import private_key, public_key
 from agent_identity_bench.checks import CHECKS
 from agent_identity_bench.jose import sign_jwt
 from agent_identity_bench.reference import FAULTS, PrivateKey
+from tests.certificates import ROOT, ROOT_NAME, issue, name
 from tests.keys import key
 from tests.test_report import withdrawals
 
@@ -101,6 +103,15 @@ class CliTests(unittest.TestCase):
             self.assertEqual(sorted(named), sorted(item.id for item in asked))
         self.assertEqual([line.split()[0] for line in faults.splitlines()], list(FAULTS))
         self.assertEqual(aib("--version")[1].strip(), f"aib {__version__}")
+
+    def test_inspect_shows_whose_a_certificate_is_and_not_its_key(self):
+        made = issue(name(("O", "SPIRE")), public_key(key("leaf")), ROOT, key("root"), 1000, 1310, uris=["spiffe://aib.local/x"])
+        code, out, _ = aib("inspect", stdin=made + private_key(key("leaf")))
+        shown = json.loads(out.partition("\n\n")[0])
+        self.assertEqual((code, shown["subject"], shown["issuer"], shown["uris"]), (0, "O=SPIRE", ROOT_NAME, ["spiffe://aib.local/x"]))
+        self.assertEqual((shown["not_before"], shown["not_after"]), ("1970-01-01T00:16:40+00:00", "1970-01-01T00:21:50+00:00"))
+        self.assertNotIn("BEGIN", out)
+        self.assertEqual(aib("inspect", stdin="-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n")[0], 2)
 
     def test_inspect_shows_the_chain_and_not_the_signature(self):
         token = sign_jwt({"sub": "alice", "act": {"sub": "researcher", "act": {"sub": "planner"}}}, key("issuer"))
