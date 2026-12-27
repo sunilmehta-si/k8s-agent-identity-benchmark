@@ -1,3 +1,4 @@
+import base64
 import json
 import stat
 import subprocess
@@ -6,9 +7,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agent_identity_bench import web, workload
+from agent_identity_bench import certificate, web, workload
 from agent_identity_bench.credentials import ELSEWHERE, KEYCLOAK, KUBERNETES, SECRET, SPIFFE
 from agent_identity_bench.system import SystemFailure
+from tests.certificates import root
 from tests.test_server import serve
 
 AUDIENCES = {KEYCLOAK: "http://issuer.invalid", ELSEWHERE: "http://elsewhere.invalid"}
@@ -74,6 +76,19 @@ class WorkloadTests(unittest.TestCase):
             self.spire("")(KEYCLOAK)
         with self.assertRaisesRegex(SystemFailure, "FileNotFoundError"):
             workload.from_spire(Path("/s"), AUDIENCES, str(self.tmp / "nothing"))(KEYCLOAK)
+
+    def test_a_certificate_comes_with_its_chain_and_its_key(self):
+        leaf, authority = (base64.b64encode(certificate.blocks(root(at, at + 9))[0][1]).decode() for at in (0, 100))
+        both = base64.b64encode(base64.b64decode(leaf) + base64.b64decode(authority)).decode()
+        self.spire(json.dumps({"svids": [{"spiffe_id": "x", "x509_svid": both, "x509_svid_key": "AAEC", "bundle": authority}]}))
+        fetch = workload.certificate_from_spire(Path("/s/agent.sock"), str(self.tmp / "spire-agent"))
+        self.assertEqual(certificate.blocks(fetch(KEYCLOAK)), [("CERTIFICATE", base64.b64decode(leaf)), ("CERTIFICATE", base64.b64decode(authority)),
+                                                               ("PRIVATE KEY", b"\x00\x01\x02")])
+        self.assertEqual((self.tmp / "called").read_text().split(), "api fetch x509 -socketPath /s/agent.sock -timeout 30s -output json".split())
+        for wrong in ({}, {"x509_svid": both}, {"x509_svid": both, "x509_svid_key": "%"}, {"x509_svid": "MAU=", "x509_svid_key": "AAEC"}):
+            self.spire(json.dumps({"svids": [wrong]}))
+            with self.assertRaisesRegex(SystemFailure, "not understood"):
+                fetch(KEYCLOAK)
 
     def test_only_kubernetes_can_be_asked_about_a_token(self):
         for way, asked in ((SECRET, 0), (SPIFFE, 0), (KUBERNETES, 1)):

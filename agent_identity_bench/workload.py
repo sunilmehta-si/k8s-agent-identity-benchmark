@@ -11,6 +11,8 @@ thrown away.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hmac
 import json
 import subprocess
@@ -19,7 +21,7 @@ from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import web
+from . import certificate, web
 from .credentials import KEYCLOAK, KUBERNETES, PURPOSES, SECRET, SPIFFE, WAYS
 from .system import SystemFailure
 
@@ -37,29 +39,46 @@ def projected(folder: Path) -> Callable[[str], str]:
     return read
 
 
-def from_spire(socket: Path, audiences: Mapping[str, str], command: str = SPIRE_AGENT) -> Callable[[str], str]:
-    """What the SPIRE agent on this node gives whoever asks from this pod. Its own client asks, so no gRPC is needed here."""
-    def fetch(purpose: str) -> str:
-        try:
-            done = subprocess.run([command, "api", "fetch", "jwt", "-audience", audiences[purpose], "-socketPath", str(socket),
-                                   "-timeout", f"{FETCH_SECONDS}s", "-output", "json"], capture_output=True, text=True, timeout=FETCH_SECONDS + 5)
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise SystemFailure(f"the SPIRE agent could not be asked: {type(exc).__name__}") from exc
-        if done.returncode:
-            raise SystemFailure(f"the SPIRE agent gave nothing: {done.stderr.strip()[:200]}")
-        return _svid(done.stdout)
-    return fetch
-
-
-def _svid(answer: str) -> str:
-    """The JWT-SVID in what `spire-agent api fetch jwt -output json` prints: the identities, and then everybody's keys."""
+def _ask_spire(socket: Path, command: str, *what: str) -> object:
+    """What the SPIRE agent on this node answers whoever asks from this pod. Its own client asks, so no gRPC is needed here."""
     try:
-        found = [one["svid"] for part in json.loads(answer) for one in part.get("svids") or []]
-    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        done = subprocess.run([command, "api", "fetch", *what, "-socketPath", str(socket), "-timeout", f"{FETCH_SECONDS}s", "-output", "json"],
+                              capture_output=True, text=True, timeout=FETCH_SECONDS + 5)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SystemFailure(f"the SPIRE agent could not be asked: {type(exc).__name__}") from exc
+    if done.returncode:
+        raise SystemFailure(f"the SPIRE agent gave nothing: {done.stderr.strip()[:200]}")
+    try:
+        answer = json.loads(done.stdout)
+        found = [one for part in (answer if isinstance(answer, list) else [answer]) for one in part.get("svids") or []]
+    except (ValueError, TypeError, AttributeError) as exc:
         raise SystemFailure("the SPIRE agent's answer was not understood") from exc
-    if len(found) != 1 or not isinstance(found[0], str):
+    if len(found) != 1:
         raise SystemFailure(f"the SPIRE agent gave {len(found)} identities, expected one")
     return found[0]
+
+
+def _field(svid: object, name: str) -> str:
+    if not isinstance(svid, dict) or not isinstance(svid.get(name), str) or not svid[name]:
+        raise SystemFailure("the SPIRE agent's answer was not understood")
+    return svid[name]
+
+
+def from_spire(socket: Path, audiences: Mapping[str, str], command: str = SPIRE_AGENT) -> Callable[[str], str]:
+    """The JWT-SVID of whoever asks, made for the audience of the purpose."""
+    return lambda purpose: _field(_ask_spire(socket, command, "jwt", "-audience", audiences[purpose]), "svid")
+
+
+def certificate_from_spire(socket: Path, command: str = SPIRE_AGENT) -> Callable[[str], str]:
+    """The X509-SVID of whoever asks, and its key. It is not made for anybody in particular, so the purpose changes nothing."""
+    def fetch(_purpose: str) -> str:
+        svid = _ask_spire(socket, command, "x509")
+        try:
+            chain, key = (base64.b64decode(_field(svid, name), validate=True) for name in ("x509_svid", "x509_svid_key"))
+            return "".join(certificate.pem("CERTIFICATE", one) for one in certificate.sequence(chain)) + certificate.pem("PRIVATE KEY", key)
+        except (binascii.Error, certificate.CertificateError) as exc:
+            raise SystemFailure("the SPIRE agent's answer was not understood") from exc
+    return fetch
 
 
 class AgentServer(ThreadingHTTPServer):
