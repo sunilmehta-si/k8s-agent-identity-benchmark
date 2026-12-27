@@ -5,6 +5,7 @@ import argparse
 import json
 import math
 import os
+import re
 import signal
 import sys
 from datetime import date, datetime, timezone
@@ -291,6 +292,8 @@ def _inspect(args: argparse.Namespace) -> int:
         dates = {name: datetime.fromtimestamp(at, timezone.utc).isoformat() for name, at in (("not_before", found.not_before), ("not_after", found.not_after))}
         print(json.dumps({"subject": found.subject, "issuer": found.issuer, "uris": list(found.uris), "serial": f"{found.serial:x}", **dates}, indent=2))
         print("\nnot verified; whoever looks only at the subject sees nothing of what is under uris")
+        if found.uris and not re.search(r"(^|[,+])CN=", found.subject):
+            print("the subject has no common name: other workloads of this authority may well have the same one")
         return 0
     header, claims, _, _ = split(token)
     chain = actors(claims)

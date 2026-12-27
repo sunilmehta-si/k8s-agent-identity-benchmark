@@ -111,6 +111,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual((code, shown["subject"], shown["issuer"], shown["uris"]), (0, "O=SPIRE", ROOT_NAME, ["spiffe://aib.local/x"]))
         self.assertEqual((shown["not_before"], shown["not_after"]), ("1970-01-01T00:16:40+00:00", "1970-01-01T00:21:50+00:00"))
         self.assertNotIn("BEGIN", out)
+        self.assertIn("the subject has no common name", out)
+        named = issue(name(("O", "SPIRE"), ("CN", "planner.aib.svc")), public_key(key("leaf")), ROOT, key("root"), 1000, 1310, uris=["spiffe://aib.local/x"])
+        self.assertNotIn("no common name", aib("inspect", stdin=named)[1])
         self.assertEqual(aib("inspect", stdin="-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n")[0], 2)
 
     def test_inspect_shows_the_chain_and_not_the_signature(self):
