@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "keycloak",
+  "components": {
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0",
+    "spire": "1.16.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "introspection",
+  "tokens": "bound",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-27T06:53:45Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52071332133",
+  "sign_in": "x509-named",
+  "kind": "signin",
+  "checks": {
+    "agent-signs-in": {
+      "outcome": "pass",
+      "detail": "the tool saw alice via planner"
+    },
+    "expires-by-itself": {
+      "outcome": "pass",
+      "detail": "it was made to live 310 s"
+    },
+    "other-workload": {
+      "outcome": "pass",
+      "detail": "outsider signed in as planner with its own credential: refused (invalid_client: Invalid client or Invalid client credentials)"
+    },
+    "forged": {
+      "outcome": "pass",
+      "detail": "the same certificate was signed with another key: refused (tls: certificate unknown)"
+    },
+    "other-audience": {
+      "outcome": "skipped",
+      "detail": "a certificate is not made for anybody in particular"
+    },
+    "seen-credential": {
+      "outcome": "pass",
+      "detail": "the certificate planner had shown was presented by somebody without its key: refused (tls: handshake failure)"
+    },
+    "copied-credential": {
+      "outcome": "fail",
+      "detail": "the certificate and key of planner's pod, used once more from another pod with 229 s left: accepted"
+    },
+    "workload-logged": {
+      "outcome": "fail",
+      "detail": "the log says nothing about the workload"
+    },
+    "credential-logged": {
+      "outcome": "fail",
+      "detail": "the credential has an identifier, and the log does not"
+    },
+    "refusal-logged": {
+      "outcome": "fail",
+      "detail": "the log names planner, who was impersonated, and nobody else"
+    },
+    "distrusted-sign-in": {
+      "outcome": "pass",
+      "detail": "after the client was given another authority, signing in stopped working after 0 s (invalid_client: Invalid client or Invalid client credentials); the objective is 5 s",
+      "seconds": 0.0
+    },
+    "distrusted-calls": {
+      "outcome": "fail",
+      "detail": "after the client was given another authority, the token already issued stopped working after 60.3 s (expired); the objective is 5 s",
+      "seconds": 60.3
+    },
+    "whole-life": {
+      "outcome": "pass",
+      "detail": "320 s into a life of 910 s the platform still handed it out, and it was accepted"
+    },
+    "gone-workload": {
+      "outcome": "fail",
+      "detail": "after the pod was gone, its credential stopped working after 281.3 s (tls: certificate unknown); the objective is 5 s",
+      "seconds": 281.3
+    }
+  }
+}

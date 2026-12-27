@@ -5,7 +5,7 @@ and through which agents?** This project asks that of the software that is suppo
 a kind cluster), with eighteen checks that each pass or fail, and times what stops a
 request that was taken back. The agents are scripts: no LLM, no paid API, no GPU.
 
-> **Keycloak 26.8.4 is measured, with agents that hold a secret, a Kubernetes token or a SPIRE identity, and agentgateway
+> **Keycloak 26.8.4 is measured, with agents that hold a secret, a Kubernetes token, or a token or certificate from SPIRE, and agentgateway
 > v1.8.1 with it, also in front of an MCP server.** The tables in [examples/reference](examples/reference/README.md) come from a
 > small reference issuer that shows each check can both pass and fail, and say nothing about any product.
 
@@ -102,35 +102,47 @@ To stop an agent now, disable it or the user, or end all of the user's sessions 
 
 ## How an agent signs in to Keycloak
 
-Before any of this an agent needs a token of its own, and something to get it with. Thirteen questions, three repeats for
-each of three ways: a client secret, the pod's Kubernetes service account token, and a JWT-SVID from SPIRE. With the last
-two Keycloak trusts the platform, and there is no secret to store.
+Before any of this an agent needs a token of its own, and something to get it with. Fourteen questions, three repeats for
+each of five ways: a client secret, the pod's Kubernetes service account token, and from SPIRE a JWT-SVID, or a certificate
+(an X509-SVID) as it comes, or one with a DNS name. With all but the first Keycloak trusts the platform, and there is no
+secret to store.
 
-| Check | Client secret | Kubernetes token | JWT-SVID |
-|---|---|---|---|
-| `expires-by-itself` | fail | pass | pass |
-| `copied-credential` | fail | fail | fail |
-| `gone-workload` | fail | fail | fail |
-| `distrusted-calls` | fail | fail | fail |
-| `workload-logged` | fail | pass | pass |
-| `refusal-logged` | fail | pass | pass |
-| `credential-logged` | fail | pass | fail |
-| `whole-life` | skipped | pass | fail |
+| Check | Client secret | Kubernetes token | JWT-SVID | Certificate | Certificate with a DNS name |
+|---|---|---|---|---|---|
+| `other-workload` | pass | pass | pass | **fail** | pass |
+| `seen-credential` | fail | fail | fail | pass | pass |
+| `copied-credential` | fail | fail | fail | fail | fail |
+| `expires-by-itself` | fail | pass | pass | pass | pass |
+| `gone-workload` | fail | fail | fail | fail | fail |
+| `distrusted-calls` | fail | fail | fail | fail | fail |
+| `workload-logged` | fail | pass | pass | fail | fail |
+| `refusal-logged` | fail | pass | pass | unsupported | fail |
+| `credential-logged` | fail | pass | fail | fail | fail |
+| `whole-life` | skipped | pass | fail | pass | pass |
 
-- **Without a secret there is nothing to rotate, and the log says who it was.** Keycloak records the workload that signed in,
-  and also the one that tried to sign in as somebody else.
-- **A copy works from another pod, all the same.** Each of the three is a bearer credential: whoever has it is the agent. A copy
-  of the token lasts at most its 10 minutes, a copy of the JWT-SVID its 5, and a copy of the secret until somebody changes it.
-  Ten minutes is the shortest Kubernetes issues; a token nobody set a life for has an hour.
+- **With certificates as SPIRE makes them, every workload it knows can sign in as every agent.** Keycloak compares the
+  certificate's subject, and SPIRE gives all workloads the same one: `O=SPIRE,C=US`. Who it is stands in the SPIFFE ID, which
+  Keycloak does not read. Neither is a fault by itself; the two do not fit together as they come. Give every registration
+  entry a DNS name of its own (`-dns`): that goes into the subject, and the other workload is refused.
+- **What an agent shows with a certificate is of no use to who sees it.** A secret or a token that a proxy or a log has seen
+  signs in again. A certificate without its key does not. Copied together with the key it works like the others.
+- **With a certificate the log no longer says who it was.** It has the client's name and that a certificate was used, and
+  nothing of whose: also not when somebody was refused.
+- **With a platform's token there is nothing to rotate, and the log says who it was.** Keycloak records the workload that
+  signed in, and also the one that tried to sign in as somebody else.
+- **A copy works from another pod, all the same.** Whoever has what is in the pod is the agent. A copy of the Kubernetes
+  token lasts at most its 10 minutes, a copy of the JWT-SVID its 5, and a copy of the secret until somebody changes it.
+  Ten minutes is the shortest Kubernetes issues; a token nobody set a life for has an hour. So has a certificate of SPIRE's,
+  which was set to five minutes here.
 - **Deleting the pod does not sign the agent out.** What it last had went on working until it expired. Kubernetes, when
-  asked with a TokenReview, disowned the same token within 9.4 seconds. Keycloak checks the signature and does not ask.
+  asked with a TokenReview, disowned the same token within 9.1 seconds. Keycloak checks the signature and does not ask.
 - **Keycloak refuses a JWT-SVID older than 5 minutes, whatever its expiry says.** With SPIRE's default life of 5 minutes that
   never shows. With 15, SPIRE still handed one out that Keycloak no longer took. The limit is a setting of the identity
   provider in Keycloak.
 - **Withdrawing trust stops the next sign-in at once**, and not the token already issued. That one worked to the
-  end of its 60-second life, 60.1 seconds at most.
+  end of its 60-second life, 60.3 seconds at most.
 
-The eighteen checks came out the same with all three. Signing in with a JWT-SVID is a preview feature in this release. The
+The eighteen checks came out the same with all five. Signing in with a JWT-SVID is a preview feature in this release. The
 [report](results/keycloak-26.8.4/signin/signin.md) has every answer.
 
 ## What agentgateway v1.8.1 does
@@ -193,7 +205,7 @@ make cluster MODE=delegation HOPS=1
 How the agents sign in is asked with a realm and three agent pods of its own, on the same cluster:
 
 ```bash
-make signin SIGN_IN=spiffe
+make signin SIGN_IN=x509-named
 ```
 
 It takes about ten minutes, most of which is a wait for a token to run out.
@@ -204,7 +216,7 @@ The scripts act on the kubectl context `kind-aib` and refuse any other. Images a
 ## Not covered yet
 
 - **agentgateway** with more than one agent, or with anything in front of it that asks who is calling.
-- Signing in with a **certificate**, such as SPIRE's X.509 identities, where a copy without the key would be worth nothing.
+- A credential whose key cannot be copied out of the pod, and what a new SPIRE authority does to clients that name the old one.
 - Agents that call each other across trust domains.
 - MCP before 2026-07-28, which had sessions, and MCP servers other than the one here.
 

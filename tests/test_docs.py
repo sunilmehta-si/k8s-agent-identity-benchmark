@@ -201,16 +201,17 @@ class SignInResultTests(unittest.TestCase):
         self.assertEqual(Counter(r["sign_in"] for r in self.checks), {way: 3 for way in credentials.WAYS if way != credentials.SECRET})
         self.assertEqual({(r["evidence"], r["components"]["keycloak"], r["token_lifetime_seconds"]) for r in (*self.runs, *self.checks)},
                          {("measured", "26.8.4", 60)})
-        self.assertEqual({r["components"]["spire"] for r in self.runs if r["sign_in"] == credentials.SPIFFE}, {"1.16.0"})
+        self.assertEqual({r["components"].get("spire") for r in (*self.runs, *self.checks) if r["sign_in"] in (credentials.SPIFFE, *credentials.CERTIFICATES)}, {"1.16.0"})
         listed = (ROOT / "results/README.md").read_text()
         for url in {r["run_url"] for r in (*self.runs, *self.checks)}:
             self.assertIn(url, listed)
 
     def test_the_table_has_every_check_that_differs_or_fails_and_is_the_runs(self):
-        rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)` \| (\w+) \| (\w+) \| (\w+) \|$", self.section, re.M)}
+        rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)`" + r" \| \**(\w+)\**" * len(credentials.WAYS) + r" \|$", self.section, re.M)}
+        self.assertEqual(len(rows), len(re.findall(r"^\| `", self.section, re.M)))
         for item in signin.CHECKS:
             outcomes = [{f["outcome"] for f in self.found(item.id, way)} for way in credentials.WAYS]
-            self.assertEqual([len(seen) for seen in outcomes], [1, 1, 1], f"the repeats of {item.id} do not agree")
+            self.assertEqual({len(seen) for seen in outcomes}, {1}, f"the repeats of {item.id} do not agree")
             cells = tuple(seen.pop() for seen in outcomes)
             self.assertNotIn("error", cells, item.id)
             if item.id in rows:
@@ -220,7 +221,9 @@ class SignInResultTests(unittest.TestCase):
 
     def test_the_eighteen_checks_are_what_they_were_with_a_secret(self):
         before = [results.load(path) for path in sorted(self.dir.parent.glob("delegation-1-introspection-*.json"))]
-        for way in (credentials.KUBERNETES, credentials.SPIFFE):
+        for way in credentials.WAYS:
+            if way == credentials.SECRET:
+                continue
             after = [r for r in self.checks if r["sign_in"] == way]
             for check in CHECKS:
                 self.assertEqual({r["checks"][check.id]["outcome"] for r in after}, {r["checks"][check.id]["outcome"] for r in before}, (way, check.id))
@@ -242,7 +245,19 @@ class SignInResultTests(unittest.TestCase):
             for finding in self.found("gone-workload", way):
                 self.assertIn("Token is not active", finding["detail"])
             self.assertLessEqual(max(f["seconds"] for f in self.found("distrusted-sign-in", way)), 1)
-        self.assertIn("a copy of the token lasts at most its 10 minutes, a copy of the JWT-SVID its 5", section.lower().replace("jwt-svid", "JWT-SVID"))
+        self.assertIn("a copy of the kubernetes token lasts at most its 10 minutes, a copy of the JWT-SVID its 5", section.lower().replace("jwt-svid", "JWT-SVID"))
+        self.assertIn("three repeats for each of five ways", section)
+        self.assertIn(f"`{credentials.distinguished_name(credentials.X509, signin.AGENT)}`", section)
+        for finding in self.found("other-workload", credentials.X509):
+            self.assertEqual(finding["detail"], "outsider signed in as planner with its own credential: accepted")
+        for way in credentials.CERTIFICATES:
+            for finding in (*self.found("seen-credential", way), *self.found("forged", way)):
+                self.assertRegex(finding["detail"], r": refused \(tls: [a-z ]+\)$")     # by the handshake, and not by a name in it
+            for finding in self.found("expires-by-itself", way):
+                self.assertEqual(finding["detail"], "it was made to live 310 s")      # five minutes, and ten seconds before it was made
+            for finding in self.found("gone-workload", way):
+                self.assertRegex(finding["detail"], r"its credential stopped working after [\d.]+ s \(tls: [a-z ]+\)")
+            self.assertLessEqual(max(f["seconds"] for f in self.found("distrusted-sign-in", way)), 1)
         for finding in self.found("gone-workload", credentials.SECRET):
             self.assertNotIn("seconds", finding)
         for finding in self.found("whole-life", credentials.SPIFFE):

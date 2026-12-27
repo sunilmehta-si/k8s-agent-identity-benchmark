@@ -15,8 +15,8 @@
   "token_lifetime_seconds": 60,
   "objective_seconds": 5,
   "resolution_seconds": 1,
-  "started_at": "2026-12-26T08:08:02Z",
-  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51918416573",
+  "started_at": "2026-12-27T07:03:34Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52071332133",
   "sign_in": "kubernetes",
   "checks": {
     "user-kept": {
@@ -69,13 +69,13 @@
     },
     "revocation-stops-exchange": {
       "outcome": "pass",
-      "detail": "exchanging the token stopped working after 0.1 s (invalid_request: Invalid token); the objective is 5 s",
-      "seconds": 0.1
+      "detail": "exchanging the token stopped working after 0 s (invalid_request: Invalid token); the objective is 5 s",
+      "seconds": 0.0
     },
     "revocation-stops-calls": {
       "outcome": "fail",
-      "detail": "the token already issued stopped working after 59.6 s (expired); the objective is 5 s",
-      "seconds": 59.6
+      "detail": "the token already issued stopped working after 60.1 s (expired); the objective is 5 s",
+      "seconds": 60.1
     },
     "ends-with-login": {
       "outcome": "pass",
