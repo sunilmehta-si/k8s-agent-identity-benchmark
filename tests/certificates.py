@@ -1,9 +1,13 @@
 """An authority for the tests: certificates made to order, as SPIRE makes them for its workloads."""
 import hashlib
 import itertools
+import ssl
+import tempfile
+import time
 from datetime import datetime, timezone
+from http.server import ThreadingHTTPServer
 
-from agent_identity_bench.certificate import RSA_SHA256, _integer, _oid, _parts, _value, public_key, signed
+from agent_identity_bench.certificate import RSA_SHA256, _integer, _oid, _parts, _value, private_key, public_key, signed
 from tests.keys import key
 
 NUMBERS = {"CN": "2.5.4.3", "SERIALNUMBER": "2.5.4.5", "C": "2.5.4.6", "O": "2.5.4.10"}
@@ -49,3 +53,29 @@ ROOT = name(("C", "US"), ("O", "SPIFFE"), ("SERIALNUMBER", "77"))
 def root(begin, end):
     """The authority itself. Its name has its own number in it, as SPIRE's has."""
     return issue(ROOT, public_key(key("root")), ROOT, key("root"), begin, end, authority=True)
+
+
+class TlsServer(ThreadingHTTPServer):
+    """Asks every caller for a certificate, and takes one of `authority` or none. Its own is for `localhost`, by the same one."""
+    daemon_threads = True
+
+    def __init__(self, handler, authority):
+        super().__init__(("127.0.0.1", 0), handler)
+        self.url = f"https://localhost:{self.server_address[1]}"
+        self._tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        now = time.time()
+        with tempfile.NamedTemporaryFile("w") as file:
+            file.write(issue(name(("CN", "localhost")), public_key(key("server")), ROOT, key("root"), now - 10, now + 3600, dns_names=["localhost"])
+                       + private_key(key("server")))
+            file.flush()
+            self._tls.load_cert_chain(file.name)
+        self._tls.verify_mode = ssl.CERT_OPTIONAL
+        self._tls.load_verify_locations(authority)
+
+    def finish_request(self, request, client_address):
+        """In the caller's own thread, so that nobody waits for somebody else's handshake."""
+        try:
+            with self._tls.wrap_socket(request, server_side=True) as connection:
+                super().finish_request(connection, client_address)
+        except (ssl.SSLError, ConnectionError):
+            pass
