@@ -345,7 +345,7 @@ class ClaimTests(unittest.TestCase):
     def test_the_questions_about_signing_in_are_the_ones_described(self):
         section = METHODOLOGY.split("## How the agents sign in")[1].split("\n## ")[0]
         self.assertIn(f"asks {WORDS[len(signin.CHECKS)]} questions", section)
-        self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(credentials.WAYS))
+        self.assertEqual(re.findall(r"^\| `([\w-]+)` \|", section, re.M), list(credentials.WAYS))
         self.assertLessEqual(set(re.findall(r"`([a-z]+-[a-z-]+)`", section)), {item.id for item in signin.CHECKS})
         self.assertIn(f"`aib keycloak signin`: {WORDS[len(signin.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
         self.assertIn(f"is {signin.AGE:g} seconds old", section.replace("\n", " "))
