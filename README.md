@@ -50,6 +50,9 @@ To see whom a token names, without verifying it:
 python3 -m agent_identity_bench inspect token.txt
 ```
 
+It reads a certificate too, and says so when the subject names nobody. A workload of your own SPIRE gets its certificate with
+`spire-agent api fetch x509 -write DIR`, as `svid.0.pem`. Why its subject matters is [below](#how-an-agent-signs-in-to-keycloak).
+
 ## What Keycloak 26.8.4 does
 
 Every mode ran three times, with tools that ask Keycloak about each token and with tools that check it offline, on 18
