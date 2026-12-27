@@ -379,15 +379,16 @@ esac""")
         (self.tmp / f"svid-{agent}").write_text(json.dumps([{"svids": [{"svid": token}]}, {"bundles": {}}]))
         return token
 
-    def agents(self, **subjects):
-        tokens = [self.svid(agent, subject) for agent, subject in subjects.items()]
+    def agents(self, way="spiffe", named=False, **subjects):
+        tokens = [self.svid(agent, subject, f"{agent}.aib.svc" if named else None) for agent, subject in subjects.items()]
         self.command("kubectl", """case "$*" in
   "config current-context") echo kind-aib ;;
   "apply -f -") cat >> "$APPLIED"; echo --- >> "$APPLIED" ;;
-  *"exec deployment/"*) all="$*"; agent="${all#*deployment/}"; cat "$SVID-${agent%% *}" ;;
+  *"exec deployment/"*) all="$*"; agent="${all#*deployment/}"; file="$SVID"; case "$*" in *"fetch x509"*) file="${SVID%svid}x509" ;; esac
+    cat "$file-${agent%% *}" ;;
 esac""")
         (self.tmp / "applied").write_text("")
-        return tokens, self.run_script("agents-up.sh", "spiffe", SVID=str(self.tmp / "svid"), APPLIED=self.tmp / "applied")[0]
+        return tokens, self.run_script("agents-up.sh", way, SVID=str(self.tmp / "svid"), APPLIED=self.tmp / "applied")[0]
 
     def test_the_identity_is_shown_and_the_token_is_not(self):
         right = {name: f"spiffe://aib.local/ns/aib/sa/{name}" for name in keycloak.WORKLOADS}
@@ -398,7 +399,20 @@ esac""")
         self.assertFalse([token for token in tokens if token in done.stderr + done.stdout])
         _, done = self.agents(**{**right, "researcher": right["planner"]})
         self.assertEqual(done.returncode, 1)
-        self.assertIn("SPIRE takes researcher for 'spiffe://aib.local/ns/aib/sa/planner'", done.stderr)
+        self.assertIn("SPIRE takes researcher for 'spiffe://aib.local/ns/aib/sa/planner', expected 'spiffe://aib.local/ns/aib/sa/researcher'", done.stderr)
+
+    def test_the_subject_of_a_certificate_is_waited_for_as_well(self):
+        """An entry that was replaced is one the agent on the node still has the old certificate for."""
+        right = {name: f"spiffe://aib.local/ns/aib/sa/{name}" for name in keycloak.WORKLOADS}
+        for way, named, subject in (("x509", False, "O=SPIRE,C=US"), ("x509-named", True, "CN=planner.aib.svc,O=SPIRE,C=US")):
+            with self.subTest(way=way):
+                done = self.agents(way, named, **right)[1]
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(f"planner is {right['planner']}, with a certificate for {subject}\n", done.stdout)
+                self.assertNotIn("S0VZ", done.stdout + done.stderr)
+                done = self.agents(way, not named, **right)[1]
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(f"expected '{subject}'", done.stderr)
 
     def test_each_agent_gets_a_pod_and_the_second_one_a_longer_token(self):
         self.command("kubectl", """case "$*" in
