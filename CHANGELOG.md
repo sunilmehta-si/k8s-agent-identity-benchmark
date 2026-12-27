@@ -27,8 +27,8 @@ agentgateway v1.8.1 in front of it.
 - `aib keycloak gateway`: eight questions for a gateway that makes the exchange itself, with its cache on or off.
 - `aib keycloak mcp`: thirteen questions for a gateway in front of an MCP server (2026-07-28), once for each thing it can
   hand on to the server: nothing, the token it was sent, or an exchanged one. `aib tool` answers MCP beside plain HTTP.
-- `aib keycloak signin`: thirteen questions about how an agent signs in at Keycloak and who else could, with a client secret,
-  a Kubernetes service account token or a JWT-SVID from SPIRE.
+- `aib keycloak signin`: fourteen questions about how an agent signs in at Keycloak and who else could, with a client secret,
+  a Kubernetes service account token, a JWT-SVID from SPIRE, or an X509-SVID with and without a DNS name.
 - `aib agent`: an agent as a workload, in a pod with a service account of its own, and `--sign-in` to run the eighteen
   checks and the withdrawals with agents that hold no secret.
 - `aib compare` goes through the kinds of results two directories share, the gateway's answers included.
