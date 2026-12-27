@@ -320,7 +320,7 @@ class KeycloakSystem:
 
     # --- tokens -------------------------------------------------------------------------------------------------------
 
-    def _post(self, what: str, client: str, form: dict[str, str], credential: str | None = None, headers: dict[str, str] | None = None) -> web.Response:
+    def _post(self, what: str, client: str, form: dict[str, str], credential: str | None = None, proof_key: PrivateKey | None = None) -> web.Response:
         """A request of `client` to one of the endpoints, saying who is asking: in the form, or with a certificate before it.
 
         The credential is asked for every time, for one from a platform is replaced."""
@@ -328,20 +328,20 @@ class KeycloakSystem:
         if credential is None:
             credential = self._credential(client) if client in WORKLOADS else self._secret[client]
         form = {"client_id": client, **credentials.parameters(way, credential), **form}
-        if way not in credentials.CERTIFICATES:
-            return web.request("POST", f"{self._endpoint}/{what}", form=form, headers=headers)
-        if self._tls is None:
-            raise SystemFailure("a certificate can only be shown over TLS, and where Keycloak speaks it was not said")
-        base, authority = self._tls
-        return web.Browser(authority=authority, identity=credential).request("POST", f"{base}{self._endpoint.removeprefix(self.base)}/{what}",
-                                                                             form=form, headers=headers)
+        url, send = f"{self._endpoint}/{what}", web.request
+        if way in credentials.CERTIFICATES:
+            if self._tls is None:
+                raise SystemFailure("a certificate can only be shown over TLS, and where Keycloak speaks it was not said")
+            base, authority = self._tls
+            url, send = base + url.removeprefix(self.base), web.Browser(authority=authority, identity=credential).request
+        # A proof names the address the request goes to, whatever name Keycloak has for itself.
+        headers = {"DPoP": make_proof(proof_key, "POST", url, self.clock.now())} if proof_key else {}
+        return send("POST", url, form=form, headers=headers)
 
     def _token(self, client: str, form: dict[str, str], proof_key: PrivateKey | None = None, credential: str | None = None) -> str:
         """`credential`: one of the caller's choosing. That it is not taken is then what was asked about, and not a mistake in the set-up."""
-        # The proof names the address in Keycloak's own words, whichever one the request goes to.
-        headers = {"DPoP": make_proof(proof_key, "POST", f"{self._endpoint}/token", self.clock.now())} if proof_key else {}
         try:
-            answer = self._post("token", client, form, credential, headers)
+            answer = self._post("token", client, form, credential, proof_key)
         except web.TlsRefused as refusal:
             if credential is None:
                 raise

@@ -252,7 +252,8 @@ class Handler(BaseHTTPRequestHandler):
         proof = self.headers.get("DPoP")
         if proof:
             from agent_identity_bench.jose import PublicKey, split
-            if split(proof)[1]["htu"] != f"{self.server.url}{self.path}":           # its own address, wherever the request came in
+            scheme = "https" if isinstance(self.connection, ssl.SSLSocket) else "http"
+            if split(proof)[1]["htu"] != f"{scheme}://{self.headers['Host']}{self.path}":       # where it came in, and not KC_HOSTNAME
                 return self.answer(400, {"error": "invalid_request", "error_description": "DPoP HTTP URL mismatch"})
             self.server.thumbprint = PublicKey.from_jwk(split(proof)[0]["jwk"]).thumbprint
         else:

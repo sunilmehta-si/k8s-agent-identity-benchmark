@@ -140,8 +140,8 @@ other side then finds out. `copied-credential` is the other case, of somebody wh
 credential it had. With a Kubernetes token the check asks the API server the same question each time, in a TokenReview, to
 show what could have been known. It comes last, because the planner does not come back.
 
-Certificates are shown at an address of their own, over TLS, by the agents alone. Everything else goes to the usual one, and
-so does the name in a DPoP proof, for Keycloak has one address that it goes by. `distrusted-sign-in` and `distrusted-calls`
+Certificates are shown at an address of their own, over TLS, by the agents alone. Everything else goes to the usual one, which
+is also the issuer in every token. A DPoP proof names the address its request went to. `distrusted-sign-in` and `distrusted-calls`
 switch off the realm's identity provider for a token. There is none for a certificate, so they give the agent's client the name
 of another authority. That stops one agent and not the platform, and it is the nearest thing a realm has.
 
