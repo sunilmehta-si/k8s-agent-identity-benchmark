@@ -49,6 +49,10 @@ class Response:
 class TlsRefused(SystemFailure):
     """The server ended the handshake over what was presented to it. Nothing was asked yet, and nothing answered."""
 
+    def __init__(self, where: str, alert: str) -> None:
+        super().__init__(f"{where}: the server ended the handshake: {alert}")
+        self.alert = alert
+
 
 @cache
 def _trusted(authority: Path | None) -> ssl.SSLContext:
@@ -112,7 +116,7 @@ class Browser:
         except (OSError, http.client.HTTPException) as exc:
             where = url.split("?", 1)[0]
             if said := _refused(exc):
-                raise TlsRefused(f"{where}: the server ended the handshake: {said}") from exc
+                raise TlsRefused(where, said) from exc
             raise SystemFailure(f"{where}: {exc}") from exc
 
     def request(self, method: str, url: str, **options) -> Response:
