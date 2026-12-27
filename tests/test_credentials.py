@@ -1,8 +1,10 @@
 import unittest
 
 from agent_identity_bench import credentials
-from agent_identity_bench.credentials import KUBERNETES, SECRET, SPIFFE, WAYS
+from agent_identity_bench.credentials import CERTIFICATES, KUBERNETES, NAMED, SECRET, SPIFFE, WAYS, X509
+from agent_identity_bench.certificate import public_key, read
 from agent_identity_bench.jose import sign_jwt
+from tests.certificates import ROOT, issue, name
 from tests.keys import key
 
 
@@ -28,7 +30,22 @@ class CredentialTests(unittest.TestCase):
         self.assertEqual(credentials.claims(sign_jwt({"sub": "x"}, key("platform"), {})), {"sub": "x"})
 
     def test_every_platform_has_an_assertion_type_and_a_secret_has_none(self):
-        self.assertEqual(set(credentials.ASSERTION), set(WAYS) - {SECRET})
+        self.assertEqual(set(credentials.ASSERTION), set(WAYS) - {SECRET, *CERTIFICATES})
+
+    def test_a_certificate_is_not_in_the_request(self):
+        for way in CERTIFICATES:
+            self.assertEqual(credentials.parameters(way, "pem"), {})
+
+    def test_a_certificate_says_what_a_token_would(self):
+        made = issue(name(("C", "US"), ("O", "SPIRE"), ("CN", "planner.aib.svc")), public_key(key("leaf")), ROOT, key("root"), 1000, 1310,
+                     uris=[credentials.subject(X509, "planner")])
+        said = credentials.claims(made + "-----BEGIN PRIVATE KEY-----\nAA==\n-----END PRIVATE KEY-----\n")
+        self.assertEqual({**said, "jti": int(said["jti"], 16)}, {"iat": 1000, "exp": 1310, "sub": "spiffe://aib.local/ns/aib/sa/planner", "jti": read(made).serial})
+        self.assertEqual(read(made).subject, credentials.distinguished_name(NAMED, "planner"))
+
+    def test_without_a_dns_name_every_workload_has_the_same_subject(self):
+        subjects = lambda way: {credentials.distinguished_name(way, agent) for agent in ("planner", "researcher", "outsider")}
+        self.assertEqual((len(subjects(X509)), len(subjects(NAMED))), (1, 3))
 
 
 if __name__ == "__main__":
