@@ -530,6 +530,7 @@ esac'''
         args = parser().parse_args(job["containers"][0]["args"])
         self.assertEqual((args.step, args.sign_in, args.agents, args.validation), ("signin", "spiffe", "http://NAME.aib.svc:8080", "introspection"))
         self.assertEqual(dict(args.component)["spire"], "1.16.0")
+        self.assertIsNone(args.tls_url)
         self.assertEqual(self.measured("Complete", "{}", script=("signin.sh", "typo", self.tmp / "out"))[0].returncode, 2)
         self.measured("Complete", "{}")
         job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
@@ -546,6 +547,16 @@ esac'''
         self.measured("Complete", example, script=("run.sh", "delegation", 1, "introspection", self.tmp / "out", 2, 60, "spiffe"))
         args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
         self.assertEqual(dict(args.component)["spire"], "1.16.0")
+
+    def test_the_checks_are_told_where_certificates_are_taken_and_whose_to_accept(self):
+        example = (ROOT / "examples/reference/delegation-1.json").read_text()
+        self.measured("Complete", example, script=("run.sh", "delegation", 1, "introspection", self.tmp / "out", 2, 60, "x509-named"))
+        job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
+        args = parser().parse_args(job["containers"][0]["args"])
+        self.assertEqual((args.sign_in, args.tls_url, str(args.tls_authority)), ("x509-named", "https://keycloak.aib.svc:8443", "/secrets/keycloak.pem"))
+        self.assertEqual(dict(args.component)["spire"], "1.16.0")
+        self.assertEqual({item["path"] for source in job["volumes"][0]["projected"]["sources"] for item in source["secret"]["items"]},
+                         {"secrets.json", "keycloak.pem", "workloads.pem"})
 
     def test_a_failed_run_leaves_no_result_and_shows_what_was_said(self):
         done, _ = self.measured("FailureTarget Failed", "aib: http://keycloak: refused\n")

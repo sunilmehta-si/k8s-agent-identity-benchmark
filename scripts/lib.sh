@@ -9,6 +9,7 @@ set +a
 export PYTHONPATH="$ROOT"          # `python3 -m agent_identity_bench` from any directory; it needs nothing installed
 NS=aib
 KEYCLOAK=http://keycloak.aib.svc:8080
+KEYCLOAK_TLS=https://keycloak.aib.svc:8443
 RECORDS=http://records.aib.svc:8080
 BILLING=http://billing.aib.svc:8080
 spire_release="${SPIRE_SERVER_IMAGE%@*}" spire_release="${spire_release##*:}"
@@ -49,6 +50,13 @@ run_job() {
   done
   kubectl -n "$NS" logs "job/$JOB"
   case "$state" in *Complete*) ;; *) echo "job $JOB: ${state:-did not finish}" >&2; return 1 ;; esac
+}
+
+# signs_in WAY: into `way`, what `aib` has to be told where the agents sign in like that.
+signs_in() {
+  way=(--sign-in "$1" --agents "$AGENTS")
+  case "$1" in spiffe | x509 | x509-named) way+=(--component "spire=$spire_release") ;; esac
+  case "$1" in x509 | x509-named) way+=(--tls-url "$KEYCLOAK_TLS" --tls-authority /secrets/keycloak.pem) ;; esac
 }
 
 # measure COMMAND FILE VALIDATION LIFETIME [OPTION...]: `aib keycloak COMMAND` against this cluster, into FILE.
