@@ -2,18 +2,25 @@ import base64
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
 import yaml
 
-from agent_identity_bench import credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
+from agent_identity_bench import certificate, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.versions import read_pins
+from tests import certificates
+from tests.certificates import issue, root
+from tests.keys import key
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY, SCRIPTS = ROOT / "deploy", ROOT / "scripts"
@@ -101,6 +108,18 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("--features=token-exchange-delegation,parameterized-scopes,spiffe", container["args"])
         env = {v["name"]: v.get("value") for v in container["env"]}
         self.assertEqual(env["KC_HOSTNAME"], "http://keycloak.aib.svc:8080")     # the issuer in every token
+
+    def test_tls_is_there_only_for_a_realm_that_needs_it_and_its_key_only_for_keycloak(self):
+        pod = one("keycloak.yaml", "Deployment", "keycloak")["spec"]["template"]["spec"]
+        self.assertEqual(pod["containers"][0]["envFrom"], [{"configMapRef": {"name": "keycloak-tls", "optional": True}}])
+        self.assertEqual(pod["volumes"], [{"name": "tls", "secret": {"secretName": "keycloak-tls", "optional": True}}])
+        ports = {port["name"]: port["port"] for port in one("keycloak.yaml", "Service", "keycloak")["spec"]["ports"]}
+        self.assertEqual(ports, {"http": 8080, "https": 8443})
+        others = [json.dumps(pod) for where, pod in pods() if where != "keycloak.yaml/keycloak" and "keycloak-tls" in json.dumps(pod)]
+        self.assertEqual(len(others), 1, "the Job alone")
+        self.assertNotIn("tls.key", others[0])
+        sources = one("job.yaml", "Job", "checks")["spec"]["template"]["spec"]["volumes"][0]["projected"]["sources"]
+        self.assertEqual([source["secret"].get("optional", False) for source in sources], [False, True])
 
     def test_the_tools_are_started_with_options_the_command_has(self):
         for name in keycloak.TOOLS:
@@ -308,8 +327,53 @@ esac""")
         self.assertIn('"--sign-in", "spiffe"', (self.tmp / "spiffe").read_text())
         self.assertEqual(self.run_script("keycloak-up.sh", 60, "typo", APPLIED="/dev/null")[0].returncode, 2)
 
-    def svid(self, agent, subject):
+    def test_keycloak_gets_a_certificate_that_the_checks_accept_and_the_agents_authority(self):
+        authority, kept = root(time.time() - 10, time.time() + 3600), self.tmp / "kept"
+        (self.tmp / "bundle").write_text(authority)
+        self.command("kubectl", """case "$*" in
+  "config current-context") echo kind-aib ;;
+  *"get configmap spire-bundle"*) cat "$BUNDLE" ;;
+  *"create secret generic keycloak-tls"*) all="$*"; folder="${all#*--from-file=}"; cp -R "${folder%% *}" "$KEPT" ;;
+  "apply -f -") cat >> "$APPLIED" ;;
+  *"get job"*) echo Complete ;;
+esac""")
+        around = {"BUNDLE": str(self.tmp / "bundle"), "KEPT": str(kept), "APPLIED": str(self.tmp / "applied")}
+        done, calls = self.run_script("keycloak-up.sh", 60, "x509-named", **around)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual({path.name for path in kept.iterdir()}, {"tls.crt", "tls.key", "workloads.pem"})
+        self.assertEqual((kept / "workloads.pem").read_text(), authority)
+        self.assertIn('"--sign-in", "x509-named", "--workload-authority", "/secrets/workloads.pem"', (self.tmp / "applied").read_text())
+        settings = dict(re.findall(r"--from-literal=(\w+)=(\S+)", next(call for call in calls if "create configmap keycloak-tls" in call)))
+        self.assertEqual((settings["KC_HTTPS_CLIENT_AUTH"], settings["KC_TRUSTSTORE_KUBERNETES_ENABLED"], settings["KC_HTTP_MANAGEMENT_SCHEME"]), ("request", "false", "http"))
+        self.assertEqual({Path(value).name for value in settings.values() if value.startswith("/run/keycloak-tls/")}, {path.name for path in kept.iterdir()})
+        self.shows_it_is("keycloak.aib.svc", kept)
+
+        done, calls = self.run_script("keycloak-up.sh", 60, "spiffe", **around)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(any("delete secret/keycloak-tls configmap/keycloak-tls" in call for call in calls), "or the realm before leaves its own behind")
+        self.assertFalse([call for call in calls if "create" in call and "keycloak-tls" in call])
+        (self.tmp / "bundle").write_text("")
+        done, _ = self.run_script("keycloak-up.sh", 60, "x509", **around)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("SPIRE has no authority to trust yet", done.stderr)
+
+    def shows_it_is(self, host, folder):
+        """A connection as the checks make it, with every rule of Python's newest versions."""
+        there, here = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), ssl.create_default_context(cafile=folder / "tls.crt")
+        there.load_cert_chain(folder / "tls.crt", folder / "tls.key")
+        here.verify_flags |= ssl.VERIFY_X509_STRICT
+        ours, theirs = socket.socketpair()
+        serving = threading.Thread(target=lambda: there.wrap_socket(theirs, server_side=True).close())
+        serving.start()
+        self.addCleanup(serving.join)
+        with here.wrap_socket(ours, server_hostname=host) as connection:
+            self.assertEqual(connection.getpeercert()["subjectAltName"], (("DNS", host),))
+
+    def svid(self, agent, subject, name=None):
         """What the SPIRE agent would give this pod, for the stub to answer with. Returns the token in it."""
+        made = certificate.blocks(issue(certificates.name(("C", "US"), ("O", "SPIRE"), *([("CN", name)] if name else [])),
+                                        certificate.public_key(key("leaf")), certificates.ROOT, key("root"), 1000, 1300))[0][1]
+        (self.tmp / f"x509-{agent}").write_text(json.dumps({"svids": [{"x509_svid": base64.b64encode(made).decode(), "x509_svid_key": "S0VZ"}]}))
         part = lambda document: base64.urlsafe_b64encode(json.dumps(document).encode()).rstrip(b"=").decode()
         token = f"{part({'alg': 'ES256'})}.{part({'sub': subject})}.AA"
         (self.tmp / f"svid-{agent}").write_text(json.dumps([{"svids": [{"svid": token}]}, {"bundles": {}}]))
