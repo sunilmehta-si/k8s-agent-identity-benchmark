@@ -1,0 +1,65 @@
+import ssl
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from agent_identity_bench import certificate
+from agent_identity_bench.certificate import CertificateError
+
+
+def openssl(*args, **options):
+    return subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True, text=True, **options).stdout
+
+
+class ReadingTests(unittest.TestCase):
+    """Certificates OpenSSL made, so that nothing here is only as right as this module's own writing."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.tmp = Path(folder.name)
+
+    def made(self, subject, *options, kind="P-256"):
+        openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", f"ec_paramgen_curve:{kind}", "-nodes", "-keyout", self.tmp / "key", "-out", self.tmp / "crt",
+                "-subj", subject, "-days", 2, *options)
+        return (self.tmp / "crt").read_text()
+
+    def test_it_reads_what_openssl_reads(self):
+        text = self.made("/C=US/O=SPIRE/CN=planner.aib.svc", "-addext", "subjectAltName=DNS:planner.aib.svc,URI:spiffe://aib.local/ns/aib/sa/planner",
+                         "-set_serial", 2**127 + 5)
+        found = certificate.read(text)
+        self.assertEqual((found.subject, found.issuer), ("CN=planner.aib.svc,O=SPIRE,C=US",) * 2)
+        self.assertEqual((found.uris, found.dns_names), (("spiffe://aib.local/ns/aib/sa/planner",), ("planner.aib.svc",)))
+        self.assertEqual((found.serial, found.not_after - found.not_before), (2**127 + 5, 2 * 86400))
+        said = openssl("x509", "-in", self.tmp / "crt", "-noout", "-enddate").partition("=")[2].strip()
+        self.assertEqual(found.not_after, ssl.cert_time_to_seconds(said))
+
+    def test_a_name_is_written_as_keycloak_writes_it(self):
+        for subject, written in (("/C=US/O=SPIFFE/serialNumber=1234", "SERIALNUMBER=1234,O=SPIFFE,C=US"), (r"/O=a, b\+c/CN= x#", r"CN=\ x#,O=a\, b\+c"),
+                                 ("/CN=#1", r"CN=\#1"), ("/CN=x ", "CN=x\\ "), ("/title=T", "2.5.4.12=#0c0154")):
+            with self.subTest(subject):
+                self.assertEqual(certificate.read(self.made(subject)).subject, written)
+
+    def test_it_reads_the_first_one_of_several_and_not_the_key(self):
+        first = self.made("/CN=leaf")
+        both = (self.tmp / "key").read_text() + first + self.made("/CN=authority")
+        self.assertEqual(certificate.read(both).subject, "CN=leaf")
+        self.assertEqual([label for label, _ in certificate.blocks(both)], ["PRIVATE KEY", "CERTIFICATE", "CERTIFICATE"])
+
+    def test_what_is_not_a_certificate_is_an_error_of_its_own(self):
+        good = self.made("/CN=x")
+        data = certificate.blocks(good)[0][1]
+        for bad in ("", "s3cret", (self.tmp / "key").read_text(), certificate.pem("CERTIFICATE", b""), certificate.pem("CERTIFICATE", b"\x30\x80\x00\x00"),
+                    certificate.pem("CERTIFICATE", b"\x30\x03\x02\x01\x01"), good.replace("MII", "M!I", 1), *(certificate.pem("CERTIFICATE", data[:cut]) for cut in range(1, len(data), 7))):
+            with self.assertRaises(CertificateError):
+                certificate.read(bad)
+
+    def test_pem_is_written_as_it_was_read(self):
+        text = self.made("/CN=x")
+        self.assertEqual(certificate.pem(*certificate.blocks(text)[0]), text)
+
+
+if __name__ == "__main__":
+    unittest.main()
