@@ -52,7 +52,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.sign_in_fields = []
         self.providers = {}                         # alias -> what the realm was told of a platform it trusts
         self.platform = None                        # the stand-in for that platform, once a test has one
-        self.keys, self.keys_read = set(), 0        # of that platform, as last read
+        self.keys, self.keys_read, self.keys_wait = set(), 0, 10     # of that platform, as last read, and how soon again
         self.sign_ins = []                          # the events of agents that got a token for themselves, or were refused one
         self.used = set()
         self.overlooks, self.also = set(overlooks), set(also)       # rules of Keycloak's left out, and rules it does not have
@@ -154,7 +154,7 @@ class FakeKeycloak(ThreadingHTTPServer):
     def finds_the_key(self, credential):
         """The published keys are read again for a name that is not among them, and not twice in 10 seconds."""
         name = credentials.signer(credential)
-        if name not in self.keys and self.clock.now() >= self.keys_read + 10:
+        if name not in self.keys and self.clock.now() >= self.keys_read + self.keys_wait:
             self.keys, self.keys_read = self.platform.published(), self.clock.now()
         return name in self.keys
 
