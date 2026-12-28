@@ -13,7 +13,7 @@ from typing import Protocol
 from . import certificate
 from .checks import Check, Finding, Skip, _until_refused, into, run_check, verdict
 from .cluster import Step
-from .credentials import claims, signer
+from .credentials import CERTIFICATES, claims, signer
 from .scenario import Blocked
 from .signin import AGENT, Platform, Workloads, _attempt, _impostor, signed_in
 from .system import OUTSIDER, SystemFailure
@@ -206,7 +206,10 @@ def other_workload_after(ctx: KeyChange) -> Finding:
 
 def _mended(ctx: KeyChange, upto: str) -> str | None:
     """Do what is asked for and everything that comes before it, once, and sign in again after each. The last answer."""
-    if not next(one for one in ctx.passage().tried if one.new).reason:
+    first = next(one for one in ctx.passage().tried if one.new)
+    if ctx.way not in CERTIFICATES:
+        raise Skip("Keycloak looks up the key of a token by itself, and there is nothing to tell it")
+    if not first.reason:
         raise Skip("the agent was not turned away")
     kept = ctx.kept.mended
     for step in ("name", "trust", "restart"):
