@@ -110,7 +110,12 @@ def pem(label: str, data: bytes) -> str:
 
 def shown(text: str) -> str:
     """What the other side sees of a certificate and its key: all but the key."""
-    return "".join(pem(kind, content) for kind, content in blocks(text) if kind == "CERTIFICATE")
+    return "".join(each(text))
+
+
+def each(text: str) -> list[str]:
+    """The certificates in a PEM text, each by itself."""
+    return [pem(kind, content) for kind, content in blocks(text) if kind == "CERTIFICATE"]
 
 
 def sequence(data: bytes) -> list[bytes]:

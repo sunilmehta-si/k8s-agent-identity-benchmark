@@ -18,9 +18,10 @@ class ApiServer(ThreadingHTTPServer):
     takes the steps answers with `answer` when it was looked for three times."""
     daemon_threads = True
 
-    def __init__(self, lingers=3, stands=True, status=200, answer=None):
+    def __init__(self, lingers=3, stands=True, status=200, answer=None, bundle=None):
         self.lingers, self.stands, self.status, self.deleted, self.seen = lingers, stands, status, False, []
         self.steps, self.answer, self.looked = {"answered": "earlier"}, answer, 0
+        self.bundle = bundle
         super().__init__(("127.0.0.1", 0), self.Handler)
 
     class Handler(BaseHTTPRequestHandler):
@@ -38,6 +39,8 @@ class ApiServer(ThreadingHTTPServer):
                 if server.answer and server.looked == 3:
                     server.steps |= {"answered": server.steps["asked"], **server.answer}
                 answer = {"data": server.steps}
+            elif self.path.endswith("/configmaps/spire-bundle"):
+                answer = {"data": server.bundle} if server.bundle else {}
             elif self.command == "DELETE":
                 server.deleted = True
             elif "/pods?" in self.path:
@@ -88,6 +91,12 @@ class ClusterTests(unittest.TestCase):
                              ({"said": "3f2a"}, "answered without a time"), ({"at": "soon"}, "answered without a time")):
             with self.subTest(said), self.assertRaisesRegex(SystemFailure, said):
                 self.cluster(answer=answer).take("activate")
+
+    def test_spires_authorities_are_read_where_its_server_writes_them(self):
+        self.assertEqual(self.cluster(bundle={"bundle.crt": "pem"}).bundle(), "pem")
+        self.assertEqual(self.api.seen[0][:2], ("GET", "/api/v1/namespaces/spire/configmaps/spire-bundle"))
+        with self.assertRaisesRegex(SystemFailure, "written down no authorities"):
+            self.cluster().bundle()
 
     def test_a_token_review_names_the_audience_and_is_believed_either_way(self):
         self.assertIs(self.cluster().vouches("t"), True)

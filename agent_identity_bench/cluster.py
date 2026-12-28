@@ -15,6 +15,7 @@ from .system import SystemFailure
 INSIDE = "https://kubernetes.default.svc"
 ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 PATIENCE = 120.0                                    # seconds a deleted pod may take to be gone
+BUNDLE = ("spire", "spire-bundle")                  # the namespace and the ConfigMap SPIRE's server writes its authorities into
 STEPS = "key-change"                                # the ConfigMap in which the checks ask for a step, and are answered
 STEP_PATIENCE = 420.0                               # seconds one may take: the longest starts Keycloak again
 
@@ -77,6 +78,13 @@ class Cluster:
             return Step(step, float(said["at"]), said.get("said", ""))
         except (KeyError, ValueError) as exc:
             raise SystemFailure(f"the step {step} was answered without a time") from exc
+
+    def bundle(self) -> str:
+        """The authorities SPIRE's certificates are to be checked by, where SPIRE's server writes them down for everybody."""
+        found = (self._send("GET", f"/api/v1/namespaces/{BUNDLE[0]}/configmaps/{BUNDLE[1]}").get("data") or {}).get("bundle.crt")
+        if not found:
+            raise SystemFailure("SPIRE's server has written down no authorities")
+        return found
 
     def vouches(self, token: str) -> bool:
         """A TokenReview: the API server looks at whether the token's pod and account still exist, beside the signature."""

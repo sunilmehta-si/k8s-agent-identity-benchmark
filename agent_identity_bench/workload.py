@@ -22,7 +22,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import certificate, web
-from .credentials import CERTIFICATES, KEYCLOAK, KUBERNETES, PURPOSES, SECRET, SPIFFE, WAYS
+from .cluster import Cluster, Step
+from .credentials import CERTIFICATES, KEYCLOAK, KUBERNETES, PURPOSES, SECRET, SPIFFE, SPIFFE_KEYS, WAYS
 from .system import SystemFailure
 
 SPIRE_AGENT = "/opt/spire/bin/spire-agent"
@@ -126,8 +127,9 @@ class _Handler(BaseHTTPRequestHandler):
 class Pods:
     """The agents' pods as the platform of signin.py. `cluster` is needed to take one away, and to ask what it says of a token."""
 
-    def __init__(self, way: str, addresses: Mapping[str, str], handover_key: str, cluster=None) -> None:
-        self.way, self.addresses, self._key, self.cluster = way, addresses, handover_key, cluster
+    def __init__(self, way: str, addresses: Mapping[str, str], handover_key: str, cluster: Cluster | None = None,
+                 keys: str = SPIFFE_KEYS) -> None:
+        self.way, self.addresses, self._key, self.cluster, self.keys = way, addresses, handover_key, cluster, keys
 
     def credential(self, agent: str, purpose: str = KEYCLOAK) -> str:
         query = urllib.parse.urlencode({"way": self.way, "for": purpose})
@@ -138,6 +140,20 @@ class Pods:
             reason = document.get("reason") if isinstance(document, dict) else None
             raise SystemFailure(f"{agent} has nothing to sign in with: {answer.status}: {reason}")
         return document["credential"]
+
+    def published(self) -> set[str]:
+        """The names of the keys a credential of this kind can be checked with, as whoever checks one gets them."""
+        if self.way in CERTIFICATES:
+            return {certificate.read(one).key_id for one in certificate.each(self.cluster.bundle())}
+        answer = web.request("GET", self.keys)
+        document = answer.json()
+        listed = document.get("keys") if isinstance(document, dict) else None
+        if answer.status != 200 or not isinstance(listed, list):
+            raise SystemFailure(f"{answer.where}: answered {answer.status} without keys")
+        return {str(one.get("kid")) for one in listed if isinstance(one, dict)}
+
+    def take(self, step: str) -> Step:
+        return self.cluster.take(step)
 
     def remove(self, agent: str) -> None:
         self.cluster.remove(agent)
