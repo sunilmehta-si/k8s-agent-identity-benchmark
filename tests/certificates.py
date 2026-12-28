@@ -87,6 +87,7 @@ class TlsServer(ThreadingHTTPServer):
             self._tls.load_cert_chain(file.name)
         self._tls.verify_mode = ssl.CERT_OPTIONAL
         self._tls.load_verify_locations(authority)
+        self.trust = lambda pem: self._tls.load_verify_locations(cadata=pem)
         if behind:
             self._tls.verify_flags |= NO_CHECK_TIME
 
