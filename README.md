@@ -10,8 +10,9 @@ request that was taken back. The agents are scripts: no LLM, no paid API, no GPU
 > small reference issuer that shows each check can both pass and fail, and say nothing about any product.
 
 Some of what the runs showed: a delegated token [goes on working after the user signs out](#what-keycloak-2684-does), until it
-expires. An agent whose pod is deleted [can sign in with what it last had](#how-an-agent-signs-in-to-keycloak). And with
-certificates as SPIRE makes them by default, every workload can sign in to Keycloak as every agent.
+expires. An agent whose pod is deleted [can sign in with what it last had](#how-an-agent-signs-in-to-keycloak). With
+certificates as SPIRE makes them by default, every workload can sign in to Keycloak as every agent, and
+[within a day nobody can](#when-the-platform-changes-its-key), unless there is an authority above SPIRE's own.
 
 ## The five questions
 
@@ -55,7 +56,8 @@ python3 -m agent_identity_bench inspect token.txt
 ```
 
 It reads a certificate too, and says so when the subject names nobody. A workload of your own SPIRE gets its certificate with
-`spire-agent api fetch x509 -write DIR`, as `svid.0.pem`. Why its subject matters is [below](#how-an-agent-signs-in-to-keycloak).
+`spire-agent api fetch x509 -write DIR`, as `svid.0.pem`. Why its subject matters is [below](#how-an-agent-signs-in-to-keycloak), and
+so is [why its authority does](#when-the-platform-changes-its-key), which may have another name tomorrow.
 
 ## What Keycloak 26.8.4 does
 
@@ -151,6 +153,39 @@ secret to store.
 
 The eighteen checks came out the same with all five. Signing in with a JWT-SVID is a preview feature in this release. The
 [report](results/keycloak-26.8.4/signin/signin.md) has every answer.
+
+## When the platform changes its key
+
+With all but the client secret, Keycloak trusts a key of the platform's, and platforms change their keys. SPIRE 1.16.0 does so
+every 12 hours by default. Nine questions about one such change, with the agent signing in every second all the way through,
+three repeats for each arrangement:
+
+| Check | JWT-SVID | Certificate, SPIRE its own authority | Certificate, an authority above SPIRE |
+|---|---|---|---|
+| `published-first` | pass | pass | skipped |
+| `first-new` | pass | **fail** | pass |
+| `never-turned-away` | pass | **fail** | pass |
+| `old-to-its-end` | pass | pass | pass |
+| `other-workload-after` | pass | unsupported | pass |
+| `mended-by-name` | skipped | fail | skipped |
+| `mended-by-file` | skipped | fail | skipped |
+| `mended-by-restart` | skipped | pass | skipped |
+
+- **With SPIRE as its own authority, certificates stop working at the first change.** The agent went on for a minute or two with
+  what the old key had signed, and then was refused every time. With SPIRE's defaults the change comes about 20 hours after a new
+  server started: long enough for every test to have passed. Certificates lived five minutes here; with the default of an hour
+  the refusals come later, and not at once for everybody.
+- **Letting it in again took a restart of Keycloak**, after its client was given the new authority's name and Keycloak's file the
+  new authority. Those two were not enough by themselves, because Keycloak reads the file when it starts. That it needs the
+  name as well is read from the source: the runs did one thing after the other and never left one out.
+- **An authority above SPIRE's makes the change unnoticeable.** SPIRE then signs with a certificate that this one made for it, and
+  Keycloak only knows the one above. It takes an `UpstreamAuthority` in SPIRE's configuration and nothing at the agents.
+- **With tokens there is nothing to do.** Keycloak reads SPIRE's public keys from an address, and reads them again when a token
+  names one it does not have. SPIRE had published the new key before anything was signed with it.
+
+None of this is a fault in either: SPIRE changes keys often on purpose, and Keycloak trusts exactly what it was told. This is
+the planned change, in which the old key stays good to its end. The [report](results/keycloak-26.8.4/keychange/keychange.md) has
+every answer.
 
 ## What agentgateway v1.8.1 does
 

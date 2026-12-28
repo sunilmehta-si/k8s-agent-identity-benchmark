@@ -312,6 +312,68 @@ class McpResultTests(unittest.TestCase):
         self.assertEqual((self.dir / "mcp.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
+class KeyChangeResultTests(unittest.TestCase):
+    """What the README says about a change of SPIRE's key is what the committed runs hold."""
+    ARRANGEMENTS = ((credentials.SPIFFE, None), (credentials.NAMED, "spire"), (credentials.NAMED, "above"))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/keycloak-26.8.4/keychange"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("*.json"))]
+        cls.section = README.split("## When the platform changes its key")[1].split("\n## ")[0]
+
+    def found(self, check, arrangement):
+        return [r["checks"][check] for r in self.runs if (r["sign_in"], r.get("authority")) == arrangement]
+
+    def outcome(self, check, arrangement):
+        seen = {f["outcome"] for f in self.found(check, arrangement)}
+        self.assertEqual(len(seen), 1, f"the repeats of {check} do not agree")
+        return seen.pop()
+
+    def test_the_runs_are_three_for_each_arrangement_on_the_releases_named(self):
+        self.assertEqual(Counter((r["sign_in"], r.get("authority")) for r in self.runs), {arrangement: 3 for arrangement in self.ARRANGEMENTS})
+        self.assertEqual({(r["evidence"], r["components"]["keycloak"], r["components"]["spire"], r["resolution_seconds"]) for r in self.runs},
+                         {("measured", "26.8.4", "1.16.0", 1)})
+        listed = (ROOT / "results/README.md").read_text()
+        for url in {r["run_url"] for r in self.runs}:
+            self.assertIn(url, listed)
+
+    def test_the_table_has_every_check_that_is_not_the_same_everywhere_and_is_the_runs(self):
+        rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)`" + r" \| \**(\w+)\**" * 3 + r" \|$", self.section, re.M)}
+        self.assertEqual(len(rows), len(re.findall(r"^\| `", self.section, re.M)))
+        for item in keychange.CHECKS:
+            cells = tuple(self.outcome(item.id, arrangement) for arrangement in self.ARRANGEMENTS)
+            self.assertEqual(rows.get(item.id, ("pass",) * 3), cells, item.id)
+
+    def test_the_table_written_before_the_runs_was_right(self):
+        table = (ROOT / "docs/facts.md").read_text().split("### When the platform changes its keys")[1].split("\n## ")[0]
+        rows = [[cell.strip() for cell in line.strip("|").split("|")[1:]] for line in table.splitlines() if line.startswith("| ")][1:]
+        said = {"pass": ("yes", "works", "taken", "never", "refused", "enough"), "fail": ("**refused**", "**from then on**", "not enough"),
+                "skipped": ("there is nothing to publish", "not needed"), "unsupported": ("cannot sign in as itself either",)}
+        for item, cells in zip(keychange.CHECKS, rows, strict=True):
+            for arrangement, cell in zip(self.ARRANGEMENTS, cells, strict=True):
+                outcome = self.outcome(item.id, arrangement)
+                self.assertTrue(cell.startswith(said[outcome]), f"{item.id}, {arrangement}: {cell!r} was expected and the runs say {outcome}")
+
+    def test_the_claims_below_the_table(self):
+        section = " ".join(self.section.split())
+        own = (credentials.NAMED, "spire")
+        after = [int(re.search(r"given it (\d+) s after", f["detail"])[1]) for f in self.found("first-new", own)]
+        self.assertTrue(all(60 <= seconds <= 150 for seconds in after), f"a minute or two, it says, and not {after}")
+        self.assertIn("for a minute or two", section)
+        for finding in self.found("never-turned-away", own):
+            self.assertTrue(finding["detail"].endswith("to the last"), finding["detail"])
+        self.assertIn("every 12 hours by default", section)
+        facts = " ".join((ROOT / "docs/facts.md").read_text().split())
+        self.assertIn("is one every 12 hours by default", facts)
+        self.assertIn("about 20 hours after a new server started", section)
+        self.assertIn("With the default life of 24 hours the first is after 12 and the second after 20", facts)
+
+    def test_the_report_is_made_from_the_files_beside_it(self):
+        runs = sorted(self.runs, key=lambda r: self.ARRANGEMENTS.index((r["sign_in"], r.get("authority"))))
+        self.assertEqual((self.dir / "keychange.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
 class ClaimTests(unittest.TestCase):
     def test_the_questions_and_checks_are_the_ones_that_run(self):
         rows = dict(re.findall(r"^\| ([^|]*\?) \| ([^|]*) \|$", README, re.M))
