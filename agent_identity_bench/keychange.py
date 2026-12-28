@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from . import certificate
 from .checks import Check, Finding, Skip, _until_refused, into, run_check, verdict
 from .cluster import Step
 from .credentials import claims, signer
@@ -199,3 +200,48 @@ def other_workload_after(ctx: KeyChange) -> Finding:
             raise SystemFailure(f"{OUTSIDER} was never given anything signed with the new key")
         clock.sleep(ctx.every)
     return _impostor(ctx, f"{OUTSIDER} signed in as {AGENT} with its own credential, signed with the new key", signed_in(ctx, OUTSIDER))
+
+
+# --- mending ----------------------------------------------------------------------------------------------------------
+
+def _mended(ctx: KeyChange, upto: str) -> str | None:
+    """Do what is asked for and everything that comes before it, once, and sign in again after each. The last answer."""
+    if not next(one for one in ctx.passage().tried if one.new).reason:
+        raise Skip("the agent was not turned away")
+    kept = ctx.kept.mended
+    for step in ("name", "trust", "restart"):
+        if step not in kept:
+            if step == "name":
+                ctx.system.name_authority(AGENT, certificate.read(ctx.passage().first_new).issuer)
+            else:
+                ctx.platform.take(step)
+            kept[step] = _attempt(ctx, AGENT, ctx.platform.credential(AGENT))
+        if step == upto:
+            break
+    return kept[upto]
+
+
+def _mending(ctx: KeyChange, upto: str, what: str) -> Finding:
+    reason = _mended(ctx, upto)
+    return verdict(reason is None, f"{what}, signing in was " + (f"refused ({reason})" if reason else "accepted"))
+
+
+@check("mended-by-name", "mend", "It is enough to tell its client the new authority's name")
+def mended_by_name(ctx: KeyChange) -> Finding:
+    return _mending(ctx, "name", "after the client was given the name")
+
+
+@check("mended-by-file", "mend", "Or to put the new authority into Keycloak's file as well")
+def mended_by_file(ctx: KeyChange) -> Finding:
+    return _mending(ctx, "trust", "with the name, and both authorities in the file Keycloak has them from")
+
+
+@check("mended-by-restart", "mend", "Or to start Keycloak again after both")
+def mended_by_restart(ctx: KeyChange) -> Finding:
+    return _mending(ctx, "restart", "with the name and the file, and after Keycloak was started again")
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+
+def run_all(ctx: KeyChange) -> dict[str, Finding]:
+    return {item.id: run_check(item, ctx) for item in CHECKS}
