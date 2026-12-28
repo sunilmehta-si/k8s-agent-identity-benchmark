@@ -215,7 +215,12 @@ How the agents sign in is asked with a realm and three agent pods of its own, on
 make signin SIGN_IN=x509-named
 ```
 
-It takes about ten minutes, most of which is a wait for a token to run out.
+It takes about ten minutes, most of which is a wait for a token to run out. What the agents notice when SPIRE changes its key
+is asked in the same manner, with `ABOVE=above` for an authority over SPIRE's:
+
+```bash
+make keychange SIGN_IN=x509-named
+```
 
 The scripts act on the kubectl context `kind-aib` and refuse any other. Images are pinned by digest in
 [deploy/versions.env](deploy/versions.env).
@@ -223,7 +228,7 @@ The scripts act on the kubectl context `kind-aib` and refuse any other. Images a
 ## Not covered yet
 
 - **agentgateway** with more than one agent, or with anything in front of it that asks who is calling.
-- A credential whose key cannot be copied out of the pod, and what a new SPIRE authority does to clients that name the old one.
+- A credential whose key cannot be copied out of the pod, and a platform key that has to be withdrawn at once.
 - Agents that call each other across trust domains.
 - MCP before 2026-07-28, which had sessions, and MCP servers other than the one here.
 
