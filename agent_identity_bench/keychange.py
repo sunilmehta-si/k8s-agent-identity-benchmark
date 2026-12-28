@@ -210,6 +210,8 @@ def _mended(ctx: KeyChange, upto: str) -> str | None:
         raise Skip("the agent was not turned away")
     kept = ctx.kept.mended
     for step in ("name", "trust", "restart"):
+        if None in kept.values() and step not in kept:
+            raise Skip("the agent was let in again before that")
         if step not in kept:
             if step == "name":
                 ctx.system.name_authority(AGENT, certificate.read(ctx.passage().first_new).issuer)
