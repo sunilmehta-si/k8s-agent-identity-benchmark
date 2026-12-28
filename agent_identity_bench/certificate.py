@@ -21,7 +21,7 @@ _TEXT = {_UTF8, _PRINTABLE, _IA5}
 # The parts of a name, as RFC 2253 writes them, and the one more that Keycloak has a word for (CertificateValidator.java).
 _WORDS = {"2.5.4.3": "CN", "2.5.4.6": "C", "2.5.4.7": "L", "2.5.4.8": "ST", "2.5.4.9": "STREET", "2.5.4.10": "O", "2.5.4.11": "OU",
           "0.9.2342.19200300.100.1.25": "DC", "0.9.2342.19200300.100.1.1": "UID", "2.5.4.5": "SERIALNUMBER"}
-_SAN = "2.5.29.17"
+_SAN, _OWN_KEY, _SIGNERS_KEY = "2.5.29.17", "2.5.29.14", "2.5.29.35"
 _RSA, _EC = "1.2.840.113549.1.1.1", "1.2.840.10045.2.1"
 _DNS, _URI = 0x82, 0x86
 _NULL = b"\x05\x00"
@@ -162,6 +162,8 @@ class Certificate:
     uris: tuple[str, ...]                           # a SPIFFE ID is one of these, and nowhere in the subject
     dns_names: tuple[str, ...]
     public_key: bytes                               # with its algorithm in front
+    key_id: str = ""                                # what its own key is called, and the key that signed it: an authority
+    signer_id: str = ""                             # that makes itself a new key may keep its name, but not this
 
 
 def _fields(text: str) -> list[tuple[int, bytes, bytes]]:
@@ -182,21 +184,25 @@ def read(text: str) -> Certificate:
     """The first certificate in a PEM text, which is the one whose key the holder has. Nothing about it is verified."""
     try:
         _, (_, serial, _), _, issuer, (_, times, _), subject, key, *more = _fields(text)
-        alternatives = [name for tag, content, _ in more if tag == 0xA3 for name in _alternatives(content)]
+        extensions = {number: value for tag, content, _ in more if tag == 0xA3 for number, value in _extensions(content)}
+        alternatives = [(tag, name) for tag, name, _ in _parts(_parts(extensions[_SAN])[0][1])] if _SAN in extensions else []
+        own = _parts(extensions[_OWN_KEY])[0][1].hex() if _OWN_KEY in extensions else ""
+        signers = _parts(_parts(extensions[_SIGNERS_KEY])[0][1]) if _SIGNERS_KEY in extensions else []
         begin, end = (_time(tag, content) for tag, content, _ in _parts(times))
     except (IndexError, ValueError) as exc:
         raise exc if isinstance(exc, CertificateError) else CertificateError("not a certificate this module can read") from exc
     names = {kind: tuple(content.decode("ascii", "replace") for tag, content in alternatives if tag == kind) for kind in (_URI, _DNS)}
     return Certificate(_name(subject[1]), _name(issuer[1]), int.from_bytes(serial, "big"), begin, end, names[_URI], names[_DNS],
-                       key[2])
+                       key[2], own, next((content.hex() for tag, content, _ in signers if tag == 0x80), ""))
 
 
-def _alternatives(extensions: bytes) -> list[tuple[int, bytes]]:
-    for _, extension, _ in _parts(_parts(extensions)[0][1]):
+def _extensions(data: bytes) -> list[tuple[str, bytes]]:
+    """The number of each, and its value."""
+    found = []
+    for _, extension, _ in _parts(_parts(data)[0][1]):
         number, *_, (_, content, _) = _parts(extension)
-        if _number(number[1]) == _SAN:
-            return [(tag, name) for tag, name, _ in _parts(_parts(content)[0][1])]
-    return []
+        found.append((_number(number[1]), content))
+    return found
 
 
 # --- a forgery --------------------------------------------------------------------------------------------------------

@@ -41,6 +41,16 @@ class ReadingTests(unittest.TestCase):
         said = openssl("x509", "-in", self.tmp / "crt", "-noout", "-enddate").partition("=")[2].strip()
         self.assertEqual(found.not_after, ssl.cert_time_to_seconds(said))
 
+    def test_the_key_and_the_one_that_signed_it_have_the_names_openssl_gives_them(self):
+        found = certificate.read(self.made("/CN=x"))
+        said = openssl("x509", "-in", self.tmp / "crt", "-noout", "-text")
+        written = said.partition("Subject Key Identifier:")[2].split()[0].replace(":", "").lower()
+        self.assertEqual((found.key_id, found.signer_id), (written, ""))    # it signed itself, and OpenSSL leaves that out
+        leaf = certificate.read(issue(name(("CN", "x")), certificate.public_key(key("leaf")), ROOT, key("root"), 0, 9))
+        authority = certificate.read(root(0, 9))
+        self.assertEqual((leaf.signer_id, len(leaf.key_id)), (authority.key_id, 40))
+        self.assertNotEqual(leaf.key_id, authority.key_id)
+
     def test_a_name_is_written_as_keycloak_writes_it(self):
         for subject, written in (("/C=US/O=SPIFFE/serialNumber=1234", "SERIALNUMBER=1234,O=SPIFFE,C=US"), (r"/O=a, b\+c/CN= x#", r"CN=\ x#,O=a\, b\+c"),
                                  ("/CN=#1", r"CN=\#1"), ("/CN=x ", "CN=x\\ "), ("/title=T", "2.5.4.12=#0c0154")):
