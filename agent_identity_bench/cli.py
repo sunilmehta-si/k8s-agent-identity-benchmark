@@ -304,11 +304,16 @@ def _inspect(args: argparse.Namespace) -> int:
     token = (sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")).strip()
     if "-----BEGIN CERTIFICATE" in token:
         found = certificate.read(token)
+        top = certificate.read(certificate.each(token)[-1]).issuer      # of the last that is sent along: whom the other side has to know
         dates = {name: datetime.fromtimestamp(at, timezone.utc).isoformat() for name, at in (("not_before", found.not_before), ("not_after", found.not_after))}
-        print(json.dumps({"subject": found.subject, "issuer": found.issuer, "uris": list(found.uris), "serial": f"{found.serial:x}", **dates}, indent=2))
+        print(json.dumps({"subject": found.subject, "issuer": found.issuer, "authority": top, "uris": list(found.uris), "serial": f"{found.serial:x}",
+                          "signed_by_key": found.signer_id, **dates}, indent=2))
         print("\nnot verified; whoever looks only at the subject sees nothing of what is under uris")
         if found.uris and not re.search(r"(^|[,+])CN=", found.subject):
             print("the subject has no common name: other workloads of this authority may well have the same one")
+        if re.search(r"(^|[,+])SERIALNUMBER=", top):
+            print("the authority has a serial number in its name, as SPIRE has where there is none above it: with its next key it has another "
+                  "name, and whoever was told this one no longer takes its certificates")
         return 0
     header, claims, _, _ = split(token)
     chain = actors(claims)
