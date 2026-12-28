@@ -133,3 +133,69 @@ def _sign_in(ctx: KeyChange, key: str, since: float) -> tuple[str, SignIn]:
 def _life(credential: str) -> float:
     said = claims(credential)
     return said["exp"] - said["iat"]
+
+
+# --- the checks -------------------------------------------------------------------------------------------------------
+
+CHECKS: list[Check] = []
+
+
+check = into(CHECKS)
+
+
+@check("published-first", "told", "The new key is published before anything is signed with it")
+def published_first(ctx: KeyChange) -> Finding:
+    if ctx.above:
+        raise Skip("whoever checks a certificate is told of the authority above SPIRE, and that stays")
+    seconds = ctx.passage().published
+    if seconds is None:
+        return verdict(False, f"{PUBLISHED_WITHIN:.0f} s after it was prepared the new key was not to be found")
+    return verdict(True, f"it was to be found {seconds:g} s after it was prepared, and what the agent had was still signed with the old one", seconds)
+
+
+@check("prepared-only", "told", "Until it is used, the agent signs in as before")
+def prepared_only(ctx: KeyChange) -> Finding:
+    reason = ctx.passage().prepared.reason
+    return verdict(reason is None, "with the new key prepared, signing in was " + (f"refused ({reason})" if reason else "accepted"))
+
+
+@check("first-new", "through", "The first credential signed with the new key is taken")
+def first_new(ctx: KeyChange) -> Finding:
+    first = next(one for one in ctx.passage().tried if one.new)
+    return verdict(first.reason is None, f"the agent was given it {first.after:.0f} s after the new key was activated, and it was "
+                                         + (f"refused ({first.reason})" if first.reason else "accepted"))
+
+
+@check("never-turned-away", "through", "At no moment is the agent turned away")
+def never_turned_away(ctx: KeyChange) -> Finding:
+    tried = ctx.passage().tried
+    refused = [one for one in tried if one.reason]
+    what = f"{len(tried)} sign-ins in {tried[-1].after:.0f} s"
+    if not refused:
+        return verdict(True, f"{what}, and none was refused")
+    end = "to the last" if tried[-1].reason else f"until {refused[-1].after:.0f} s"
+    return verdict(False, f"{what}, and {len(refused)} were refused, from {refused[0].after:.0f} s after the new key was activated {end}")
+
+
+@check("old-to-its-end", "through", "What the old key signed works until it ends, and no longer")
+def old_to_its_end(ctx: KeyChange) -> Finding:
+    credential = ctx.passage().last_old
+    left = max(claims(credential)["exp"] - ctx.system.clock.now(), 0)
+    seconds, reason = _until_refused(ctx, lambda: _attempt(ctx, AGENT, credential), left + 5 * ctx.every)
+    if seconds is None:
+        return verdict(False, f"the last of them still worked {5 * ctx.every:g} s after its end")
+    early = left - seconds
+    if early > 2 * ctx.every:
+        return verdict(False, f"the last of them was refused {early:.0f} s before its end ({reason})")
+    return verdict(True, f"the last of them worked for another {seconds:g} s, to its end ({reason})")
+
+
+@check("other-workload-after", "through", "Another workload still cannot sign in as the agent")
+def other_workload_after(ctx: KeyChange) -> Finding:
+    key, clock = ctx.passage().key, ctx.system.clock
+    until = clock.now() + _life(ctx.platform.credential(OUTSIDER))
+    while signer(ctx.platform.credential(OUTSIDER)) != key:
+        if clock.now() >= until:
+            raise SystemFailure(f"{OUTSIDER} was never given anything signed with the new key")
+        clock.sleep(ctx.every)
+    return _impostor(ctx, f"{OUTSIDER} signed in as {AGENT} with its own credential, signed with the new key", signed_in(ctx, OUTSIDER))
