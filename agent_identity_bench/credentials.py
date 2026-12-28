@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from . import certificate
-from .jose import TokenError, claims_unverified
+from .jose import TokenError, claims_unverified, split
 
 SECRET, KUBERNETES, SPIFFE, X509, NAMED = "secret", "kubernetes", "spiffe", "x509", "x509-named"
 WAYS = {
@@ -52,6 +52,16 @@ def parameters(way: str, credential: str) -> dict[str, str]:
     if way == SECRET:
         return {"client_secret": credential}
     return {"client_assertion_type": ASSERTION[way], "client_assertion": credential}
+
+
+def signer(credential: str) -> str:
+    """The name of the key it was signed with, as SPIRE calls it in its own commands: an authority's ID. Empty where it says none."""
+    if credential.startswith("-----BEGIN CERTIFICATE"):
+        return certificate.read(credential).signer_id
+    try:
+        return str(split(credential)[0].get("kid", ""))
+    except TokenError:
+        return ""
 
 
 def claims(credential: str) -> dict:
