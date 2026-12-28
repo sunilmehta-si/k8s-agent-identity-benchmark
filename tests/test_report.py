@@ -2,7 +2,7 @@ import copy
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import credentials, report, results, signin, withdrawal
+from agent_identity_bench import credentials, keychange, report, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.results import REFERENCE_NOTE, ResultError, load
@@ -151,6 +151,19 @@ class RealmTests(unittest.TestCase):
         self.assertIn("| signs in with an X509-SVID | signs in with an X509-SVID that has a DNS name |", everything)
         with self.assertRaisesRegex(ResultError, "sign_in is missing"):
             results.validate({k: v for k, v in asked("secret", "pass").items() if k != "sign_in"})
+
+    def test_a_key_change_has_a_column_for_each_authority(self):
+        def asked(outcome="pass", **how):
+            return results.validate({**measured(reference_result()), "kind": "keychange", **how,
+                                     "checks": {item.id: {"outcome": outcome, "detail": "x"} for item in keychange.CHECKS}})
+        token, own, above = {"sign_in": "spiffe"}, {"sign_in": "x509-named", "authority": "spire"}, {"sign_in": "x509-named", "authority": "above"}
+        text = report.markdown([asked(**how) for how in (token, own, above)])
+        self.assertEqual([line[3:] for line in text.splitlines() if line.endswith("?")], list(keychange.QUESTIONS.values()))
+        self.assertIn("| Check | signs in with a JWT-SVID | signs in with an X509-SVID that has a DNS name, SPIRE its own authority "
+                      "| signs in with an X509-SVID that has a DNS name, an authority above SPIRE |", text)
+        compared = report.comparison([asked(**own), asked(**above)], [asked("fail", **own), asked(**above)])
+        self.assertEqual(compared.count("SPIRE its own authority |"), len(keychange.CHECKS))
+        self.assertNotIn("an authority above SPIRE", compared)
 
     def test_a_realm_nobody_knows_is_refused(self):
         with self.assertRaisesRegex(ResultError, "unknown realm 'magic'"):
