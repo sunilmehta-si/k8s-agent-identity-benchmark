@@ -27,5 +27,8 @@ The Keycloak here runs in development mode over plain HTTP, the reference issuer
 attacks. None of them belongs in front of real users.
 
 `aib agent` gives its pod's credential to whoever shows it a key, so that the checks can try it from somewhere else. A real
-agent must never do that. SPIRE's public keys are served over plain HTTP here: whoever can change them on the way can sign
-in as any agent.
+agent must never do that. With a certificate the private key goes along, over plain HTTP inside the cluster. SPIRE's public
+keys are served over plain HTTP here: whoever can change them on the way can sign in as any agent.
+
+`agent_identity_bench/certificate.py` reads a certificate and verifies nothing about it. It also makes forgeries, and key files
+that claim a certificate, for the checks to see refused. Neither gets past a TLS library that looks.

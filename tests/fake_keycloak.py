@@ -4,11 +4,12 @@ It exists to test the adapter's plumbing: pages, forms, field names, error shape
 of Keycloak's source as the adapter, so it cannot show that the reading is right. Only a run against Keycloak can.
 """
 import json
+import ssl
 import urllib.parse
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from agent_identity_bench import credentials, keycloak
+from agent_identity_bench import certificate, credentials, keycloak
 from agent_identity_bench.clock import SimulatedClock
 from agent_identity_bench.jose import claims_unverified
 from agent_identity_bench.reference import Issuer
@@ -61,12 +62,12 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.issuer.not_before, self.issuer.revoked, self.issuer.disabled = {}, set(), set()
 
     # The token endpoint, in Keycloak's terms: scopes choose audiences, and the scope string is longer than what it means.
-    def grant(self, form):
+    def grant(self, form, presented=None):
         kind = form["grant_type"]
         if kind == "password":
             return {"access_token": "admin", "expires_in": 60}
         details = {}
-        refusal = self.not_let_in(form, details)
+        refusal = self.not_let_in(form, details, presented)
         if kind == "client_credentials":
             self.sign_ins.append({"time": int(self.clock.now() * 1000), "type": "CLIENT_LOGIN_ERROR" if refusal else "CLIENT_LOGIN",
                                   "clientId": form["client_id"], "details": {} if "sign-in-log" in self.overlooks else details,
@@ -108,11 +109,14 @@ class FakeKeycloak(ThreadingHTTPServer):
             self.issuer.detach(token)               # "always create a transient session for delegation"
         return {"access_token": token}
 
-    def not_let_in(self, form, details):
+    def not_let_in(self, form, details, presented=None):
         """Why this client is not who it says, or None: the rules of AbstractJWTClientValidator, in its order."""
         unknown, client = "Invalid client or Invalid client credentials", self.clients.get(form["client_id"])
         if client is None or form["client_id"] in self.issuer.disabled:
             return unknown
+        if client.get("clientAuthenticatorType") == "client-x509":
+            details["client_auth_method"] = "client-x509"
+            return None if self.is_the_clients(presented, client["attributes"]) else unknown
         if "client_assertion" not in form:
             details["client_auth_method"] = "client-secret"
             return None if client.get("secret") and client["secret"] == form.get("client_secret") else unknown
@@ -145,6 +149,16 @@ class FakeKeycloak(ThreadingHTTPServer):
         if reason:
             details["authentication_error_detail"] = reason
         return reason
+
+    def is_the_clients(self, presented, wanted):
+        """X509ClientAuthenticator: two names are compared, of the certificate and of its authority. Nothing it finds is said.
+
+        That it is expired Keycloak notices while the connection is made. Here that would be by another clock than the test's."""
+        if presented is None or not presented.not_before <= self.clock.now() <= presented.not_after:
+            return False
+        if "trust" not in self.overlooks and presented.issuer != wanted["x509.casubjectdn"]:
+            return False
+        return presented.subject == wanted["x509.subjectdn"] or "client" in self.overlooks
 
     thumbprint = None                               # set per request from the DPoP header
 
@@ -220,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
         self.answer(200, {"active": self.server.issuer.active(form["token"]) and not distrusted})
 
     def on_revoke(self, _query, form):
-        if self.server.not_let_in(form, {}):
+        if self.server.not_let_in(form, {}, self.presented()):
             return self.answer(401, {"error": "invalid_client"})
         if claims_unverified(form["token"])["azp"] != form["client_id"]:
             return self.answer(400, {"error": "invalid_request", "error_description": "Unmatching clients"})
@@ -229,14 +243,22 @@ class Handler(BaseHTTPRequestHandler):
         self.server.issuer.revoked.add(claims_unverified(form["token"])["serial"])
         self.answer(200)
 
+    def presented(self):
+        """The certificate this connection was made with, if it is one that has such a thing."""
+        shown = self.connection.getpeercert(binary_form=True) if isinstance(self.connection, ssl.SSLSocket) else None
+        return certificate.read(certificate.pem("CERTIFICATE", shown)) if shown else None
+
     def on_token(self, _query, form):
         proof = self.headers.get("DPoP")
         if proof:
             from agent_identity_bench.jose import PublicKey, split
+            scheme = "https" if isinstance(self.connection, ssl.SSLSocket) else "http"
+            if split(proof)[1]["htu"] != f"{scheme}://{self.headers['Host']}{self.path}":       # where it came in, and not KC_HOSTNAME
+                return self.answer(400, {"error": "invalid_request", "error_description": "DPoP HTTP URL mismatch"})
             self.server.thumbprint = PublicKey.from_jwk(split(proof)[0]["jwk"]).thumbprint
         else:
             self.server.thumbprint = None
-        granted = self.server.grant(form)
+        granted = self.server.grant(form, self.presented())
         self.answer(*granted) if isinstance(granted, tuple) else self.answer(200, granted)
 
     # Signing in: a page, a post, a redirect to the consent page, a post, a redirect with the code.
@@ -306,6 +328,8 @@ class Handler(BaseHTTPRequestHandler):
             assert document["id"] == wanted, "sent back whole"
             if "secret" in document:
                 server.clients[document["clientId"]]["secret"] = document["secret"]
+            if kind == "clients":
+                server.clients[document["clientId"]]["attributes"] = document["attributes"]
             who = document["clientId"] if kind == "clients" else wanted
             (server.issuer.disabled.discard if document["enabled"] else server.issuer.disabled.add)(who)
             return self.answer(204)
@@ -341,7 +365,8 @@ class Handler(BaseHTTPRequestHandler):
             wanted = path.rpartition("/")[2]
             name = next(n for n in names if identifier(n) == wanted)
             return self.answer(200, {"id": wanted, key: name, "enabled": not {name, wanted} & server.issuer.disabled,
-                                     "notBefore": server.issuer.not_before.get(wanted, 0)})
+                                     "notBefore": server.issuer.not_before.get(wanted, 0),
+                                     **({"attributes": server.clients[name]["attributes"]} if key == "clientId" else {})})
         if path.endswith("/users"):
             return self.answer(200, [{"id": identifier(n), "username": n} for n in server.users])
         if path.endswith("/service-account-user"):

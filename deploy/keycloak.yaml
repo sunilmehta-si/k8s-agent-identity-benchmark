@@ -1,5 +1,6 @@
 # One Keycloak for one run: development mode, its database in the pod, gone with the cluster. Nothing here is a way to
 # run Keycloak for anyone. Everything talks to it by its in-cluster name, because tokens carry that name as the issuer.
+# Port 8443 answers only where agents sign in with a certificate, and only they use it.
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: keycloak, namespace: aib}      # allowed nothing beyond what every account is
@@ -43,8 +44,14 @@ spec:
             - name: KC_BOOTSTRAP_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef: {name: aib, key: admin-password}
+          # Only a realm whose agents sign in with certificates has these: scripts/keycloak-up.sh makes both, or neither.
+          envFrom:
+            - configMapRef: {name: keycloak-tls, optional: true}
+          volumeMounts:
+            - {name: tls, mountPath: /run/keycloak-tls, readOnly: true}
           ports:
             - {name: http, containerPort: 8080}
+            - {name: https, containerPort: 8443}
             - {name: management, containerPort: 9000}
           startupProbe:
             httpGet: {path: /health/ready, port: management}
@@ -58,6 +65,9 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+      volumes:
+        - name: tls
+          secret: {secretName: keycloak-tls, optional: true}
 ---
 apiVersion: v1
 kind: Service
@@ -68,3 +78,4 @@ spec:
   selector: {app: keycloak}
   ports:
     - {name: http, port: 8080, targetPort: http}
+    - {name: https, port: 8443, targetPort: https}

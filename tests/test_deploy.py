@@ -2,18 +2,25 @@ import base64
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
 import yaml
 
-from agent_identity_bench import credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
+from agent_identity_bench import certificate, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.versions import read_pins
+from tests import certificates
+from tests.certificates import issue, root
+from tests.keys import key
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY, SCRIPTS = ROOT / "deploy", ROOT / "scripts"
@@ -101,6 +108,18 @@ class ManifestTests(unittest.TestCase):
         self.assertIn("--features=token-exchange-delegation,parameterized-scopes,spiffe", container["args"])
         env = {v["name"]: v.get("value") for v in container["env"]}
         self.assertEqual(env["KC_HOSTNAME"], "http://keycloak.aib.svc:8080")     # the issuer in every token
+
+    def test_tls_is_there_only_for_a_realm_that_needs_it_and_its_key_only_for_keycloak(self):
+        pod = one("keycloak.yaml", "Deployment", "keycloak")["spec"]["template"]["spec"]
+        self.assertEqual(pod["containers"][0]["envFrom"], [{"configMapRef": {"name": "keycloak-tls", "optional": True}}])
+        self.assertEqual(pod["volumes"], [{"name": "tls", "secret": {"secretName": "keycloak-tls", "optional": True}}])
+        ports = {port["name"]: port["port"] for port in one("keycloak.yaml", "Service", "keycloak")["spec"]["ports"]}
+        self.assertEqual(ports, {"http": 8080, "https": 8443})
+        others = [json.dumps(pod) for where, pod in pods() if where != "keycloak.yaml/keycloak" and "keycloak-tls" in json.dumps(pod)]
+        self.assertEqual(len(others), 1, "the Job alone")
+        self.assertNotIn("tls.key", others[0])
+        sources = one("job.yaml", "Job", "checks")["spec"]["template"]["spec"]["volumes"][0]["projected"]["sources"]
+        self.assertEqual([source["secret"].get("optional", False) for source in sources], [False, True])
 
     def test_the_tools_are_started_with_options_the_command_has(self):
         for name in keycloak.TOOLS:
@@ -211,8 +230,8 @@ class SpireTests(unittest.TestCase):
         self.assertIn('"aib" = { service_account_allow_list = ["spire:spire-agent"] }', server)
         self.assertIn('cluster = "aib"', agent)
         self.assertIn("-selector k8s_psat:cluster:aib", script)
-        self.assertEqual(set(re.findall(r'^workload "\$NS" (\w+)', script, re.M)), set(keycloak.WORKLOADS))
-        self.assertIn(f"workload \"$NS\" {signin.LONG_LIVED} -jwtSVIDTTL 900", script)
+        self.assertEqual(dict(re.findall(r"^agent (\w+) -x509SVIDTTL (\d+)", script, re.M)), {name: "900" if name == signin.LONG_LIVED else "300" for name in keycloak.WORKLOADS})
+        self.assertIn(f"agent {signin.LONG_LIVED} -x509SVIDTTL 900 -jwtSVIDTTL 900", script)
         self.assertGreater(900 * 0.45, signin.AGE, "or SPIRE would have replaced it before it is that old")
         socket = re.search(r'socket_path = "(.*)"', agent)[1]
         self.assertIn(socket, (SCRIPTS / "agents-up.sh").read_text())
@@ -285,6 +304,8 @@ esac""")
         done, calls = self.run_script("diagnose.sh")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(any("logs pod/keycloak-x" in call for call in calls))
+        self.assertTrue(any("entry show" in call for call in calls))
+        self.assertFalse([call for call in calls if "secret" in call], "a log of a public repository is no place for one")
 
     def test_the_secrets_go_into_the_cluster_and_are_gone_from_here(self):
         self.command("kubectl", """case "$*" in
@@ -308,22 +329,68 @@ esac""")
         self.assertIn('"--sign-in", "spiffe"', (self.tmp / "spiffe").read_text())
         self.assertEqual(self.run_script("keycloak-up.sh", 60, "typo", APPLIED="/dev/null")[0].returncode, 2)
 
-    def svid(self, agent, subject):
+    def test_keycloak_gets_a_certificate_that_the_checks_accept_and_the_agents_authority(self):
+        authority, kept = root(time.time() - 10, time.time() + 3600), self.tmp / "kept"
+        (self.tmp / "bundle").write_text(authority)
+        self.command("kubectl", """case "$*" in
+  "config current-context") echo kind-aib ;;
+  *"get configmap spire-bundle"*) cat "$BUNDLE" ;;
+  *"create secret generic keycloak-tls"*) all="$*"; folder="${all#*--from-file=}"; cp -R "${folder%% *}" "$KEPT" ;;
+  "apply -f -") cat >> "$APPLIED" ;;
+  *"get job"*) echo Complete ;;
+esac""")
+        around = {"BUNDLE": str(self.tmp / "bundle"), "KEPT": str(kept), "APPLIED": str(self.tmp / "applied")}
+        done, calls = self.run_script("keycloak-up.sh", 60, "x509-named", **around)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual({path.name for path in kept.iterdir()}, {"tls.crt", "tls.key", "workloads.pem"})
+        self.assertEqual((kept / "workloads.pem").read_text(), authority)
+        self.assertIn('"--sign-in", "x509-named", "--workload-authority", "/secrets/workloads.pem"', (self.tmp / "applied").read_text())
+        settings = dict(re.findall(r"--from-literal=(\w+)=(\S+)", next(call for call in calls if "create configmap keycloak-tls" in call)))
+        self.assertEqual((settings["KC_HTTPS_CLIENT_AUTH"], settings["KC_TRUSTSTORE_KUBERNETES_ENABLED"], settings["KC_HTTP_MANAGEMENT_SCHEME"]), ("request", "false", "http"))
+        self.assertEqual({Path(value).name for value in settings.values() if value.startswith("/run/keycloak-tls/")}, {path.name for path in kept.iterdir()})
+        self.shows_it_is("keycloak.aib.svc", kept)
+
+        done, calls = self.run_script("keycloak-up.sh", 60, "spiffe", **around)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue(any("delete secret/keycloak-tls configmap/keycloak-tls" in call for call in calls), "or the realm before leaves its own behind")
+        self.assertFalse([call for call in calls if "create" in call and "keycloak-tls" in call])
+        (self.tmp / "bundle").write_text("")
+        done, _ = self.run_script("keycloak-up.sh", 60, "x509", **around)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("SPIRE has no authority to trust yet", done.stderr)
+
+    def shows_it_is(self, host, folder):
+        """A connection as the checks make it, with every rule of Python's newest versions."""
+        there, here = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), ssl.create_default_context(cafile=folder / "tls.crt")
+        there.load_cert_chain(folder / "tls.crt", folder / "tls.key")
+        here.verify_flags |= ssl.VERIFY_X509_STRICT
+        ours, theirs = socket.socketpair()
+        serving = threading.Thread(target=lambda: there.wrap_socket(theirs, server_side=True).close())
+        serving.start()
+        self.addCleanup(serving.join)
+        with here.wrap_socket(ours, server_hostname=host) as connection:
+            self.assertEqual(connection.getpeercert()["subjectAltName"], (("DNS", host),))
+
+    def svid(self, agent, subject, name=None):
         """What the SPIRE agent would give this pod, for the stub to answer with. Returns the token in it."""
+        made = certificate.blocks(issue(certificates.name(("C", "US"), ("O", "SPIRE"), *([("CN", name)] if name else [])),
+                                        certificate.public_key(key("leaf")), certificates.ROOT, key("root"), 1000, 1300))[0][1]
+        (self.tmp / f"x509-{agent}").write_text(json.dumps({"svids": [{"x509_svid": base64.b64encode(made).decode(), "x509_svid_key": "S0VZ"}]}))
         part = lambda document: base64.urlsafe_b64encode(json.dumps(document).encode()).rstrip(b"=").decode()
         token = f"{part({'alg': 'ES256'})}.{part({'sub': subject})}.AA"
         (self.tmp / f"svid-{agent}").write_text(json.dumps([{"svids": [{"svid": token}]}, {"bundles": {}}]))
         return token
 
-    def agents(self, **subjects):
-        tokens = [self.svid(agent, subject) for agent, subject in subjects.items()]
+    def agents(self, way="spiffe", named=False, **subjects):
+        tokens = [self.svid(agent, subject, f"{agent}.aib.svc" if named else None) for agent, subject in subjects.items()]
         self.command("kubectl", """case "$*" in
   "config current-context") echo kind-aib ;;
   "apply -f -") cat >> "$APPLIED"; echo --- >> "$APPLIED" ;;
-  *"exec deployment/"*) all="$*"; agent="${all#*deployment/}"; cat "$SVID-${agent%% *}" ;;
+  *"exec deployment/"*) all="$*"; agent="${all#*deployment/}"; file="$SVID"; case "$*" in *"fetch x509"*) file="${SVID%svid}x509" ;; esac
+    cat "$file-${agent%% *}" ;;
 esac""")
         (self.tmp / "applied").write_text("")
-        return tokens, self.run_script("agents-up.sh", "spiffe", SVID=str(self.tmp / "svid"), APPLIED=self.tmp / "applied")[0]
+        return tokens, self.run_script("agents-up.sh", way, SVID=str(self.tmp / "svid"), APPLIED=self.tmp / "applied")[0]
 
     def test_the_identity_is_shown_and_the_token_is_not(self):
         right = {name: f"spiffe://aib.local/ns/aib/sa/{name}" for name in keycloak.WORKLOADS}
@@ -334,7 +401,20 @@ esac""")
         self.assertFalse([token for token in tokens if token in done.stderr + done.stdout])
         _, done = self.agents(**{**right, "researcher": right["planner"]})
         self.assertEqual(done.returncode, 1)
-        self.assertIn("SPIRE takes researcher for 'spiffe://aib.local/ns/aib/sa/planner'", done.stderr)
+        self.assertIn("SPIRE takes researcher for 'spiffe://aib.local/ns/aib/sa/planner', expected 'spiffe://aib.local/ns/aib/sa/researcher'", done.stderr)
+
+    def test_the_subject_of_a_certificate_is_waited_for_as_well(self):
+        """An entry that was replaced is one the agent on the node still has the old certificate for."""
+        right = {name: f"spiffe://aib.local/ns/aib/sa/{name}" for name in keycloak.WORKLOADS}
+        for way, named, subject in (("x509", False, "O=SPIRE,C=US"), ("x509-named", True, "CN=planner.aib.svc,O=SPIRE,C=US")):
+            with self.subTest(way=way):
+                done = self.agents(way, named, **right)[1]
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(f"planner is {right['planner']}, with a certificate for {subject}\n", done.stdout)
+                self.assertNotIn("S0VZ", done.stdout + done.stderr)
+                done = self.agents(way, not named, **right)[1]
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(f"expected '{subject}'", done.stderr)
 
     def test_each_agent_gets_a_pod_and_the_second_one_a_longer_token(self):
         self.command("kubectl", """case "$*" in
@@ -354,16 +434,21 @@ esac""")
   "config current-context") echo kind-aib ;;
   "apply -f -") cat > /dev/null ;;
   *"get configmap spire-bundle"*) echo certificate ;;
-  *"entry show"*) [ -z "$KNOWN" ] || echo "SPIFFE ID        : x" ;;
+  *"entry show"*) echo "Found 0 or 1 entries"; [ -z "$KNOWN" ] || printf 'Entry ID         : e-1\\nSPIFFE ID        : x\\n%s' "${KNOWN#1}" ;;
 esac""")
-        for known, created in (("", 5), ("1", 0)):
-            done, calls = self.run_script("spire.sh", KNOWN=known)
-            self.assertEqual(done.returncode, 0, done.stderr)
-            made = [call for call in calls if "entry create" in call]
-            self.assertEqual(len(made), created)
+        dns = "1DNS name         : x\n"
+        # Of the five entries three are agents', and only those can have a DNS name or lose it.
+        for way, known, created, deleted in (("spiffe", "", 5, 0), ("spiffe", "1", 0, 0), ("x509", "1", 0, 0), ("x509-named", "", 5, 0), ("x509-named", "1", 3, 3), ("x509", dns, 5, 5)):
+            with self.subTest(way=way, known=known):
+                done, calls = self.run_script("spire.sh", way, KNOWN=known)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual([sum(f"entry {what}" in call for call in calls) for what in ("create", "delete -entryID e-1")], [created, deleted])
+                self.assertEqual(sum(" -dns " in call for call in calls), 3 if way == "x509-named" else 0)
         done, calls = self.run_script("spire.sh", KNOWN="")
         planner = next(call for call in calls if "entry create -spiffeID spiffe://aib.local/ns/aib/sa/planner " in call)
-        self.assertIn("-parentID spiffe://aib.local/node -selector k8s:ns:aib -selector k8s:sa:planner", planner)
+        self.assertIn("-parentID spiffe://aib.local/node -selector k8s:ns:aib -selector k8s:sa:planner -x509SVIDTTL 300", planner)
+        _, calls = self.run_script("spire.sh", "x509-named", KNOWN="")
+        self.assertEqual({call.rpartition(" -dns ")[2] for call in calls if " -dns " in call}, {credentials.dns_name(agent) for agent in keycloak.WORKLOADS})
 
     def test_every_placeholder_is_one_render_fills_in(self):
         listed = set(re.findall(r"\$\{(\w+)\}", re.search(r"envsubst '(.*)'", (SCRIPTS / "lib.sh").read_text())[1]))
@@ -447,6 +532,7 @@ esac'''
         args = parser().parse_args(job["containers"][0]["args"])
         self.assertEqual((args.step, args.sign_in, args.agents, args.validation), ("signin", "spiffe", "http://NAME.aib.svc:8080", "introspection"))
         self.assertEqual(dict(args.component)["spire"], "1.16.0")
+        self.assertIsNone(args.tls_url)
         self.assertEqual(self.measured("Complete", "{}", script=("signin.sh", "typo", self.tmp / "out"))[0].returncode, 2)
         self.measured("Complete", "{}")
         job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
@@ -463,6 +549,16 @@ esac'''
         self.measured("Complete", example, script=("run.sh", "delegation", 1, "introspection", self.tmp / "out", 2, 60, "spiffe"))
         args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
         self.assertEqual(dict(args.component)["spire"], "1.16.0")
+
+    def test_the_checks_are_told_where_certificates_are_taken_and_whose_to_accept(self):
+        example = (ROOT / "examples/reference/delegation-1.json").read_text()
+        self.measured("Complete", example, script=("run.sh", "delegation", 1, "introspection", self.tmp / "out", 2, 60, "x509-named"))
+        job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
+        args = parser().parse_args(job["containers"][0]["args"])
+        self.assertEqual((args.sign_in, args.tls_url, str(args.tls_authority)), ("x509-named", "https://keycloak.aib.svc:8443", "/secrets/keycloak.pem"))
+        self.assertEqual(dict(args.component)["spire"], "1.16.0")
+        self.assertEqual({item["path"] for source in job["volumes"][0]["projected"]["sources"] for item in source["secret"]["items"]},
+                         {"secrets.json", "keycloak.pem", "workloads.pem"})
 
     def test_a_failed_run_leaves_no_result_and_shows_what_was_said(self):
         done, _ = self.measured("FailureTarget Failed", "aib: http://keycloak: refused\n")

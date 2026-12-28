@@ -1,15 +1,19 @@
+import tempfile
+import time
 import unittest
 from functools import cached_property
+from pathlib import Path
 from unittest import mock
 
-from agent_identity_bench import credentials, keycloak, web
+from agent_identity_bench import certificate, credentials, keycloak, web
 from agent_identity_bench.checks import CHECKS, Context, run_all
 from agent_identity_bench.jose import PrivateKey, claims_unverified
 from agent_identity_bench.keycloak import Admin, KeycloakSystem, clients, new_secrets, set_up
 from agent_identity_bench.server import ToolServer, remote_tool
 from agent_identity_bench.system import MODES, Refused, SystemFailure
-from agent_identity_bench.credentials import ELSEWHERE, KUBERNETES, SECRET, SPIFFE
-from tests.fake_keycloak import FakeKeycloak, identifier
+from agent_identity_bench.credentials import CERTIFICATES, ELSEWHERE, KUBERNETES, NAMED, SECRET, SPIFFE, X509
+from tests.certificates import ROOT_NAME, TlsServer, root
+from tests.fake_keycloak import FakeKeycloak, Handler, identifier
 from tests.fake_platform import FakePlatform
 from tests.keys import key
 from tests.test_checks import having
@@ -27,7 +31,16 @@ class Bench:
         serve(test, self.fake)
         self.secrets = new_secrets()
         self.admin = Admin(self.fake.url, "admin", "pw", self.fake.clock)
-        set_up(self.admin, self.secrets, 30, downscope, sign_in)
+        set_up(self.admin, self.secrets, 30, downscope, sign_in, ROOT_NAME)
+        tls = None
+        if sign_in in CERTIFICATES:
+            folder = tempfile.TemporaryDirectory()
+            test.addCleanup(folder.cleanup)
+            authority = Path(folder.name) / "authority"
+            authority.write_text(root(time.time() - 10, time.time() + 3600))
+            server = TlsServer(Handler, authority, self.fake)
+            serve(test, server)
+            tls = server.url, authority
         self.platform = self.fake.platform = FakePlatform(sign_in, self.fake.clock, self.secrets, self.fake.issuer.url, **(platform or {}))
         realm = f"{self.fake.url}/realms/aib"
         urls = {}
@@ -40,7 +53,7 @@ class Bench:
         with mock.patch.object(PrivateKey, "generate", lambda: next(ready)):
             self.system = KeycloakSystem(self.fake.url, urls, self.secrets, self.admin, mode=mode, lifetime=30,
                                          sender_constrained=sender_constrained, downscoped=downscope, clock=self.fake.clock,
-                                         sign_in=sign_in, credential=None if sign_in == SECRET else self.platform.credential)
+                                         sign_in=sign_in, credential=None if sign_in == SECRET else self.platform.credential, tls=tls)
 
     def findings(self, hops):
         return run_all(Context(self.system, hops))
@@ -98,11 +111,49 @@ class SignInTests(unittest.TestCase):
 
     def test_no_check_comes_out_differently_for_it(self):
         with_secret = {name: f.outcome for name, f in Bench(self).findings(1).items()}
-        for way in (KUBERNETES, SPIFFE):
+        for way, method in ((KUBERNETES, "federated-jwt"), (SPIFFE, "federated-jwt"), (NAMED, "client-x509")):
             with self.subTest(way=way):
                 bench = Bench(self, sign_in=way)
                 self.assertEqual({name: f.outcome for name, f in bench.findings(1).items()}, with_secret)
-                self.assertEqual({e["details"]["client_auth_method"] for e in bench.fake.sign_ins}, {"federated-jwt"})
+                self.assertEqual({e["details"]["client_auth_method"] for e in bench.fake.sign_ins}, {method})
+
+    def test_a_client_with_a_certificate_names_its_subject_and_its_authority(self):
+        for way in CERTIFICATES:
+            made = {c["clientId"]: c for c in clients(new_secrets(), way, ROOT_NAME)}
+            for agent in ("planner", "researcher", "outsider"):
+                self.assertNotIn("secret", made[agent])
+                self.assertEqual(made[agent]["clientAuthenticatorType"], "client-x509")
+                self.assertEqual({name: value for name, value in made[agent]["attributes"].items() if name.startswith("x509")},
+                                 {"x509.subjectdn": credentials.distinguished_name(way, agent), "x509.casubjectdn": ROOT_NAME,
+                                  "x509.allow.regex.pattern.comparison": "false"})
+            self.assertTrue(all("secret" in made[name] for name in ("portal", "records", "billing")))
+            with self.assertRaisesRegex(SystemFailure, "has to be told whose"):
+                clients(new_secrets(), way)
+        self.assertEqual(Bench(self, sign_in=X509).fake.providers, {}, "the realm itself is told of no platform")
+
+    def test_a_proof_keycloak_does_not_take_is_a_mistake_of_ours_and_no_answer(self):
+        bench = Bench(self)
+        bench.fake.grant = lambda *_: (400, {"error": "invalid_request", "error_description": "DPoP HTTP URL mismatch"})
+        with self.assertRaisesRegex(SystemFailure, "DPoP HTTP URL mismatch"):
+            bench.system.exchange("planner", "token", None, "records", ["records.read"])
+
+    def test_a_certificate_goes_to_the_address_that_takes_one_and_no_further(self):
+        bench = Bench(self, sign_in=NAMED)
+        bench.system.own_token("planner")
+        bench.system._tls = None
+        with self.assertRaisesRegex(SystemFailure, "can only be shown over TLS"):
+            bench.system.own_token("planner")
+
+    def test_a_refused_handshake_is_a_refusal_only_where_that_was_asked(self):
+        bench = Bench(self, sign_in=NAMED)
+        real = bench.platform.credential("planner")
+        fake = certificate.forged(real, key("other")) + certificate.private_key(key("other"))
+        with self.assertRaisesRegex(Refused, "^tls: "):
+            bench.system.sign_in_as("planner", fake)
+        self.assertEqual(bench.system.sign_in_log(), [], "it never got as far as Keycloak's own code")
+        bench.system._credential = lambda _agent: fake
+        with self.assertRaisesRegex(SystemFailure, "the server ended the handshake"):
+            bench.system.own_token("planner")
 
     def test_the_realm_trusts_the_platform_and_the_agents_have_no_secret(self):
         for way, name in ((KUBERNETES, "system:serviceaccount:aib:"), (SPIFFE, "spiffe://aib.local/ns/aib/sa/")):
@@ -128,7 +179,7 @@ class SignInTests(unittest.TestCase):
     def test_a_client_set_up_wrong_is_never_a_refused_credential(self):
         """Keycloak has one code for a wrong secret and for a client that may not do this. The status tells them apart."""
         bench = Bench(self)
-        with mock.patch.object(bench.fake, "grant", lambda _form: bench.fake.error(400, "unauthorized_client", "Client not enabled")), \
+        with mock.patch.object(bench.fake, "grant", lambda *_: bench.fake.error(400, "unauthorized_client", "Client not enabled")), \
                 self.assertRaisesRegex(SystemFailure, "Client not enabled"):
             bench.system.sign_in_as("planner", "whatever")
 
@@ -149,7 +200,7 @@ class SignInTests(unittest.TestCase):
                 self.assertEqual(bad["workload"], workload and workload.replace("planner", "outsider"))
 
     def test_trust_is_taken_away_and_given_back(self):
-        for way in (SECRET, KUBERNETES, SPIFFE):
+        for way in (SECRET, KUBERNETES, SPIFFE, *CERTIFICATES):
             with self.subTest(way=way):
                 bench = Bench(self, sign_in=way)
                 credential = bench.platform.credential("planner")

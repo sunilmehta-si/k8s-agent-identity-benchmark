@@ -3,7 +3,7 @@ from unittest import mock
 
 from agent_identity_bench import signin
 from agent_identity_bench.checks import run_check
-from agent_identity_bench.credentials import KUBERNETES, SECRET, SPIFFE, WAYS
+from agent_identity_bench.credentials import CERTIFICATES, KUBERNETES, NAMED, SECRET, SPIFFE, X509
 from agent_identity_bench.signin import CHECKS, QUESTIONS, Workloads
 from tests.test_checks import having
 from tests.test_keycloak import Bench
@@ -11,10 +11,13 @@ from tests.test_keycloak import Bench
 ALL = {item.id for item in CHECKS}
 # What docs/facts.md expects of Keycloak, and the stand-in therefore does.
 SHORT = {"copied-credential", "gone-workload", "distrusted-calls"}
+UNNAMED = {"workload-logged", "credential-logged"}  # Keycloak's event has room for a token's subject and number alone
 EXPECTED = {
-    SECRET: (SHORT | {"expires-by-itself", "workload-logged", "credential-logged", "refusal-logged"}, {"other-audience", "whole-life"}),
-    KUBERNETES: (SHORT, set()),
-    SPIFFE: (SHORT | {"whole-life", "credential-logged"}, set()),
+    SECRET: (SHORT | UNNAMED | {"seen-credential", "expires-by-itself", "refusal-logged"}, {"other-audience", "whole-life"}),
+    KUBERNETES: (SHORT | {"seen-credential"}, set()),
+    SPIFFE: (SHORT | {"seen-credential", "whole-life", "credential-logged"}, set()),
+    X509: (SHORT | UNNAMED | {"other-workload"}, {"other-audience", "refusal-logged"}),
+    NAMED: (SHORT | UNNAMED | {"refusal-logged"}, {"other-audience"}),
 }
 
 
@@ -33,13 +36,13 @@ class SignInCheckTests(unittest.TestCase):
         for way, (failed, skipped) in EXPECTED.items():
             with self.subTest(way=way):
                 findings = signin.run_all(self.bench(way).ctx)
-                self.assertEqual((having(findings, "fail"), having(findings, "skipped")), (failed, skipped), findings)
+                self.assertEqual((having(findings, "fail"), having(findings, "skipped") | having(findings, "unsupported")), (failed, skipped), findings)
                 self.assertEqual(having(findings, "pass"), ALL - failed - skipped)
 
     def test_the_checks_that_always_fail_there_can_pass(self):
-        strict = {"copied-credential": {"also": {"once"}, "platform": {"once": True}}, "gone-workload": {"also": {"ask-the-platform"}},
+        strict = {**dict.fromkeys(("copied-credential", "seen-credential"), {"also": {"once"}, "platform": {"once": True}}), "gone-workload": {"also": {"ask-the-platform"}},
                   "distrusted-calls": {"also": {"end-tokens-with-trust"}}}
-        self.assertEqual(set(strict), SHORT)
+        self.assertEqual(set(strict), SHORT | {"seen-credential"})
         for name, options in strict.items():
             finding = self.one(name, KUBERNETES, **options)
             self.assertEqual(finding.outcome, "pass", (name, finding))
@@ -61,13 +64,26 @@ class SignInCheckTests(unittest.TestCase):
         self.assertEqual(self.one("credential-logged", KUBERNETES, platform={"named": False}).outcome, "fail")
 
     def test_every_time_is_the_credentials_own(self):
-        for way, life in ((KUBERNETES, 600), (SPIFFE, 300)):
+        for way, life in ((KUBERNETES, 600), (SPIFFE, 300), (NAMED, 300)):
             finding = self.one("gone-workload", way)
             self.assertAlmostEqual(finding.seconds, life, delta=1)
             self.assertEqual("disowned it after 0.0 s" in finding.detail, way == KUBERNETES, finding.detail)
         forever = self.one("gone-workload", SECRET)
         self.assertIsNone(forever.seconds)
         self.assertIn("still worked 65 s later", forever.detail)
+
+    def test_a_certificate_is_worth_nothing_without_its_key_and_everything_with_it(self):
+        for way in CERTIFICATES:
+            seen, copied, forgery = (self.one(name, way) for name in ("seen-credential", "copied-credential", "forged"))
+            self.assertEqual((seen.outcome, copied.outcome, forgery.outcome), ("pass", "fail", "pass"))
+            self.assertRegex(seen.detail, r"by somebody without its key: refused \(tls: decrypt error\)")
+            self.assertRegex(forgery.detail, r"signed with another key: refused \(tls: [a-z ]+\)")
+            self.assertIn("the certificate and key of planner's pod, used once more from another pod with 300 s left: accepted", copied.detail)
+
+    def test_without_a_dns_name_any_workload_is_the_agent(self):
+        finding = self.one("other-workload", X509)
+        self.assertEqual((finding.outcome, finding.detail), ("fail", "outsider signed in as planner with its own credential: accepted"))
+        self.assertIn("outsider was let in as planner, so there was no refusal to log", self.one("refusal-logged", X509).detail)
 
     def test_the_old_credential_is_not_blamed_for_being_old(self):
         finding = self.one("whole-life", SPIFFE)
@@ -77,7 +93,7 @@ class SignInCheckTests(unittest.TestCase):
             self.assertEqual(self.one("whole-life", SPIFFE).outcome, "unsupported")
 
     def test_a_check_puts_back_what_it_took_away(self):
-        for way in WAYS:
+        for way in EXPECTED:
             bench = self.bench(way)
             for name in ("distrusted-sign-in", "distrusted-calls"):
                 run_check(next(item for item in CHECKS if item.id == name), bench.ctx)
@@ -96,10 +112,11 @@ class SignInCheckTests(unittest.TestCase):
         self.assertIn("planner could not sign in: invalid_client", findings["forged"].detail)
 
     def test_no_detail_holds_a_credential(self):
-        for way in WAYS:
+        for way in EXPECTED:
             bench = self.bench(way)
             text = " ".join(f.detail for f in signin.run_all(bench.ctx).values())
             self.assertNotIn("eyJ", text)
+            self.assertNotIn("BEGIN", text)
             self.assertFalse([name for name, secret in bench.secrets.items() if secret in text])
 
     def test_every_check_belongs_to_a_question_and_the_agent_is_removed_last(self):

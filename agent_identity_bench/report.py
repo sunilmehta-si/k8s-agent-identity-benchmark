@@ -89,7 +89,8 @@ def comparison(before: list[dict], after: list[dict]) -> str:
     return "\n".join([head, *(["", *lines] if changed else [])]) + "\n"
 
 
-_SIGNS_IN = {"secret": "a client secret", "kubernetes": "a Kubernetes token", "spiffe": "a JWT-SVID"}
+_SIGNS_IN = {"secret": "a client secret", "kubernetes": "a Kubernetes token", "spiffe": "a JWT-SVID", "x509": "an X509-SVID",
+             "x509-named": "an X509-SVID that has a DNS name"}
 _HANDS_ON = {"nothing": "hands on nothing", "same": "hands on the same token", "exchanged": "hands on an exchanged token"}
 
 

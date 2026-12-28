@@ -110,7 +110,7 @@ five seconds as a withdrawal.
 
 ## How the agents sign in
 
-Everything above begins when an agent has a token for itself. `aib keycloak signin` asks thirteen questions about how it got
+Everything above begins when an agent has a token for itself. `aib keycloak signin` asks fourteen questions about how it got
 that, and about who else could have. They have four headings of their own, and are asked once for each thing an agent can
 sign in with:
 
@@ -119,19 +119,34 @@ sign in with:
 | `secret` | a client secret, in a Kubernetes Secret and in the agent's environment |
 | `kubernetes` | a service account token made for Keycloak, which the kubelet writes into the pod and replaces |
 | `spiffe` | a JWT-SVID, which the SPIRE agent on the node gives a process after looking up which pod it is in |
+| `x509` | an X509-SVID with its key, from the same agent, shown while the connection is made and not in the request |
+| `x509-named` | the same, where SPIRE was told a DNS name for each agent, which puts one into the certificate's subject |
 
-For the last two the realm trusts the platform, and an agent's client holds no secret. Each agent is then a pod with a
+For all but the first Keycloak trusts the platform, and an agent's client holds no secret. Each agent is then a pod with a
 service account of its own, because nothing outside that pod is given its credential. The pod hands it to the checks, which
 sign in with it. That hand-over is measuring equipment. It also is the reason `copied-credential` means what it says: every
 credential was made for one pod and is used from another.
 
 `other-workload` uses the outsider's own credential, which is genuine and signs the outsider in just before. `forged` keeps
-every claim and signs with another key. `other-audience` is a credential the platform made for the same agent to show to
-somebody else.
+every claim, or every field of the certificate, and signs with another key. `other-audience` is a credential the platform made
+for the same agent to show to somebody else. A certificate is made for nobody in particular, so there it does not arise.
+
+`seen-credential` asks what somebody could do who was only shown what the agent signs in with: a proxy, a log, another server.
+A secret or a token is shown whole, so it is sent once more. Of a certificate the key is not shown. The check presents the
+certificate with a key it made up, in a file that says it belongs to it, because a TLS library compares no more than that. The
+other side then finds out. `copied-credential` is the other case, of somebody who was in the pod, and takes the key as well.
 
 `gone-workload` deletes the planner's Deployment, waits until its pod is gone, and then signs in once a second with the last
 credential it had. With a Kubernetes token the check asks the API server the same question each time, in a TokenReview, to
 show what could have been known. It comes last, because the planner does not come back.
+
+Certificates are shown at an address of their own, over TLS, by the agents alone. Everything else goes to the usual one, which
+is also the issuer in every token. A DPoP proof names the address its request went to. `distrusted-sign-in` and `distrusted-calls`
+switch off the realm's identity provider for a token. There is none for a certificate, so they give the agent's client the name
+of another authority. That stops one agent and not the platform, and it is the nearest thing a realm has.
+
+SPIRE is told to make certificates for five minutes, as it does tokens. By default it makes them for an hour, and then
+`gone-workload` would go on for that long.
 
 The researcher's credential is made to live 15 minutes, so that there is one to watch as it ages. `whole-life` waits until it
 is 320 seconds old, asks the platform again, and signs in with what it is given then. A platform that has replaced it by
@@ -139,7 +154,7 @@ then is waited for again. The number is there because Keycloak has a limit of 30
 
 A secret has no end, so what it still does after a minute counts as what it does for good.
 
-The eighteen checks run as well with agents that sign in with a Kubernetes token and with a JWT-SVID, in delegation with one
+The eighteen checks run as well with agents that sign in in each of these ways but the first, in delegation with one
 agent. A result says so in `sign_in`, and one that does not say has agents with secrets.
 
 ## Tokens
@@ -149,7 +164,7 @@ In `exchange` and `delegation`, the token for a tool is bound to the agent's key
 the two are separate columns: with bearer tokens, theft and replay are expected to work. In `passthrough` the user's
 token goes on as it is.
 
-A result never contains a token. Writing one that holds anything shaped like a token is refused.
+A result never contains a token, a certificate or a key. Writing one that holds anything shaped like one is refused.
 
 ## The Keycloak it runs against
 
@@ -171,8 +186,11 @@ is being tested.
 
 - **agentgateway beyond one agent.** It has eight questions of its own, and thirteen in front of an MCP server, with nothing before it
   that authenticates the caller. The eighteen checks do not go through it.
-- **Signing in with a certificate.** An X509-SVID, or any client certificate, proves that the caller holds a key, and so do
-  SPIRE's experimental WIT-SVIDs. Those could pass `copied-credential`, which nothing asked here can.
+- **A credential that cannot be copied.** The key of an X509-SVID is in the pod, and whoever can read it there has all of it.
+  One in a hardware module, or one that never leaves the SPIRE agent, could pass `copied-credential`, which nothing asked
+  here can. SPIRE's experimental WIT-SVIDs, which are bound to a key too, were not tried.
+- **A new authority in the middle.** SPIRE makes one within a day, under another name. What that does to clients that were told
+  the old one is read from the source and not measured.
 - **Where the platform's word comes from.** The checks take it that the kubelet and the SPIRE agent give a pod its own identity
   and no other. A node that was taken over can speak for every pod on it.
 - **A gateway whose own credentials are a workload's.** agentgateway signs in to Keycloak with the planner's client secret.

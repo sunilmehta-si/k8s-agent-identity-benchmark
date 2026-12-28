@@ -126,6 +126,53 @@ What the runs should therefore show, written down before the first of them:
 
 None of the eighteen checks should come out differently: they begin after the sign-in.
 
+### Signing in with a certificate
+
+Read on 27 December 2026, at the same releases of Keycloak and SPIRE.
+
+- A client can sign in with the certificate its connection was made with. Keycloak compares **the certificate's subject** with
+  the one set for the client, and with `x509.casubjectdn` the subject of the authority it leads up to
+  ([X509ClientAuthenticator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/client/X509ClientAuthenticator.java)).
+  Where the second is not set it logs a warning and accepts the certificate of any authority it trusts; a comment says that
+  27.0 will insist on it. It never reads the alternative names, which is where a SPIFFE ID is. RFC 8705 has
+  [a setting for that](https://www.rfc-editor.org/rfc/rfc8705.html#section-2.1.2), `tls_client_auth_san_uri`, and Keycloak does not.
+- SPIRE gives **every workload the same subject**, `C=US, O=SPIRE`, and puts who it is into the alternative names. Only an
+  entry with a DNS name gets a subject of its own, with the first DNS name as the common name
+  ([builder.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/credtemplate/builder.go), whose comment on the subject is "This is a historic, but
+  poor, default", after [issue 3841](https://github.com/spiffe/spire/issues/3841)). Each side is documented and neither is
+  wrong. Together, by default, they let any workload in the trust domain sign in as any agent.
+- The subject of SPIRE's authority ends in its serial number unless one is configured, so it is another name each time SPIRE
+  makes a new authority, by default within a day (same file). A client that was told the name exactly has to be told again.
+- Which authorities Keycloak takes certificates from is set for the whole server and
+  [shared by all realms](https://www.keycloak.org/server/mutual-tls). Within a realm there is no such thing as the identity
+  provider that can be switched off: it is each client that names an authority. On Kubernetes the server
+  [also trusts the cluster's own](https://www.keycloak.org/server/keycloak-truststore), unless told not to.
+- A certificate Keycloak cannot follow to an authority ends the connection before anything is asked, so no event says that
+  somebody tried. One it can follow, with the wrong name in it, gets `invalid_client`. The event then has the client that was
+  asked for, and the source has no line that would put the certificate's subject, address or number into it.
+- SPIRE makes a certificate for an hour unless told otherwise, and its agent replaces it at about half of that
+  ([rotationutil.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/common/rotationutil/rotationutil.go)). Nobody is asked whether it still counts:
+  looking for revoked ones is off by default ([CertificateValidator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/x509/CertificateValidator.java)).
+- A certificate is shown to whoever the agent connects to, and is worth nothing without its key. The key never leaves the pod
+  by the protocol. It is a file or a piece of memory there all the same, and SPIRE's agent hands it to any process in the pod.
+
+What the runs should therefore show, written down before the first of them:
+
+| | An X509-SVID | An X509-SVID with a DNS name |
+|---|---|---|
+| ends by itself | after 5 minutes | after 5 minutes |
+| works for as long as the platform hands it out | yes, there is no second limit | yes |
+| another workload's | **works** | refused |
+| a forged one | refused | refused |
+| what a server it was shown to could do with it | nothing | nothing |
+| copied from the pod it was made for, with its key | works | works |
+| after its pod is deleted | works until it expires | works until it expires |
+| Keycloak's log names the workload, or the credential | no | no |
+| Keycloak's log names who was refused | nobody was | no |
+
+What an agent had shown should work again with the other three, a secret and both tokens. The five minutes are this
+benchmark's setting. And none of the eighteen checks should come out differently here either.
+
 ## agentgateway
 
 Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.1) (1 December 2026).
@@ -278,3 +325,13 @@ And [the runs of 26 December](../results/README.md), with agents that sign in as
 - As expected, the limit of 300 seconds for a JWT-SVID, met with one that SPIRE still handed out.
 - Not as expected, two answers of Keycloak's: the code for a wrong secret, above, and that a workload which names another client
   is told so. The stand-in in the tests had a vaguer refusal for both.
+
+And [the runs of 27 December](../results/README.md), with agents that show a certificate:
+
+- As expected, the whole table: with the subject SPIRE gives by default the other workload is let in as the planner, with a DNS
+  name it is refused, and neither time does the log say whose certificate it was. The certificate alone is of no use.
+- As expected, no second limit: a certificate of 15 minutes is taken after 320 seconds, where a JWT-SVID is not.
+- Not as expected, the address in a DPoP proof. It was read as the server's own, from `KC_HOSTNAME`. What Keycloak compares is
+  the address the request came to
+  ([DPoPUtil.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/util/DPoPUtil.java)),
+  so an agent that connects over TLS to one name has to put that one into its proof, whatever the issuer is called.

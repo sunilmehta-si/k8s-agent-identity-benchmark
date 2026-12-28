@@ -15,7 +15,7 @@ SCHEMA = 1
 EVIDENCE = ("reference", "measured")
 TOKENS = {"bound": "a token for a tool works only with a proof of the agent's key", "bearer": "whoever holds a token may use it"}
 REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product."
-_TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+")
+_TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+|-----BEGIN [A-Z ]+-----")
 # What was asked. A file without a kind is from before there were others, and holds the eighteen checks.
 CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND, MCP_KIND, SIGNIN_KIND = "checks", "withdrawals", "gateway", "mcp", "signin"
 # The kinds that are a list of checks, and which.
@@ -165,7 +165,7 @@ def validate(result: object, source: str = "result") -> dict:
               f"hands_on must be one of {', '.join(mcp_checks.HANDS_ON)}")
         _need(kind(result) != SIGNIN_KIND or "sign_in" in result, source, "sign_in is missing, and is what this kind is about")
         _validate_checks(result, source)
-    _need(not _TOKEN.search(json.dumps(result)), source, "contains something that looks like a token")
+    _need(not _TOKEN.search(json.dumps(result)), source, "contains something that looks like a token or a key")
     return result
 
 

@@ -2,7 +2,7 @@ import copy
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import report, results, signin, withdrawal
+from agent_identity_bench import credentials, report, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.results import REFERENCE_NOTE, ResultError, load
@@ -147,6 +147,8 @@ class RealmTests(unittest.TestCase):
         compared = report.comparison([asked("secret", "pass"), asked("spiffe", "pass")], [asked("secret", "pass"), asked("spiffe", "fail")])
         self.assertIn(f"2 configurations on both sides, {len(signin.CHECKS)} checks changed.", compared)
         self.assertEqual(compared.count("| signs in with a JWT-SVID |"), len(signin.CHECKS))
+        everything = report.markdown([asked(way, "pass") for way in credentials.WAYS])
+        self.assertIn("| signs in with an X509-SVID | signs in with an X509-SVID that has a DNS name |", everything)
         with self.assertRaisesRegex(ResultError, "sign_in is missing"):
             results.validate({k: v for k, v in asked("secret", "pass").items() if k != "sign_in"})
 

@@ -15,8 +15,8 @@
   "token_lifetime_seconds": 60,
   "objective_seconds": 5,
   "resolution_seconds": 1,
-  "started_at": "2026-12-26T07:58:16Z",
-  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51918416573",
+  "started_at": "2026-12-27T06:53:39Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52071332133",
   "sign_in": "spiffe",
   "kind": "signin",
   "checks": {
@@ -40,9 +40,13 @@
       "outcome": "pass",
       "detail": "a credential made for another audience was used: refused (invalid_client: Invalid token audience)"
     },
+    "seen-credential": {
+      "outcome": "fail",
+      "detail": "what planner had sent to sign in was sent once more: accepted"
+    },
     "copied-credential": {
       "outcome": "fail",
-      "detail": "the credential of planner's pod was used once more, from another pod, with 296 s left: accepted"
+      "detail": "the credential of planner's pod, used once more from another pod with 298 s left: accepted"
     },
     "workload-logged": {
       "outcome": "pass",
@@ -58,13 +62,13 @@
     },
     "distrusted-sign-in": {
       "outcome": "pass",
-      "detail": "after the realm stopped trusting the platform, signing in stopped working after 0.1 s (invalid_client: Invalid client or Invalid client credentials); the objective is 5 s",
-      "seconds": 0.1
+      "detail": "after the realm stopped trusting the platform, signing in stopped working after 0 s (invalid_client: Invalid client or Invalid client credentials); the objective is 5 s",
+      "seconds": 0.0
     },
     "distrusted-calls": {
       "outcome": "fail",
-      "detail": "after the realm stopped trusting the platform, the token already issued stopped working after 59.8 s (expired); the objective is 5 s",
-      "seconds": 59.8
+      "detail": "after the realm stopped trusting the platform, the token already issued stopped working after 60.2 s (expired); the objective is 5 s",
+      "seconds": 60.2
     },
     "whole-life": {
       "outcome": "fail",
@@ -72,8 +76,8 @@
     },
     "gone-workload": {
       "outcome": "fail",
-      "detail": "after the pod was gone, its credential stopped working after 299.8 s (invalid_client: Token is not active); the objective is 5 s",
-      "seconds": 299.8
+      "detail": "after the pod was gone, its credential stopped working after 298.9 s (invalid_client: Token is not active); the objective is 5 s",
+      "seconds": 298.9
     }
   }
 }

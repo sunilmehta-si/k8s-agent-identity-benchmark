@@ -261,7 +261,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sign_in: [secret, kubernetes, spiffe]
+        sign_in: [secret, kubernetes, spiffe, x509, x509-named]
         repeat: ${{ fromJSON(inputs.repeats || (github.event_name == 'push' && '[1]' || '[1, 2, 3]')) }}
     env:
       SIGN_IN: ${{ matrix.sign_in }}
@@ -339,8 +339,10 @@ jobs:
             cat "out/$asked.md" >> "$GITHUB_STEP_SUMMARY"
           done
           for made in signin checks; do
-            runs=(out/signin/signin-secret-*.json out/signin/signin-kubernetes-*.json out/signin/signin-spiffe-*.json)
-            [ "$made" = signin ] || runs=(out/signin/delegation-1-*.json)
+            # In the order they are explained. The r of the repeat keeps x509 from meaning x509-named as well.
+            named=signin runs=()
+            [ "$made" = signin ] || named=delegation-1-introspection
+            for way in secret kubernetes spiffe x509 x509-named; do runs+=("out/signin/$named-$way-r"*.json); done
             [ "${#runs[@]}" -gt 0 ] || continue
             python3 -m agent_identity_bench report "${runs[@]}" -o "out/signin/$made.md"
             cat "out/signin/$made.md" >> "$GITHUB_STEP_SUMMARY"

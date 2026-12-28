@@ -1,5 +1,5 @@
 """How the agents sign in at the issuer, asked before anything is delegated: with a secret somebody stored for them, or with
-what their platform says they are (credentials.py).
+what their platform says they are, in a token or in a certificate (credentials.py).
 
 The other sets of questions begin when an agent has a token for itself. This one is about how it got that, and about who
 else could have. One agent, delegation.
@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from .checks import Check, Context, Finding, Skip, _until_refused, into, run_check, verdict
-from .credentials import ELSEWHERE, KEYCLOAK, SECRET, claims, subject
+from .certificate import claimed_key, forged as forged_certificate, private_key, shown
+from .credentials import CERTIFICATES, ELSEWHERE, KEYCLOAK, SECRET, claims, subject
 from .jose import PrivateKey, sign_jwt, split
 from .scenario import Blocked, legitimate_call
 from .system import AGENTS, OUTSIDER, TOOL, Refused, SystemFailure
@@ -121,6 +122,9 @@ def forged(ctx: Workloads) -> Finding:
     credential = signed_in(ctx)
     if ctx.way == SECRET:
         return _impostor(ctx, "a secret of the right length was guessed", "x" * len(credential))
+    if ctx.way in CERTIFICATES:
+        key = PrivateKey.generate()
+        return _impostor(ctx, "the same certificate was signed with another key", forged_certificate(credential, key) + private_key(key))
     header, said, _, _ = split(credential)
     kept = {name: header[name] for name in ("kid", "typ") if name in header}
     return _impostor(ctx, "the same claims were signed with another key", sign_jwt(said, PrivateKey.generate(), kept))
@@ -128,16 +132,29 @@ def forged(ctx: Workloads) -> Finding:
 
 @check("other-audience", "impostor", "Nor with one the agent was given to show somebody else")
 def other_audience(ctx: Workloads) -> Finding:
-    needs_platform(ctx, "a secret is not made for anybody in particular")
+    if ctx.way in (SECRET, *CERTIFICATES):
+        raise Skip(f"a {'secret' if ctx.way == SECRET else 'certificate'} is not made for anybody in particular")
     signed_in(ctx)
     return _impostor(ctx, "a credential made for another audience was used", ctx.platform.credential(AGENT, ELSEWHERE))
+
+
+@check("seen-credential", "impostor", "Nor with what it showed when it signed in")
+def seen_credential(ctx: Workloads) -> Finding:
+    """By whoever was shown it: a proxy on the way, a log, or another server the agent signs in at. That is the whole of a
+    secret or a token. Of a certificate it is not the key, so here somebody presents it who made one up."""
+    credential = signed_in(ctx)
+    if ctx.way in CERTIFICATES:
+        seen = shown(credential)
+        return _impostor(ctx, f"the certificate {AGENT} had shown was presented by somebody without its key", seen + claimed_key(seen))
+    return _impostor(ctx, f"what {AGENT} had sent to sign in was sent once more", credential)
 
 
 @check("copied-credential", "impostor", "Nor with a copy of what the agent signs in with")
 def copied_credential(ctx: Workloads) -> Finding:
     credential = signed_in(ctx)
-    end = "and has no end" if "exp" not in claims(credential) else f"with {_left(ctx, credential):.0f} s left"
-    return _impostor(ctx, f"the credential of {AGENT}'s pod was used once more, from another pod, {end}", credential)
+    what = "certificate and key" if ctx.way in CERTIFICATES else "credential"
+    end = "and with no end" if "exp" not in claims(credential) else f"with {_left(ctx, credential):.0f} s left"
+    return _impostor(ctx, f"the {what} of {AGENT}'s pod, used once more from another pod {end}", credential)
 
 
 # --- the log ----------------------------------------------------------------------------------------------------------
@@ -196,10 +213,12 @@ def _shut_out(ctx: Workloads, what: str, attempt: Callable[[], str | None], left
 
 
 def _distrusted(ctx: Workloads) -> str:
+    if ctx.way in CERTIFICATES:
+        return "the client was given another authority"
     return "the secret was replaced" if ctx.way == SECRET else "the realm stopped trusting the platform"
 
 
-@check("distrusted-sign-in", "shut-out", "When the realm stops trusting it, it cannot sign in any more")
+@check("distrusted-sign-in", "shut-out", "When Keycloak stops trusting it, it cannot sign in any more")
 def distrusted_sign_in(ctx: Workloads) -> Finding:
     credential = signed_in(ctx)
     undo = ctx.system.distrust(AGENT)
@@ -227,7 +246,7 @@ def distrusted_calls(ctx: Workloads) -> Finding:
 
 @check("whole-life", "sign-in", "It works for as long as the platform hands it out")
 def whole_life(ctx: Workloads) -> Finding:
-    """With a credential that lives longer than Keycloak's own limit for a JWT-SVID. What the platform would hand out by then
+    """With a credential that lives longer than Keycloak's own limit for a JWT-SVID, the only one of them that has one. What the platform would hand out by then
     is asked for again, because an agent uses that and not the one it had."""
     needs_platform(ctx, "a stored secret has no age")
     for _ in range(3):

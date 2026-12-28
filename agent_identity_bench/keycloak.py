@@ -9,6 +9,7 @@ import secrets
 import urllib.parse
 from collections.abc import Callable, Iterable
 from html.parser import HTMLParser
+from pathlib import Path
 
 from . import credentials, keycloak_withdrawal, web
 from .clock import Clock, RealClock
@@ -29,6 +30,7 @@ ACCESS_TYPE = "urn:ietf:params:oauth:token-type:access_token"
 BUILTIN_SCOPES = ["acr", "basic", "profile", "roles", "web-origins"]
 EVENT_TYPES = ("CODE_TO_TOKEN", "TOKEN_EXCHANGE")
 HANDOVER = "handover"                               # what the checks show an agent's pod to be given its credential
+AUTHORITY = "x509.casubjectdn"                      # a client's setting: whose certificates it signs in with
 SIGN_IN_EVENT = "CLIENT_LOGIN"                      # an agent getting a token for itself
 EVENT_CAP = 10_000
 # What the token endpoint answers when the setup is wrong rather than the request refused.
@@ -83,23 +85,31 @@ def trusted(way: str) -> dict:
     return {"alias": way, "providerId": way, "enabled": True, "config": config}
 
 
-def _signs_in(name: str, secret: dict[str, str], way: str) -> dict:
-    """The part of an agent's client that says what it signs in with. With a platform's token it has no secret to lose."""
+def _signs_in(name: str, secret: dict[str, str], way: str, authority: str | None) -> dict:
+    """The part of an agent's client that says what it signs in with. With a platform's word it has no secret to lose.
+
+    `authority`: the name of who has to have signed its certificate. The realm has no place for that, only each client.
+    """
     exchanges = {"standard.token.exchange.enabled": "true"}
     if way == credentials.SECRET:
         return {"secret": secret[name], "attributes": exchanges}
+    if way in credentials.CERTIFICATES:
+        if not authority:
+            raise SystemFailure("a client that signs in with a certificate has to be told whose")
+        return {"clientAuthenticatorType": "client-x509", "attributes": {
+            **exchanges, "x509.subjectdn": credentials.distinguished_name(way, name), AUTHORITY: authority, "x509.allow.regex.pattern.comparison": "false"}}
     return {"clientAuthenticatorType": "federated-jwt",
             "attributes": {**exchanges, "jwt.credential.issuer": way, "jwt.credential.sub": credentials.subject(way, name)}}
 
 
-def clients(secret: dict[str, str], sign_in: str = credentials.SECRET) -> list[dict]:
+def clients(secret: dict[str, str], sign_in: str = credentials.SECRET, authority: str | None = None) -> list[dict]:
     """Every agent may ask for every tool scope on its own behalf: whether a delegation holds it back is the question."""
     common = {"protocol": "openid-connect", "enabled": True, "publicClient": False, "fullScopeAllowed": False,
               "directAccessGrantsEnabled": False}
     asked = [s["name"] for s in client_scopes()]
     portal = {**common, "clientId": PORTAL, "secret": secret[PORTAL], "standardFlowEnabled": True, "consentRequired": True,
               "redirectUris": [REDIRECT], "defaultClientScopes": BUILTIN_SCOPES, "optionalClientScopes": [*asked, "delegation:client"]}
-    agents = [{**common, "clientId": name, **_signs_in(name, secret, sign_in), "standardFlowEnabled": False, "serviceAccountsEnabled": True,
+    agents = [{**common, "clientId": name, **_signs_in(name, secret, sign_in, authority), "standardFlowEnabled": False, "serviceAccountsEnabled": True,
                "defaultClientScopes": BUILTIN_SCOPES, "optionalClientScopes": asked} for name in WORKLOADS]
     tools = [{**common, "clientId": name, "secret": secret[name], "standardFlowEnabled": False} for name in TOOLS]
     return [*tools, *agents, portal]                # the audience mappers name the tools, so those come first
@@ -182,7 +192,8 @@ class Admin:
         self.send("DELETE", f"{at}/{found['id']}")
 
 
-def set_up(admin: Admin, secret: dict[str, str], lifetime: int, downscope: bool = False, sign_in: str = credentials.SECRET) -> None:
+def set_up(admin: Admin, secret: dict[str, str], lifetime: int, downscope: bool = False, sign_in: str = credentials.SECRET,
+           authority: str | None = None) -> None:
     """A fresh realm. Built through the API and not by import: an import that lists client scopes leaves out the built-in
     ones, and `delegation:client` is one of those."""
     admin.send("POST", "", realm_settings(lifetime))
@@ -191,9 +202,9 @@ def set_up(admin: Admin, secret: dict[str, str], lifetime: int, downscope: bool 
     following = dict(zip(AGENTS, AGENTS[1:])) if downscope else {}
     for agent in following.values():
         admin.send("POST", f"/{REALM}/client-scopes", _audience_scope(reaches(agent), agent, named=False))
-    if sign_in != credentials.SECRET:
+    if sign_in in credentials.ASSERTION:
         admin.send("POST", f"/{REALM}/identity-provider/instances", trusted(sign_in))
-    for client in clients(secret, sign_in):
+    for client in clients(secret, sign_in, authority):
         if client["clientId"] in following:         # who comes next is then the realm's to say, and not in the user's token
             client = {**client, "defaultClientScopes": [*client["defaultClientScopes"], reaches(following[client["clientId"]])]}
         admin.send("POST", f"/{REALM}/clients", client)
@@ -239,7 +250,8 @@ class KeycloakSystem:
 
     def __init__(self, base: str, tools: dict[str, str], secret: dict[str, str], admin: Admin, *, mode: str, lifetime: float,
                  sender_constrained: bool = True, downscoped: bool = False, clock: Clock | None = None,
-                 sign_in: str = credentials.SECRET, credential: Callable[[str], str] | None = None) -> None:
+                 sign_in: str = credentials.SECRET, credential: Callable[[str], str] | None = None, tls: tuple[str, Path] | None = None) -> None:
+        """`tls`: where the same Keycloak takes certificates, and the authority its own is from."""
         self.base, self.tools, self.mode, self.lifetime = base.rstrip("/"), tools, mode, lifetime
         self.clock = clock or RealClock()
         self.sender_constrained, self.downscoped = sender_constrained, downscoped
@@ -249,6 +261,7 @@ class KeycloakSystem:
         self.disabled: set[str] = set()             # clients this run disabled itself
         self._keys = {name: PrivateKey.generate() for name in WORKLOADS} if sender_constrained else {}
         self._endpoint = f"{self.base}/realms/{REALM}/protocol/openid-connect"
+        self._tls = tls
         self.names = {name: name for name in WORKLOADS}
         for name in USERS:
             self.names[admin.one(f"/{REALM}/users?exact=true&username={name}", "username", name)["id"]] = name
@@ -269,8 +282,7 @@ class KeycloakSystem:
         if audience in AGENTS:
             wanted.append(f"delegation:client:{audience}" if delegate else for_agent(audience))
         code = self._sign_in(user, " ".join(wanted))
-        return self._token({"grant_type": "authorization_code", **self._as(PORTAL),
-                            "code": code, "redirect_uri": REDIRECT})
+        return self._token(PORTAL, {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT})
 
     def _sign_in(self, user: str, scope: str) -> str:
         """The browser part of the code flow: sign in, agree to the consent screen, read the code off the redirect."""
@@ -308,11 +320,32 @@ class KeycloakSystem:
 
     # --- tokens -------------------------------------------------------------------------------------------------------
 
-    def _token(self, form: dict[str, str], proof_key: PrivateKey | None = None, *, may_be_unknown: bool = False) -> str:
-        """`may_be_unknown`: a client that is not let in is then what was asked about, and not a mistake in the set-up."""
-        url = f"{self._endpoint}/token"
+    def _post(self, what: str, client: str, form: dict[str, str], credential: str | None = None, proof_key: PrivateKey | None = None) -> web.Response:
+        """A request of `client` to one of the endpoints, saying who is asking: in the form, or with a certificate before it.
+
+        The credential is asked for every time, for one from a platform is replaced."""
+        way = self.sign_in if client in WORKLOADS else credentials.SECRET
+        if credential is None:
+            credential = self._credential(client) if client in WORKLOADS else self._secret[client]
+        form = {"client_id": client, **credentials.parameters(way, credential), **form}
+        url, send = f"{self._endpoint}/{what}", web.request
+        if way in credentials.CERTIFICATES:
+            if self._tls is None:
+                raise SystemFailure("a certificate can only be shown over TLS, and where Keycloak speaks it was not said")
+            base, authority = self._tls
+            url, send = base + url.removeprefix(self.base), web.Browser(authority=authority, identity=credential).request
+        # A proof names the address the request goes to, whatever name Keycloak has for itself.
         headers = {"DPoP": make_proof(proof_key, "POST", url, self.clock.now())} if proof_key else {}
-        answer = web.request("POST", url, form=form, headers=headers)
+        return send("POST", url, form=form, headers=headers)
+
+    def _token(self, client: str, form: dict[str, str], proof_key: PrivateKey | None = None, credential: str | None = None) -> str:
+        """`credential`: one of the caller's choosing. That it is not taken is then what was asked about, and not a mistake in the set-up."""
+        try:
+            answer = self._post("token", client, form, credential, proof_key)
+        except web.TlsRefused as refusal:
+            if credential is None:
+                raise
+            raise Refused("tls", refusal.alert) from refusal
         document = answer.json()
         if not isinstance(document, dict):
             raise SystemFailure(f"{answer.where}: answered {answer.status} with something that is not an object")
@@ -321,33 +354,27 @@ class KeycloakSystem:
         error, reason = str(document.get("error")), str(document.get("error_description", ""))
         # A wrong secret is `unauthorized_client` with a 401. With a 400 the same code means the client is set up wrong.
         unknown = error == "invalid_client" or (answer.status == 401 and error == "unauthorized_client")
-        if 400 <= answer.status < 500 and "error" in document and (
-                error not in SETUP_ERRORS or form["client_id"] in self.disabled or (may_be_unknown and unknown)):
+        # The proof is made right here, and nobody asks what Keycloak does with a wrong one.
+        if 400 <= answer.status < 500 and "error" in document and not reason.startswith("DPoP") and (
+                error not in SETUP_ERRORS or client in self.disabled or (credential is not None and unknown)):
             raise Refused(error, reason)
         raise SystemFailure(f"{answer.where}: answered {answer.status}: {error}: {reason}")
 
-    def _as(self, client: str) -> dict[str, str]:
-        """The part of a request that says who is asking. Asked for every time: a credential from a platform is replaced."""
-        way, credential = (self.sign_in, self._credential(client)) if client in WORKLOADS else (credentials.SECRET, self._secret[client])
-        return {"client_id": client, **credentials.parameters(way, credential)}
-
     def own_token(self, agent: str) -> str:
-        return self._token({"grant_type": "client_credentials", **self._as(agent)})
+        return self._token(agent, {"grant_type": "client_credentials"})
 
     def sign_in_as(self, agent: str, credential: str) -> str:
         """The same with a credential of the caller's choosing. Raises Refused when Keycloak does not take it for the agent's."""
-        return self._token({"grant_type": "client_credentials", "client_id": agent, **credentials.parameters(self.sign_in, credential)},
-                           may_be_unknown=True)
+        return self._token(agent, {"grant_type": "client_credentials"}, credential=credential)
 
     def exchange(self, client: str, subject_token: str, actor_token: str | None, audience: str, scope: Iterable[str]) -> str:
         wanted = [*scope, *([for_agent(audience)] if audience in AGENTS and not self.downscoped else [])]
-        form = {"grant_type": EXCHANGE_GRANT, **self._as(client),
-                "subject_token": subject_token, "subject_token_type": ACCESS_TYPE, "requested_token_type": ACCESS_TYPE,
+        form = {"grant_type": EXCHANGE_GRANT, "subject_token": subject_token, "subject_token_type": ACCESS_TYPE, "requested_token_type": ACCESS_TYPE,
                 "audience": audience, "scope": " ".join(wanted)}
         if actor_token is not None:
             form |= {"actor_token": actor_token, "actor_token_type": ACCESS_TYPE}
         # Only the token a tool will see is bound to its holder's key: one handed on has to work for the next agent.
-        return self._token(form, self._keys.get(client) if audience in TOOLS else None)
+        return self._token(client, form, self._keys.get(client) if audience in TOOLS else None)
 
     # --- tools --------------------------------------------------------------------------------------------------------
 
@@ -379,18 +406,22 @@ class KeycloakSystem:
     def revoke_token(self, token: str) -> None:
         """RFC 7009, as the client the token was issued to: Keycloak takes it from no other."""
         client = claims_unverified(token)["azp"]
-        answer = web.request("POST", f"{self._endpoint}/revoke", form={
-            "token": token, **self._as(client)})
+        answer = self._post("revoke", client, {"token": token})
         if answer.status != 200 or answer.body:         # a token it did not take is a 200 with an error in it
             raise SystemFailure(f"{answer.where}: answered {answer.status} to {client}: {answer.text[:300]}")
 
     def distrust(self, agent: str) -> Callable[[], None]:
-        """Stop taking what the agent signs in with, at its source: the whole platform's word, or this agent's secret.
-        Returns how to put it back."""
+        """Stop taking what the agent signs in with, as near to its source as Keycloak has a setting: the whole platform's word,
+        or this agent's secret, or the authority this agent's certificate is from. Returns how to put it back."""
         if self.sign_in == credentials.SECRET:
             path = self.client_path(agent)
             self.admin.send("POST", f"{path}/client-secret")
             return lambda: self.admin.change(path, secret=self._secret[agent])
+        if self.sign_in in credentials.CERTIFICATES:
+            path = self.client_path(agent)
+            before = self.admin.get(path)["attributes"]
+            self.admin.change(path, attributes={**before, AUTHORITY: "CN=nobody"})
+            return lambda: self.admin.change(path, attributes=before)
         path = f"/{REALM}/identity-provider/instances/{self.sign_in}"
         self.admin.enable(path, False)
         return lambda: self.admin.enable(path, True)

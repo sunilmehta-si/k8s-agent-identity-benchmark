@@ -30,6 +30,7 @@ spec:
                 secretKeyRef: {name: aib, key: admin-password}
           volumeMounts:
             - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
           resources:
             requests: {cpu: 250m, memory: 64Mi}
             limits: {memory: 256Mi}
@@ -39,6 +40,13 @@ spec:
             capabilities: {drop: [ALL]}
       volumes:
         - name: secrets
-          secret:
-            secretName: aib
-            items: [{key: secrets.json, path: secrets.json}]
+          projected:
+            sources:
+              - secret: {name: aib, items: [{key: secrets.json, path: secrets.json}]}
+              # Whose word to take, and no key: only there where agents sign in with certificates.
+              - secret:
+                  name: keycloak-tls
+                  optional: true
+                  items: [{key: tls.crt, path: keycloak.pem}, {key: workloads.pem, path: workloads.pem}]
+        - name: tmp                 # Python presents a certificate from a file only: it is one for a moment, in memory
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}

@@ -38,6 +38,13 @@ another. `tests/test_signin.py` has to show it pass and fail: with a rule of Key
 not have (`also`), or a platform that behaves differently, in `tests/fake_platform.py`. Put it before `gone-workload`, which
 takes the agent away.
 
+## Add a way to sign in
+
+Its name goes into `WAYS` in `credentials.py`, with what a request then carries, and into `sources()` in `workload.py`, which
+is how a pod gets the credential. `keycloak.py` sets the client up for it, and `distrust` has to have a way to take that back.
+`tests/fake_platform.py` issues the credential as the platform does, and `tests/fake_keycloak.py` judges it by the rules in
+Keycloak's source. A table in `docs/facts.md` says what the runs should show, committed before the first of them.
+
 ## Add a system
 
 Implement the `System` protocol in `agent_identity_bench/system.py`. The one rule that matters is the difference
