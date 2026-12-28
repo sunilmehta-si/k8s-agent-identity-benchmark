@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from agent_identity_bench import cli, mcp, results, signin, web
+from agent_identity_bench import cli, keychange, mcp, results, signin, web
 from agent_identity_bench.clock import RealClock
 from agent_identity_bench.keycloak import EXCHANGE_GRANT
 from agent_identity_bench.system import SystemFailure
@@ -123,7 +123,7 @@ class KeycloakCommandTests(unittest.TestCase):
         tls = TlsServer(Handler, authority, self.fake)
         serve(self, tls)
         records, out = self.start_tool("records"), self.tmp / "c.json"
-        pods = FakePlatform("x509-named", self.fake.clock, {}, self.fake.issuer.url)
+        pods = self.fake.platform = FakePlatform("x509-named", self.fake.clock, {}, self.fake.issuer.url)
         command = ("keycloak", "signin", "--url", self.url, "--secrets", self.secrets, "--records", records, "--validation", "introspection", "--lifetime", 3,
                    "--every", 0.2, "--sign-in", "x509-named", "--agents", "http://NAME.invalid", "--component", "keycloak=stand-in", "-o", out)
         life = {**fake_platform.LIFE, "x509-named": {"planner": 3, "researcher": 30, "outsider": 3}}
@@ -134,6 +134,24 @@ class KeycloakCommandTests(unittest.TestCase):
         outcomes = {name: finding["outcome"] for name, finding in results.load(out)["checks"].items()}
         self.assertEqual({name for name in ("other-workload", "seen-credential", "whole-life") if outcomes[name] != "pass"}, set(), text)
         self.assertEqual({e["details"]["client_auth_method"] for e in self.fake.sign_ins}, {"client-x509"})
+
+    def test_a_key_change_is_watched_and_its_answers_kept(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3, "--sign-in", "spiffe")[0], 0)
+        records, out = self.start_tool("records"), self.tmp / "change.json"
+        self.fake.keys_wait = 0                     # the change is over sooner here than Keycloak would look again
+        pods = self.fake.platform = FakePlatform("spiffe", self.fake.clock, {}, self.fake.issuer.url, publishes_after=0)
+        command = ("keycloak", "keychange", "--url", self.url, "--secrets", self.secrets, "--records", records, "--validation", "introspection", "--lifetime", 3,
+                   "--every", 0.2, "--sign-in", "spiffe", "--agents", "http://NAME.invalid", "--component", "keycloak=stand-in", "-o", out)
+        life = {**fake_platform.LIFE, "spiffe": dict.fromkeys(("planner", "researcher", "outsider"), 6)}
+        with mock.patch.object(cli.workload, "Pods", return_value=pods), mock.patch.object(keychange, "AFTERWARDS", 1), mock.patch.object(fake_platform, "LIFE", life):
+            code, text, err = aib(*command)
+            self.assertIn("--authority-above is about certificates", aib(*command, "--authority-above")[2])
+        self.assertEqual((code, err, pods.steps), (0, "", ["prepare", "activate"]), text)
+        result = results.load(out)
+        self.assertEqual((result["kind"], result["sign_in"], result.get("authority")), ("keychange", "spiffe", None))
+        self.assertIn("\nDo the agents go on signing in while the key changes?\n  pass        first-new:", text)
+        code, _, err = aib(*command, "--sign-in", "secret")
+        self.assertEqual((code, "invalid choice: 'secret'" in err), (2, True), err)
 
     def test_every_tool_speaks_mcp_and_one_that_trusts_its_gateway_needs_no_token(self):
         for options, status in (((), 401), (("--validation", "none"), 200)):
