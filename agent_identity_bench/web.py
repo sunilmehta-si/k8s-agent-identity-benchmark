@@ -107,7 +107,7 @@ class Browser:
             data = urllib.parse.urlencode(form).encode()
         elif body is not None:
             data = json.dumps(body).encode()
-            headers["Content-Type"] = "application/json"
+            headers.setdefault("Content-Type", "application/json")
         request = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
             return self._open(request, timeout=self._timeout)
