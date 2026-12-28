@@ -14,7 +14,7 @@ on:
       what:
         description: What to measure
         type: choice
-        options: [everything, checks, downscoped, withdrawals, gateway, mcp, signin]
+        options: [everything, checks, downscoped, withdrawals, gateway, mcp, signin, keychange]
         default: everything
       repeats:
         description: Runs per configuration, each on its own cluster (JSON list)
@@ -294,8 +294,46 @@ jobs:
           path: out/signin/*.json
           if-no-files-found: warn
 
+  keychange:
+    # SPIRE changes the key it signs with, as it does by itself every twelve hours, while an agent goes on signing in. A token's key
+    # is looked up; a certificate's authority is something Keycloak was told, and an authority above SPIRE's stays the same.
+    if: contains(fromJSON('["", "everything", "keychange"]'), inputs.what || '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        agents: [{sign_in: spiffe, above: ""}, {sign_in: x509-named, above: ""}, {sign_in: x509-named, above: above}]
+        repeat: ${{ fromJSON(inputs.repeats || (github.event_name == 'push' && '[1]' || '[1, 2, 3]')) }}
+    env:
+      SIGN_IN: ${{ matrix.agents.sign_in }}
+      ABOVE: ${{ matrix.agents.above }}
+      REPEAT: ${{ matrix.repeat }}
+      LIFETIME: ${{ inputs.lifetime || '60' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kind
+        run: |
+          scripts/install-kind.sh "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Cluster and image
+        run: scripts/cluster-up.sh
+      - name: What the agents notice of a key change
+        run: scripts/keychange.sh "$SIGN_IN" out/keychange "$REPEAT" "$LIFETIME" ${ABOVE:+"$ABOVE"}
+      - name: Diagnostics
+        if: failure()
+        run: scripts/diagnose.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: keychange-${{ matrix.agents.sign_in }}-${{ matrix.agents.above || 'spire' }}-r${{ matrix.repeat }}
+          path: out/keychange/*.json
+          if-no-files-found: warn
+
   report:
-    needs: [checks, downscoped, withdrawals, gateway, mcp, signin]
+    needs: [checks, downscoped, withdrawals, gateway, mcp, signin, keychange]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -318,6 +356,11 @@ jobs:
           pattern: signin-*
           merge-multiple: true
           path: out/signin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: keychange-*
+          merge-multiple: true
+          path: out/keychange
       - name: Side by side
         run: |
           shopt -s nullglob
@@ -347,7 +390,13 @@ jobs:
             python3 -m agent_identity_bench report "${runs[@]}" -o "out/signin/$made.md"
             cat "out/signin/$made.md" >> "$GITHUB_STEP_SUMMARY"
           done
-          ls out/*.md out/downscoped/*.md out/signin/*.md
+          runs=()
+          for agents in spiffe x509-named x509-named-above; do runs+=("out/keychange/keychange-$agents-r"*.json); done
+          if [ "${#runs[@]}" -gt 0 ]; then
+            python3 -m agent_identity_bench report "${runs[@]}" -o out/keychange/keychange.md
+            cat out/keychange/keychange.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          ls out/*.md out/*/*.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: comparison

@@ -12,7 +12,7 @@ from datetime import date, datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, certificate, credentials, gateway, keycloak, mcp_checks, report, results, signin, versions, withdrawal, workload
+from . import __version__, certificate, credentials, gateway, keychange, keycloak, mcp_checks, report, results, signin, versions, withdrawal, workload
 from .chain import ChainError, actors, describe
 from .checks import Check, Context, run_all
 from .clock import RealClock
@@ -162,17 +162,32 @@ def _keycloak_gateway(args: argparse.Namespace) -> int:
     return _finish(result, args.output)
 
 
-def _keycloak_signin(args: argparse.Namespace) -> int:
-    """The agents' pods hand over a client secret as well, so that every way is asked in the same manner."""
+def _agents_and_their_platform(args: argparse.Namespace) -> tuple[keycloak.KeycloakSystem, workload.Pods]:
     admin = _admin(args)
     issuer = f"{args.url.rstrip('/')}/realms/{keycloak.REALM}"
     pods = _pods(args, Cluster(credentials.NAMESPACE, issuer))
     system = keycloak.KeycloakSystem(args.url, {TOOL: args.records.rstrip("/")}, _secrets(args.secrets), admin, mode="delegation",
                                      lifetime=int(args.lifetime), downscoped=admin.is_downscoped(), sign_in=args.sign_in, credential=pods.credential,
                                      tls=_tls(args))
+    return system, pods
+
+
+def _keycloak_signin(args: argparse.Namespace) -> int:
+    """The agents' pods hand over a client secret as well, so that every way is asked in the same manner."""
+    system, pods = _agents_and_their_platform(args)
     ctx = signin.Workloads(system, 1, args.objective, args.every, platform=pods)
     about = _about(args, ctx) | {"sign_in": args.sign_in}
     result = results.build_signin(ctx, signin.run_all(ctx), components=dict(args.component), **about)
+    return _finish(result, args.output)
+
+
+def _keycloak_keychange(args: argparse.Namespace) -> int:
+    if args.authority_above and args.sign_in not in credentials.CERTIFICATES:
+        raise results.ResultError("--authority-above is about certificates, and a token leads up to nothing")
+    system, pods = _agents_and_their_platform(args)
+    ctx = keychange.KeyChange(system, 1, args.objective, args.every, platform=pods, above=args.authority_above)
+    about = _about(args, ctx)
+    result = results.build_keychange(ctx, keychange.run_all(ctx), components=dict(args.component), **about)
     return _finish(result, args.output)
 
 
@@ -289,11 +304,16 @@ def _inspect(args: argparse.Namespace) -> int:
     token = (sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")).strip()
     if "-----BEGIN CERTIFICATE" in token:
         found = certificate.read(token)
+        top = certificate.read(certificate.each(token)[-1]).issuer      # of the last that is sent along: whom the other side has to know
         dates = {name: datetime.fromtimestamp(at, timezone.utc).isoformat() for name, at in (("not_before", found.not_before), ("not_after", found.not_after))}
-        print(json.dumps({"subject": found.subject, "issuer": found.issuer, "uris": list(found.uris), "serial": f"{found.serial:x}", **dates}, indent=2))
+        print(json.dumps({"subject": found.subject, "issuer": found.issuer, "authority": top, "uris": list(found.uris), "serial": f"{found.serial:x}",
+                          "signed_by_key": found.signer_id, **dates}, indent=2))
         print("\nnot verified; whoever looks only at the subject sees nothing of what is under uris")
         if found.uris and not re.search(r"(^|[,+])CN=", found.subject):
             print("the subject has no common name: other workloads of this authority may well have the same one")
+        if re.search(r"(^|[,+])SERIALNUMBER=", top):
+            print("the authority has a serial number in its name, as SPIRE has where there is none above it: with its next key it has another "
+                  "name, and whoever was told this one no longer takes its certificates")
         return 0
     header, claims, _, _ = split(token)
     chain = actors(claims)
@@ -336,17 +356,21 @@ def parser() -> argparse.ArgumentParser:
     through = steps.add_parser("gateway", help="ask a gateway that makes the exchange itself")
     front = steps.add_parser("mcp", help="ask a gateway in front of an MCP server")
     workloads = steps.add_parser("signin", help="ask how the agents sign in, and who else could")
-    for step in (setup, measure, withdraw, through, front, workloads):
+    changing = steps.add_parser("keychange", help="ask what the agents notice when SPIRE changes the key it signs with")
+    for step in (setup, measure, withdraw, through, front, workloads, changing):
         step.add_argument("--url", required=True, help="Keycloak's address, the same for everything that talks to it")
         step.add_argument("--admin", default="admin", help="administrator; the password is read from AIB_ADMIN_PASSWORD")
         step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
     for step in (setup, measure, withdraw, workloads):
         step.add_argument("--sign-in", choices=credentials.WAYS, default=credentials.SECRET, help="what the agents sign in with (default: %(default)s)")
-    for step in (measure, withdraw, workloads):
+    # Without a DNS name every workload is the agent anyway, and Kubernetes' own key is not changed by asking for it.
+    changing.add_argument("--sign-in", choices=(credentials.SPIFFE, credentials.NAMED), required=True, help="what the agents sign in with")
+    changing.add_argument("--authority-above", action="store_true", help="SPIRE's certificates lead up to another authority, which Keycloak was told of")
+    for step in (measure, withdraw, workloads, changing):
         step.add_argument("--agents", metavar="URL", help="address of the agents' pods, with NAME where an agent's name goes")
         step.add_argument("--tls-url", metavar="URL", help="where Keycloak takes certificates, for agents that sign in with one")
         step.add_argument("--tls-authority", type=Path, metavar="FILE", help="the authority Keycloak's own certificate is from, in PEM")
-    for step in (setup, measure, withdraw, through, front, workloads):
+    for step in (setup, measure, withdraw, through, front, workloads, changing):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
     setup.add_argument("--downscope", action="store_true", help="have the realm refuse an exchange for more than the subject token has")
     setup.add_argument("--workload-authority", type=Path, metavar="FILE", help="the authority the agents' certificates are from, in PEM")
@@ -358,7 +382,8 @@ def parser() -> argparse.ArgumentParser:
     front.add_argument("--hands-on", choices=mcp_checks.HANDS_ON, required=True, help="what the gateway was told to give the server behind it")
     front.set_defaults(func=_keycloak_mcp, bearer=True)
     workloads.set_defaults(func=_keycloak_signin, bearer=False)
-    for step in (through, front, workloads):
+    changing.set_defaults(func=_keycloak_keychange, bearer=False)
+    for step in (through, front, workloads, changing):
         step.add_argument("--records", required=True, help="address of the records tool behind it")
         add_timing_options(step)
     for step in (measure, withdraw):
@@ -366,7 +391,7 @@ def parser() -> argparse.ArgumentParser:
         step.add_argument("--records", required=True, help="address of the records tool")
         step.add_argument("--billing", required=True, help="address of the billing tool")
         step.add_argument("--bearer", action="store_true", help="ask for plain bearer tokens, not ones bound to the agent's key")
-    for step in (measure, withdraw, through, front, workloads):
+    for step in (measure, withdraw, through, front, workloads, changing):
         step.add_argument("--validation", choices=(*VALIDATIONS, TRUSTING) if step is front else VALIDATIONS, required=True,
                           help="how the tools were started")
         step.add_argument("--name", default="keycloak")

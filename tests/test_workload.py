@@ -4,13 +4,14 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
 from agent_identity_bench import certificate, web, workload
-from agent_identity_bench.credentials import ELSEWHERE, KEYCLOAK, KUBERNETES, SECRET, SPIFFE
+from agent_identity_bench.credentials import ELSEWHERE, KEYCLOAK, KUBERNETES, NAMED, SECRET, SPIFFE
 from agent_identity_bench.system import SystemFailure
-from tests.certificates import root
+from tests.certificates import authority, authority_name, root
 from tests.test_server import serve
 
 AUDIENCES = {KEYCLOAK: "http://issuer.invalid", ELSEWHERE: "http://elsewhere.invalid"}
@@ -89,6 +90,27 @@ class WorkloadTests(unittest.TestCase):
             self.spire(json.dumps({"svids": [wrong]}))
             with self.assertRaisesRegex(SystemFailure, "not understood"):
                 fetch(KEYCLOAK)
+
+    def test_the_published_keys_are_read_where_whoever_checks_reads_them(self):
+        two = [authority(authority_name(n), its, 0, 9) for n, its in ((1, "root"), (2, "next"))]
+        pods = workload.Pods(NAMED, {}, "k", mock.Mock(**{"bundle.return_value": "".join(two)}))
+        self.assertEqual(pods.published(), {certificate.read(one).key_id for one in two})
+        self.assertEqual(len(pods.published()), 2)
+
+        def spire(document, status=200):
+            class Keys(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(status)
+                    self.end_headers()
+                    self.wfile.write(json.dumps(document).encode())
+
+                def log_message(self, *_args):
+                    pass
+            return workload.Pods(SPIFFE, {}, "k", keys=serve(self, ThreadingHTTPServer(("127.0.0.1", 0), Keys)))
+        self.assertEqual(spire({"keys": [{"kid": "a"}, {"kid": "b"}]}).published(), {"a", "b"})
+        for wrong in (({"keys": []}, 500), ([], 200), ({}, 200)):
+            with self.assertRaisesRegex(SystemFailure, "without keys"):
+                spire(*wrong).published()
 
     def test_only_kubernetes_can_be_asked_about_a_token(self):
         for way, asked in ((SECRET, 0), (SPIFFE, 0), (KUBERNETES, 1)):

@@ -13,6 +13,7 @@ agentgateway v1.8.1 in front of it.
 - Results for Keycloak with its downscoping policy on, and for agentgateway v1.8.1 with its cache on and off.
 - Results for agents that sign in with a client secret, a Kubernetes token or a JWT-SVID, three repeats each.
 - Results for agentgateway v1.8.1 in front of an MCP server, for each of the three things it can hand on.
+- Results for a change of SPIRE's signing key, three repeats for tokens, certificates, and certificates with an authority above.
 - Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
   three modes (`passthrough`, `exchange`, `delegation`).
 - An in-process reference issuer with nineteen faults, which shows that every check can pass and can fail.
@@ -29,10 +30,14 @@ agentgateway v1.8.1 in front of it.
   hand on to the server: nothing, the token it was sent, or an exchanged one. `aib tool` answers MCP beside plain HTTP.
 - `aib keycloak signin`: fourteen questions about how an agent signs in at Keycloak and who else could, with a client secret,
   a Kubernetes service account token, a JWT-SVID from SPIRE, or an X509-SVID with and without a DNS name.
+- `aib keycloak keychange`: nine questions about what the agents notice when SPIRE changes the key it signs with, for tokens,
+  for certificates, and for certificates with an authority above SPIRE.
+- `aib inspect` says which authority a certificate leads up to, and whether that one will have another name with its next key.
 - `aib agent`: an agent as a workload, in a pod with a service account of its own, and `--sign-in` to run the eighteen
   checks and the withdrawals with agents that hold no secret.
 - `aib compare` goes through the kinds of results two directories share, the gateway's answers included.
 - A results format that says whether a run is `reference` or `measured`, holds no tokens, and is never mixed in a table.
 - Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
 - SPIRE's keys over HTTP, by its OIDC discovery provider, and a registration entry for each of the three agents.
+- `docs/spire-with-keycloak.md`: what to set so that agents can sign in with SPIRE's identities, and still can the day after.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.

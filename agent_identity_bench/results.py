@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, credentials, gateway, mcp_checks, signin, withdrawal
+from . import __version__, credentials, gateway, keychange, mcp_checks, signin, withdrawal
 from .checks import CHECKS, OUTCOMES, QUESTIONS, Context, Finding
 from .system import AGENTS, MODES
 
@@ -17,10 +17,13 @@ TOKENS = {"bound": "a token for a tool works only with a proof of the agent's ke
 REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the checks work and is not a result for any product."
 _TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+|-----BEGIN [A-Z ]+-----")
 # What was asked. A file without a kind is from before there were others, and holds the eighteen checks.
-CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND, MCP_KIND, SIGNIN_KIND = "checks", "withdrawals", "gateway", "mcp", "signin"
+CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND, MCP_KIND, SIGNIN_KIND, KEYCHANGE_KIND = "checks", "withdrawals", "gateway", "mcp", "signin", "keychange"
 # The kinds that are a list of checks, and which.
-ASKED = {CHECKS_KIND: CHECKS, GATEWAY_KIND: gateway.CHECKS, MCP_KIND: mcp_checks.CHECKS, SIGNIN_KIND: signin.CHECKS}
+ASKED = {CHECKS_KIND: CHECKS, GATEWAY_KIND: gateway.CHECKS, MCP_KIND: mcp_checks.CHECKS, SIGNIN_KIND: signin.CHECKS, KEYCHANGE_KIND: keychange.CHECKS}
+# Those that are about how the agents sign in, and have headings of their own.
+SIGNING_IN = {SIGNIN_KIND: signin.QUESTIONS, KEYCHANGE_KIND: keychange.QUESTIONS}
 CACHE = ("on", "off")                               # whether the gateway remembers the tokens it exchanged
+AUTHORITY = ("spire", "above")                      # what the agents' certificates lead up to: SPIRE itself, or one over it
 
 
 class ResultError(ValueError):
@@ -28,8 +31,8 @@ class ResultError(ValueError):
 
 
 def questions(kind: str) -> dict[str, str]:
-    """The headings a kind's checks stand under. Signing in comes before everything the five are about, and has its own."""
-    return signin.QUESTIONS if kind == SIGNIN_KIND else QUESTIONS
+    """The headings a kind's checks stand under. Signing in comes before everything the five are about."""
+    return SIGNING_IN.get(kind, QUESTIONS)
 
 
 # How the realm was set up, where that is not as it comes. Left out otherwise, as it was before there was a choice.
@@ -90,6 +93,11 @@ def build_mcp(ctx: mcp_checks.Front, findings: dict[str, Finding], **run) -> dic
 
 def build_signin(ctx: signin.Workloads, findings: dict[str, Finding], **run) -> dict:
     return build_any(ctx, {"kind": SIGNIN_KIND, "checks": as_json(findings)}, **run)
+
+
+def build_keychange(ctx: keychange.KeyChange, findings: dict[str, Finding], **run) -> dict:
+    asked = {"authority": AUTHORITY[ctx.above]} if ctx.way in credentials.CERTIFICATES else {}
+    return build_any(ctx, {"kind": KEYCHANGE_KIND, **asked, "checks": as_json(findings)}, **run)
 
 
 def kind(result: dict) -> str:
@@ -163,7 +171,9 @@ def validate(result: object, source: str = "result") -> dict:
         _need(kind(result) != GATEWAY_KIND or result.get("cache") in CACHE, source, f"cache must be one of {', '.join(CACHE)}")
         _need(kind(result) != MCP_KIND or result.get("hands_on") in mcp_checks.HANDS_ON, source,
               f"hands_on must be one of {', '.join(mcp_checks.HANDS_ON)}")
-        _need(kind(result) != SIGNIN_KIND or "sign_in" in result, source, "sign_in is missing, and is what this kind is about")
+        _need(kind(result) not in SIGNING_IN or "sign_in" in result, source, "sign_in is missing, and is what this kind is about")
+        _need(kind(result) != KEYCHANGE_KIND or result.get("authority") in (AUTHORITY if result["sign_in"] in credentials.CERTIFICATES else (None,)),
+              source, f"authority must be one of {', '.join(AUTHORITY)} for certificates, and is for nothing else")
         _validate_checks(result, source)
     _need(not _TOKEN.search(json.dumps(result)), source, "contains something that looks like a token or a key")
     return result

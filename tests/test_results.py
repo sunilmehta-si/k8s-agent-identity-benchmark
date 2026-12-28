@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import results, withdrawal
+from agent_identity_bench import keychange, results, withdrawal
 from agent_identity_bench.checks import Context, Finding, run_all
 from agent_identity_bench.reference import ReferenceSystem
 from tests.keys import key
@@ -74,6 +74,17 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(self.good["checks"]["revocation-stops-calls"]["seconds"], 0)
         self.assertNotIn("seconds", self.good["checks"]["user-kept"])
         self.assertIsNone(Finding("pass", "x").seconds)
+
+
+class KeyChangeResultTests(unittest.TestCase):
+    def test_it_says_what_the_certificates_lead_up_to_and_a_token_has_nothing_to_say(self):
+        base = {**reference_result(), "kind": "keychange", "checks": {item.id: {"outcome": "pass", "detail": "x"} for item in keychange.CHECKS}}
+        for good in ({"sign_in": "spiffe"}, {"sign_in": "x509-named", "authority": "spire"}, {"sign_in": "x509-named", "authority": "above"}):
+            self.assertEqual(results.kind(results.validate({**base, **good})), "keychange")
+        for bad, why in (({}, "sign_in is missing"), ({"sign_in": "x509-named"}, "authority must be one of"), ({"sign_in": "x509-named", "authority": "me"}, "authority"),
+                         ({"sign_in": "spiffe", "authority": "spire"}, "is for nothing else")):
+            with self.subTest(bad), self.assertRaisesRegex(results.ResultError, why):
+                results.validate({**base, **bad})
 
 
 class WithdrawalResultTests(unittest.TestCase):

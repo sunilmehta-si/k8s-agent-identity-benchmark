@@ -1,9 +1,9 @@
 import re
 import unittest
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
-from agent_identity_bench import __version__, credentials, gateway, mcp_checks, report, results, signin
+from agent_identity_bench import __version__, credentials, gateway, keychange, keycloak, mcp_checks, report, results, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -312,6 +312,104 @@ class McpResultTests(unittest.TestCase):
         self.assertEqual((self.dir / "mcp.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
+class KeyChangeResultTests(unittest.TestCase):
+    """What the README says about a change of SPIRE's key is what the committed runs hold."""
+    ARRANGEMENTS = ((credentials.SPIFFE, None), (credentials.NAMED, "spire"), (credentials.NAMED, "above"))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/keycloak-26.8.4/keychange"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("*.json"))]
+        cls.section = README.split("## When the platform changes its key")[1].split("\n## ")[0]
+
+    def found(self, check, arrangement):
+        return [r["checks"][check] for r in self.runs if (r["sign_in"], r.get("authority")) == arrangement]
+
+    def outcome(self, check, arrangement):
+        seen = {f["outcome"] for f in self.found(check, arrangement)}
+        self.assertEqual(len(seen), 1, f"the repeats of {check} do not agree")
+        return seen.pop()
+
+    def test_the_runs_are_three_for_each_arrangement_on_the_releases_named(self):
+        self.assertEqual(Counter((r["sign_in"], r.get("authority")) for r in self.runs), {arrangement: 3 for arrangement in self.ARRANGEMENTS})
+        self.assertEqual({(r["evidence"], r["components"]["keycloak"], r["components"]["spire"], r["resolution_seconds"]) for r in self.runs},
+                         {("measured", "26.8.4", "1.16.0", 1)})
+        listed = (ROOT / "results/README.md").read_text()
+        for url in {r["run_url"] for r in self.runs}:
+            self.assertIn(url, listed)
+
+    def test_the_table_has_every_check_that_is_not_the_same_everywhere_and_is_the_runs(self):
+        rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)`" + r" \| \**(\w+)\**" * 3 + r" \|$", self.section, re.M)}
+        self.assertEqual(len(rows), len(re.findall(r"^\| `", self.section, re.M)))
+        for item in keychange.CHECKS:
+            cells = tuple(self.outcome(item.id, arrangement) for arrangement in self.ARRANGEMENTS)
+            self.assertEqual(rows.get(item.id, ("pass",) * 3), cells, item.id)
+
+    def test_the_table_written_before_the_runs_was_right(self):
+        table = (ROOT / "docs/facts.md").read_text().split("### When the platform changes its keys")[1].split("\n## ")[0]
+        rows = [[cell.strip() for cell in line.strip("|").split("|")[1:]] for line in table.splitlines() if line.startswith("| ")][1:]
+        said = {"pass": ("yes", "works", "taken", "never", "refused", "enough"), "fail": ("**refused**", "**from then on**", "not enough"),
+                "skipped": ("there is nothing to publish", "not needed"), "unsupported": ("cannot sign in as itself either",)}
+        for item, cells in zip(keychange.CHECKS, rows, strict=True):
+            for arrangement, cell in zip(self.ARRANGEMENTS, cells, strict=True):
+                outcome = self.outcome(item.id, arrangement)
+                self.assertTrue(cell.startswith(said[outcome]), f"{item.id}, {arrangement}: {cell!r} was expected and the runs say {outcome}")
+
+    def test_the_claims_below_the_table(self):
+        section = " ".join(self.section.split())
+        own = (credentials.NAMED, "spire")
+        after = [int(re.search(r"given it (\d+) s after", f["detail"])[1]) for f in self.found("first-new", own)]
+        self.assertTrue(all(60 <= seconds <= 150 for seconds in after), f"a minute or two, it says, and not {after}")
+        self.assertIn("for a minute or two", section)
+        for finding in self.found("never-turned-away", own):
+            self.assertTrue(finding["detail"].endswith("to the last"), finding["detail"])
+        self.assertIn("every 12 hours by default", section)
+        facts = " ".join((ROOT / "docs/facts.md").read_text().split())
+        self.assertIn("is one every 12 hours by default", facts)
+        self.assertIn("about 20 hours after a new server started", section)
+        self.assertIn("With the default life of 24 hours the first is after 12 and the second after 20", facts)
+
+    def test_the_report_is_made_from_the_files_beside_it(self):
+        runs = sorted(self.runs, key=lambda r: self.ARRANGEMENTS.index((r["sign_in"], r.get("authority"))))
+        self.assertEqual((self.dir / "keychange.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
+class GuideTests(unittest.TestCase):
+    """What the guide tells people to set is what the runs had set."""
+    TEXT = (ROOT / "docs/spire-with-keycloak.md").read_text()
+    SCRIPTS = {name: (ROOT / f"scripts/{name}.sh").read_text() for name in ("spire", "keycloak-up")}
+
+    def test_the_settings_of_keycloak_are_the_ones_the_script_makes(self):
+        named = set(re.findall(r"`(KC_\w+)`", self.TEXT))
+        self.assertEqual(len(named), 3)
+        for name, value in (("KC_HTTPS_CLIENT_AUTH", "request"), ("KC_TRUSTSTORE_KUBERNETES_ENABLED", "false")):
+            self.assertRegex(self.TEXT, rf"\| `{name}` \| `{value}`")
+            self.assertIn(f"--from-literal={name}={value}", self.SCRIPTS["keycloak-up"])
+        for name in named:
+            self.assertIn(f"--from-literal={name}=", self.SCRIPTS["keycloak-up"])
+
+    def test_the_attributes_are_the_ones_the_client_is_given(self):
+        config = next(client for client in keycloak.clients(defaultdict(str), credentials.NAMED, "CN=above") if client["clientId"] == "planner")
+        self.assertEqual(set(re.findall(r"^\| `(x509[\w.]+)`", self.TEXT, re.M)), {name for name in config["attributes"] if name.startswith("x509.")})
+        self.assertIn(f"`{config['clientAuthenticatorType']}`", self.TEXT)
+
+    def test_spire_is_configured_as_the_script_does_it(self):
+        squeezed = lambda text: " ".join(text.split())
+        block = re.search(r"```hcl\n(.*?)```", self.TEXT, re.S)[1]
+        self.assertIn(squeezed(block), squeezed(self.SCRIPTS["spire"]))
+        self.assertIn(f"-dns {credentials.dns_name('planner')}\n", self.TEXT)
+        self.assertIn("-parentID spiffe://aib.local/node -selector", self.SCRIPTS["spire"])
+
+    def test_the_comparison_is_what_the_runs_said(self):
+        runs = [results.load(path) for path in (ROOT / "results/keycloak-26.8.4/signin").glob("signin-*.json")]
+        rows = dict(re.findall(r"^\| (.+?) \| (\w+.*? \| \w+.*?) \|$", self.TEXT.split("## Give every agent")[0], re.M))
+        for start, check, said in (("Whoever sees", "seen-credential", {"fail": "yes", "pass": "no"}), ("Whoever copies", "copied-credential", {"fail": "yes", "pass": "no"}),
+                                   ("Keycloak's log", "workload-logged", {"pass": "yes", "fail": "no"})):
+            cells = next(cells for row, cells in rows.items() if row.startswith(start)).split(" | ")
+            for way, cell in zip((credentials.SPIFFE, credentials.NAMED), cells, strict=True):
+                self.assertEqual({said[r["checks"][check]["outcome"]] for r in runs if r["sign_in"] == way}, {cell.partition(",")[0]}, (check, way))
+
+
 class ClaimTests(unittest.TestCase):
     def test_the_questions_and_checks_are_the_ones_that_run(self):
         rows = dict(re.findall(r"^\| ([^|]*\?) \| ([^|]*) \|$", README, re.M))
@@ -339,6 +437,14 @@ class ClaimTests(unittest.TestCase):
 
     def test_the_package_needs_nothing_installed(self):
         self.assertIn("\ndependencies = []\n", (ROOT / "pyproject.toml").read_text())
+
+    def test_the_section_about_a_key_change_names_what_is_asked_and_how_it_is_read(self):
+        section = " ".join(METHODOLOGY.split("## Changing the platform's key")[1].split("\n## ")[0].split())
+        self.assertIn(f"asks {WORDS[len(keychange.CHECKS)]} questions", section)
+        self.assertIn(f"`aib keycloak keychange`: {WORDS[len(keychange.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
+        self.assertIn(f"until {keychange.AFTERWARDS:.0f} seconds after its first credential signed with the new key", section)
+        self.assertLessEqual(set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section)), {item.id for item in keychange.CHECKS})
+        self.assertEqual(sum(item.question == "mend" for item in keychange.CHECKS), 3, "the last three questions, it says")
 
     def test_the_defaults_named_in_the_methodology(self):
         args = parser().parse_args(["run"])

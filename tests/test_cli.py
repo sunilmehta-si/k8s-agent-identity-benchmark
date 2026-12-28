@@ -12,7 +12,7 @@ from agent_identity_bench.certificate import private_key, public_key
 from agent_identity_bench.checks import CHECKS
 from agent_identity_bench.jose import sign_jwt
 from agent_identity_bench.reference import FAULTS, PrivateKey
-from tests.certificates import ROOT, ROOT_NAME, issue, name
+from tests.certificates import ROOT, ROOT_NAME, authority, issue, name
 from tests.keys import key
 from tests.test_report import withdrawals
 
@@ -115,6 +115,15 @@ class CliTests(unittest.TestCase):
         named = issue(name(("O", "SPIRE"), ("CN", "planner.aib.svc")), public_key(key("leaf")), ROOT, key("root"), 1000, 1310, uris=["spiffe://aib.local/x"])
         self.assertNotIn("no common name", aib("inspect", stdin=named)[1])
         self.assertEqual(aib("inspect", stdin="-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n")[0], 2)
+
+    def test_inspect_says_whether_the_authority_will_have_another_name(self):
+        leaf = issue(name(("O", "SPIRE"), ("CN", "planner.aib.svc")), public_key(key("leaf")), ROOT, key("root"), 1000, 1310)
+        said = "with its next key it has another name"
+        code, out, _ = aib("inspect", stdin=leaf)
+        self.assertEqual((code, json.loads(out.partition("\n\n")[0])["authority"], said in out), (0, ROOT_NAME, True))
+        between = authority(ROOT, "root", 1000, 9000, above=(name(("O", "aib"), ("CN", "workloads")), "leaf"))
+        _, out, _ = aib("inspect", stdin=leaf + between)
+        self.assertEqual((json.loads(out.partition("\n\n")[0])["authority"], said in out), ("CN=workloads,O=aib", False))
 
     def test_inspect_shows_the_chain_and_not_the_signature(self):
         token = sign_jwt({"sub": "alice", "act": {"sub": "researcher", "act": {"sub": "planner"}}}, key("issuer"))

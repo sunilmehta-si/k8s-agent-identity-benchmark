@@ -142,7 +142,8 @@ Read on 27 December 2026, at the same releases of Keycloak and SPIRE.
   poor, default", after [issue 3841](https://github.com/spiffe/spire/issues/3841)). Each side is documented and neither is
   wrong. Together, by default, they let any workload in the trust domain sign in as any agent.
 - The subject of SPIRE's authority ends in its serial number unless one is configured, so it is another name each time SPIRE
-  makes a new authority, by default within a day (same file). A client that was told the name exactly has to be told again.
+  makes a new authority, by default within a day (same file). A client that was told the name exactly has to be told again. What
+  that does is [measured below](#when-the-platform-changes-its-keys).
 - Which authorities Keycloak takes certificates from is set for the whole server and
   [shared by all realms](https://www.keycloak.org/server/mutual-tls). Within a realm there is no such thing as the identity
   provider that can be switched off: it is each client that names an authority. On Kubernetes the server
@@ -172,6 +173,55 @@ What the runs should therefore show, written down before the first of them:
 
 What an agent had shown should work again with the other three, a secret and both tokens. The five minutes are this
 benchmark's setting. And none of the eighteen checks should come out differently here either.
+
+### When the platform changes its keys
+
+Read on 28 December 2026, at the same releases. This is about the change that is planned and happens all the time, with the old
+key still good while the new one takes over.
+
+- SPIRE makes itself a new signing key well before the old one ends. The new one is first **prepared**: it is published beside
+  the old one and signs nothing. Later it is **activated**, and from then on everything is signed with it. With the default life
+  of 24 hours the first is after 12 and the second after 20
+  ([manager.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/ca/manager/manager.go)). By the time a key is used, 8 of
+  its own 24 hours are over, and the one after it is made 4 hours later. So it is not a rare event: once it is under way there
+  is one every 12 hours by default, for tokens and for certificates each
+  ([rotator.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/ca/rotator/rotator.go)).
+- An administrator can do both by hand, with `spire-server localauthority jwt` or `x509` and then `prepare` and `activate`
+  ([service.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/api/localauthority/v1/service.go)). It is the same two
+  steps and nothing but the wait between them is left out, which is what makes the change something a run can ask for.
+- Activating replaces nothing that was handed out. An agent on a node goes on giving out what it has until about half its life
+  is over, so with five minutes the first credential from the new key comes within three.
+- With an authority **above** it (`UpstreamAuthority`, here the [disk plugin](https://github.com/spiffe/spire/blob/v1.16.0/doc/plugin_server_upstreamauthority_disk.md))
+  SPIRE signs certificates with one that this authority made for it, and sends it along with each. The trust bundle is then the
+  authority above and stays the same when SPIRE takes a new key. For tokens nothing changes: the plugin has no part in them.
+- When a token names a key Keycloak does not have, it reads the published ones again, at most once in 10 seconds
+  ([`min-time-between-requests`](https://www.keycloak.org/server/all-provider-config)). A key that was published before it was
+  used is found there at the first sign-in that needs it.
+- The authorities Keycloak takes certificates from are read from its files when it starts
+  ([TruststoreBuilder.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/truststore/TruststoreBuilder.java),
+  [FileTruststoreProviderFactory.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/truststore/FileTruststoreProviderFactory.java)).
+  A new one in the same file should mean nothing until the next start.
+- `x509.casubjectdn` is compared with the authority **at the top** of the chain and not with the one that signed the certificate
+  ([CertificateValidator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/x509/CertificateValidator.java)). Where SPIRE is
+  that top, its new name has to be given to each client. Where there is one above it, both the name and the file stay right.
+
+What the runs should therefore show, written down before the first of them. Each prepares a new key, waits until it is published,
+activates it, and has the agent sign in every second meanwhile:
+
+| | A JWT-SVID | An X509-SVID, SPIRE its own authority | An X509-SVID, an authority above SPIRE |
+|---|---|---|---|
+| the new key is published before it signs | yes, in seconds | yes, in seconds | there is nothing to publish |
+| signing in while it is only prepared | works | works | works |
+| the first credential signed with the new key | taken | **refused** | taken |
+| the agent is turned away at some moment | never | **from then on** | never |
+| what the old key signed | works until it expires | works until it expires | works until it expires |
+| another workload as the agent, afterwards | refused | cannot sign in as itself either | refused |
+| giving the client the new authority's name | not needed | not enough | not needed |
+| and Keycloak's file the new authority | not needed | not enough | not needed |
+| and starting Keycloak again | not needed | enough | not needed |
+
+The certificates have a DNS name, for without one it makes no difference whose they are. What becomes of a key that is
+**revoked**, because somebody else has it, is another question and not asked here.
 
 ## agentgateway
 
@@ -335,3 +385,14 @@ And [the runs of 27 December](../results/README.md), with agents that show a cer
   the address the request came to
   ([DPoPUtil.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/util/DPoPUtil.java)),
   so an agent that connects over TLS to one name has to put that one into its proof, whatever the issuer is called.
+
+And [the runs of 28 December](../results/README.md), with SPIRE changing its key while the agent signs in:
+
+- As expected, the whole table. Keycloak found the new key of a token by itself, took certificates under an authority above
+  SPIRE's as before, and where SPIRE is its own authority refused the first certificate signed with the new key and all after it.
+- As expected, neither the new name nor the new file helped until Keycloak was started again. Whether the name alone could have
+  been left out was not tried.
+- Corrected while the first of them was running, from the source and not from the run: how often SPIRE does this. It said once
+  a day here, and it is every 12 hours.
+- Both of what refuses a certificate look the same from outside, `certificate unknown` while the connection is made: one that has
+  expired, and one whose authority Keycloak does not know. An agent cannot tell from it which it was.

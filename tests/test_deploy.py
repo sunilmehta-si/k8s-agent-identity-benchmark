@@ -10,10 +10,11 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
-from agent_identity_bench import certificate, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
+from agent_identity_bench import certificate, cluster, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
@@ -27,7 +28,7 @@ DEPLOY, SCRIPTS = ROOT / "deploy", ROOT / "scripts"
 MANIFESTS = sorted(DEPLOY.glob("*.yaml"))
 PINS = read_pins()
 FILLED = {**PINS, "VALIDATION": "introspection", "GATEWAY_CACHE_ENTRIES": "8192", "JOB": "checks", "ARGS": '["versions"]',
-          "ACCOUNT": "default", "AUTOMOUNT": "false", "AGENT": "planner", "TOKEN_SECONDS": "600"}
+          "ACCOUNT": "default", "AUTOMOUNT": "false", "AGENT": "planner", "TOKEN_SECONDS": "600", "SPIRE_AUTHORITY": "spire", "SPIRE_ABOVE": ""}
 IMAGES = {PINS[f"{name}_IMAGE"] for name in ("KEYCLOAK", "AGENTGATEWAY", "SPIRE_SERVER", "SPIRE_AGENT", "SPIRE_KEYS")} | {"aib:dev"}
 
 
@@ -109,10 +110,15 @@ class ManifestTests(unittest.TestCase):
         env = {v["name"]: v.get("value") for v in container["env"]}
         self.assertEqual(env["KC_HOSTNAME"], "http://keycloak.aib.svc:8080")     # the issuer in every token
 
+    def test_the_realm_is_there_when_keycloak_is_started_again_and_gone_with_the_pod(self):
+        pod = one("keycloak.yaml", "Deployment", "keycloak")["spec"]["template"]["spec"]
+        self.assertIn({"name": "data", "mountPath": "/opt/keycloak/data"}, pod["containers"][0]["volumeMounts"])
+        self.assertIn({"name": "data", "emptyDir": {}}, pod["volumes"])
+
     def test_tls_is_there_only_for_a_realm_that_needs_it_and_its_key_only_for_keycloak(self):
         pod = one("keycloak.yaml", "Deployment", "keycloak")["spec"]["template"]["spec"]
         self.assertEqual(pod["containers"][0]["envFrom"], [{"configMapRef": {"name": "keycloak-tls", "optional": True}}])
-        self.assertEqual(pod["volumes"], [{"name": "tls", "secret": {"secretName": "keycloak-tls", "optional": True}}])
+        self.assertIn({"name": "tls", "secret": {"secretName": "keycloak-tls", "optional": True}}, pod["volumes"])
         ports = {port["name"]: port["port"] for port in one("keycloak.yaml", "Service", "keycloak")["spec"]["ports"]}
         self.assertEqual(ports, {"http": 8080, "https": 8443})
         others = [json.dumps(pod) for where, pod in pods() if where != "keycloak.yaml/keycloak" and "keycloak-tls" in json.dumps(pod)]
@@ -220,6 +226,17 @@ class AgentTests(unittest.TestCase):
                          [(["pods"], None, ["list"]), (["deployments"], [signin.AGENT], ["delete"]), (["tokenreviews"], None, ["create"])])
 
 
+class KeyChangeTests(unittest.TestCase):
+    def test_the_checks_ask_for_a_step_and_may_take_none(self):
+        rules = {d["metadata"]["name"]: (d["metadata"]["namespace"], d["rules"]) for d in documents(DEPLOY / "key-change.yaml") if d["kind"] == "Role"}
+        allowed = lambda name, verbs: [{"apiGroups": [""], "resources": ["configmaps"], "resourceNames": [name], "verbs": verbs}]
+        self.assertEqual(rules, {"key-change": (credentials.NAMESPACE, allowed(cluster.STEPS, ["get", "patch"])),
+                                 "checks-read-bundle": (cluster.BUNDLE[0], allowed(cluster.BUNDLE[1], ["get"]))})
+        bound = [d for d in documents(DEPLOY / "key-change.yaml") if d["kind"] == "RoleBinding"]
+        self.assertEqual([d["subjects"] for d in bound], [[{"kind": "ServiceAccount", "name": "checks", "namespace": "aib"}]] * 2)
+        one("key-change.yaml", "ConfigMap", cluster.STEPS)
+
+
 class SpireTests(unittest.TestCase):
     def test_server_agent_and_registration_agree(self):
         server = one("spire-server.yaml", "ConfigMap", "spire-server")["data"]["server.conf"]
@@ -305,6 +322,7 @@ esac""")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(any("logs pod/keycloak-x" in call for call in calls))
         self.assertTrue(any("entry show" in call for call in calls))
+        self.assertTrue(any("get configmap key-change" in call for call in calls), "where a key change broke off")
         self.assertFalse([call for call in calls if "secret" in call], "a log of a public repository is no place for one")
 
     def test_the_secrets_go_into_the_cluster_and_are_gone_from_here(self):
@@ -450,6 +468,41 @@ esac""")
         _, calls = self.run_script("spire.sh", "x509-named", KNOWN="")
         self.assertEqual({call.rpartition(" -dns ")[2] for call in calls if " -dns " in call}, {credentials.dns_name(agent) for agent in keycloak.WORKLOADS})
 
+    def test_an_authority_above_spire_is_made_once_and_only_when_asked_for(self):
+        self.command("kubectl", """case "$*" in
+  "config current-context") echo kind-aib ;;
+  "apply -f -") cat >> "$APPLIED" ;;
+  *"get deployment spire-server"*) echo "$THERE" ;;
+  *"create secret tls spire-above"*) all="$*"; cp "$(sed 's/.*--cert=//; s/ .*//' <<< "$all")" "$(sed 's/.*--key=//; s/ .*//' <<< "$all")" "$KEPT" ;;
+  *"get configmap spire-bundle"*) echo certificate ;;
+esac""")
+        kept, applied = self.tmp / "kept", self.tmp / "applied"
+        kept.mkdir()
+
+        def spire(*args, there=""):
+            applied.write_text("")
+            done, calls = self.run_script("spire.sh", *args, THERE=there, KEPT=str(kept), APPLIED=str(applied))
+            return done, sum("create secret tls spire-above" in call for call in calls)
+        done, made = spire("x509-named")
+        self.assertEqual((done.returncode, made, "UpstreamAuthority" in applied.read_text()), (0, 0, False), done.stderr)
+        done, made = spire("x509-named", "above")
+        self.assertEqual((done.returncode, made), (0, 1), done.stderr)
+        found = [d for d in yaml.safe_load_all(applied.read_text()) if d and d["metadata"]["name"] == "spire-server"]
+        conf = next(d for d in found if d["kind"] == "ConfigMap")["data"]["server.conf"]
+        self.assertRegex(conf, r'(?s)plugins \{.*UpstreamAuthority "disk" \{\s+plugin_data \{\s+cert_file_path = "/run/spire/above/tls.crt"\n.*\}\n\s+\}\s+\}\nhealth_checks')
+        template = next(d for d in found if d["kind"] == "Deployment")["spec"]["template"]
+        self.assertEqual(template["metadata"]["annotations"], {"aib/authority": "above"})
+        self.assertEqual(certificate.read((kept / "tls.crt").read_text()).subject, "CN=workloads,O=aib")
+        listed = subprocess.run(["openssl", "x509", "-in", kept / "tls.crt", "-noout", "-text"], capture_output=True, text=True, check=True).stdout
+        self.assertIn("CA:TRUE", listed)
+        self.assertEqual(spire("x509-named", "above", there="above")[1], 0, "the one that is there is kept")
+        for args, there, said in ((("x509-named",), "above", "SPIRE of the other kind (above)"), (("x509-named", "above"), "spire", "SPIRE of the other kind (spire)"),
+                                  (("x509-named", "beside"), "", "not beside")):
+            done, made = spire(*args, there=there)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn(said, done.stderr)
+            self.assertEqual((made, applied.read_text()), (0, ""))
+
     def test_every_placeholder_is_one_render_fills_in(self):
         listed = set(re.findall(r"\$\{(\w+)\}", re.search(r"envsubst '(.*)'", (SCRIPTS / "lib.sh").read_text())[1]))
         used = {name for path in MANIFESTS for name in re.findall(r"\$\{(\w+)\}", path.read_text())}
@@ -538,6 +591,69 @@ esac'''
         job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
         self.assertEqual((job["serviceAccountName"], job["automountServiceAccountToken"]), ("default", False))
 
+    STEPS = r'''
+case "$*" in
+  *"get configmap key-change"*) head -1 "$ASKED"; exit ;;
+  *"patch configmap key-change"*) [ ! -e "$ASKED.busy" ] || { rm "$ASKED.busy"; exit 1; }; all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed -i.bak 1d "$ASKED"; exit ;;
+  *"get job checks "*) [ -s "$ASKED" ] || echo Complete; exit ;;
+  *"get configmap spire-bundle"*) printf 'old\nnew\n'; exit ;;
+  *"patch secret keycloak-tls"*) all="$*"; echo "${all#*-p }" > "$ASKED.file"; exit ;;
+  *"localauthority"*" prepare"*) echo '{"prepared_authority":{"authority_id":"key-2","expires_at":"1"}}'; exit ;;
+  *"localauthority"*" activate -authorityID key-2 "*) echo '{"activated_authority":{"authority_id":"key-2","expires_at":"1"}}'; exit ;;
+  *"localauthority"*) exit 1 ;;
+  *"exec deployment/keycloak -- bash -c kill 1") echo 1 > "$ASKED.restarts"; exit 137 ;;
+  *"exec deployment/keycloak "*) printf 'old\nnew\n'; exit ;;
+  *"api fetch x509"*) all="$*"; agent="${all#*deployment/}"; cat "${SVID%svid}x509-${agent%% *}"; exit ;;
+  *"restartCount"*) cat "$ASKED.restarts" 2>/dev/null || echo 0; exit ;;
+  *"containerStatuses[0].ready"*) echo true; exit ;;
+esac'''
+
+    def changed(self, *script, steps=("prepare", "activate", "trust", "restart"), busy=False):
+        for name in keycloak.WORKLOADS:
+            self.svid(name, f"spiffe://aib.local/ns/aib/sa/{name}", credentials.dns_name(name))
+        asked = self.tmp / "asked"
+        asked.write_text("".join(f"{step}\n" for step in steps))
+        for left in self.tmp.glob("asked.*"):
+            left.unlink()
+        if busy:
+            (self.tmp / "asked.busy").touch()
+        with mock.patch.object(type(self), "KUBECTL", self.STEPS + self.KUBECTL), mock.patch.dict(os.environ, {"ASKED": str(asked)}):
+            done, calls = self.measured("", "{}", script=("keychange.sh", script[0], self.tmp / "out", 2, 60, *script[1:]))
+        answers = [json.loads(line)["data"] for line in (self.tmp / "asked.answers").read_text().splitlines()] if (self.tmp / "asked.answers").exists() else []
+        return done, calls, answers
+
+    def test_a_key_change_takes_each_step_the_checks_ask_for(self):
+        done, calls, answers = self.changed("x509-named")
+        self.assertEqual([(a["answered"], a.get("said"), "failed" in a) for a in answers],
+                         [("prepare", "key-2", False), ("activate", "key-2", False), ("trust", "", False), ("restart", "", False)], done.stderr)
+        self.assertLess(abs(float(answers[0]["at"]) - time.time()), 60)
+        self.assertEqual({call.split("localauthority ")[1].split()[0] for call in calls if "localauthority" in call}, {"x509"})
+        file = json.loads((self.tmp / "asked.file").read_text())["data"]
+        self.assertEqual({name: base64.b64decode(value).decode() for name, value in file.items()}, {"workloads.pem": "old\nnew"})
+        args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+        self.assertEqual((args.step, args.sign_in, args.authority_above, args.tls_authority.name), ("keychange", "x509-named", False, "keycloak.pem"))
+
+    def test_a_key_change_with_tokens_or_with_an_authority_above_says_so(self):
+        for script, kind, above in ((("spiffe",), "jwt", False), (("x509-named", "above"), "x509", True)):
+            done, calls, answers = self.changed(*script, steps=("prepare", "activate"))
+            self.assertEqual([a.get("said") for a in answers], ["key-2"] * 2, done.stderr)
+            self.assertEqual({call.split("localauthority ")[1].split()[0] for call in calls if "localauthority" in call}, {kind})
+            args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+            self.assertEqual((args.sign_in, args.authority_above), (script[0], above))
+            self.assertEqual(any("create secret tls spire-above" in call for call in calls), above)
+        for wrong in (("spiffe", "above"), ("x509",), ("kubernetes",)):
+            self.assertEqual(self.measured("", "{}", script=("keychange.sh", wrong[0], self.tmp / "out", 1, 60, *wrong[1:]))[0].returncode, 2)
+
+    def test_a_step_is_taken_once_though_the_answer_does_not_get_through_at_first(self):
+        done, calls, answers = self.changed("spiffe", steps=("prepare", "activate"), busy=True)
+        self.assertEqual([a["answered"] for a in answers], ["prepare", "activate"], done.stderr)
+        self.assertEqual(sum("localauthority jwt prepare" in call for call in calls), 1)
+        self.assertEqual(sum("patch configmap key-change" in call for call in calls), 3)
+
+    def test_a_step_that_cannot_be_taken_is_answered_too(self):
+        _, _, answers = self.changed("spiffe", steps=("activate", "typo"))
+        self.assertEqual([(a["answered"], "could not take it" in a.get("failed", "")) for a in answers], [("activate", True), ("typo", True)])
+
     def test_the_checks_can_run_with_agents_that_sign_in_another_way(self):
         example = (ROOT / "examples/reference/delegation-1.json").read_text()
         done, _ = self.measured("Complete", example, script=("run.sh", "delegation", 1, "introspection", self.tmp / "out", 2, 60, "kubernetes"))
@@ -583,6 +699,7 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(self.commands("gateway", "CACHE=off"), ["scripts/gateway.sh off introspection runs"])
         self.assertEqual(self.commands("mcp", "HANDS_ON=nothing"), ["scripts/mcp.sh nothing runs"])
         self.assertEqual(self.commands("signin", "SIGN_IN=spiffe"), ["scripts/signin.sh spiffe runs"])
+        self.assertEqual(self.commands("keychange", "SIGN_IN=x509-named", "ABOVE=above"), ["scripts/keychange.sh x509-named runs 1 60 above"])
 
 
 class IgnoreTests(unittest.TestCase):

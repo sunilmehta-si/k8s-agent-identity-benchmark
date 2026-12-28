@@ -48,13 +48,24 @@ def issue(subject, public, issuer, signer, begin, end, *, uris=(), dns_names=(),
                             _value(0x30, moment(begin), moment(end)), subject, public, _value(0xA3, _value(0x30, *extensions)))), signer)
 
 
-ROOT = name(("C", "US"), ("O", "SPIFFE"), ("SERIALNUMBER", "77"))
+
+def authority_name(number):
+    """What SPIRE calls an authority it makes: the same each time but for its number."""
+    return name(("C", "US"), ("O", "SPIFFE"), ("SERIALNUMBER", str(number)))
+
+
+ROOT = authority_name(77)
 ROOT_NAME = "SERIALNUMBER=77,O=SPIFFE,C=US"
 
 
+def authority(subject, its, begin, end, above=None):
+    """The authority called `subject`, whose key is `its`. By itself, or by the one `above` it, given as a name and a key."""
+    issuer, signer = above or (subject, its)
+    return issue(subject, public_key(key(its)), issuer, key(signer), begin, end, authority=True)
+
+
 def root(begin, end):
-    """The authority itself. Its name has its own number in it, as SPIRE's has."""
-    return issue(ROOT, public_key(key("root")), ROOT, key("root"), begin, end, authority=True)
+    return authority(ROOT, "root", begin, end)
 
 
 class TlsServer(ThreadingHTTPServer):
@@ -76,6 +87,7 @@ class TlsServer(ThreadingHTTPServer):
             self._tls.load_cert_chain(file.name)
         self._tls.verify_mode = ssl.CERT_OPTIONAL
         self._tls.load_verify_locations(authority)
+        self.trust = lambda pem: self._tls.load_verify_locations(cadata=pem)
         if behind:
             self._tls.verify_flags |= NO_CHECK_TIME
 

@@ -43,6 +43,12 @@ class CredentialTests(unittest.TestCase):
         self.assertEqual({**said, "jti": int(said["jti"], 16)}, {"iat": 1000, "exp": 1310, "sub": "spiffe://aib.local/ns/aib/sa/planner", "jti": read(made).serial})
         self.assertEqual(read(made).subject, credentials.distinguished_name(NAMED, "planner"))
 
+    def test_a_token_and_a_certificate_say_which_key_signed_them_and_a_secret_does_not(self):
+        made = issue(name(("O", "SPIRE")), public_key(key("leaf")), ROOT, key("root"), 1000, 1310)
+        self.assertEqual(credentials.signer(made + private_key(key("leaf"))), read(made).signer_id)
+        self.assertEqual(credentials.signer(sign_jwt({}, key("platform"), {"kid": "one"})), "one")
+        self.assertEqual((credentials.signer("s3cret"), credentials.signer(sign_jwt({}, key("platform"), {}))), ("", ""))
+
     def test_without_a_dns_name_every_workload_has_the_same_subject(self):
         subjects = lambda way: {credentials.distinguished_name(way, agent) for agent in ("planner", "researcher", "outsider")}
         self.assertEqual((len(subjects(X509)), len(subjects(NAMED))), (1, 3))

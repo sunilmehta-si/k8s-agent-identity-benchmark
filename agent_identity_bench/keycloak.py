@@ -418,13 +418,17 @@ class KeycloakSystem:
             self.admin.send("POST", f"{path}/client-secret")
             return lambda: self.admin.change(path, secret=self._secret[agent])
         if self.sign_in in credentials.CERTIFICATES:
-            path = self.client_path(agent)
-            before = self.admin.get(path)["attributes"]
-            self.admin.change(path, attributes={**before, AUTHORITY: "CN=nobody"})
-            return lambda: self.admin.change(path, attributes=before)
+            return self.name_authority(agent, "CN=nobody")
         path = f"/{REALM}/identity-provider/instances/{self.sign_in}"
         self.admin.enable(path, False)
         return lambda: self.admin.enable(path, True)
+
+    def name_authority(self, agent: str, name: str) -> Callable[[], None]:
+        """Tell this agent's client whose certificates to take from now on. Returns how to put it back."""
+        path = self.client_path(agent)
+        before = self.admin.get(path)["attributes"]
+        self.admin.change(path, attributes={**before, AUTHORITY: name})
+        return lambda: self.admin.change(path, attributes=before)
 
     def withdraw(self, way: str, journey: Walk) -> Withdrawn:
         return keycloak_withdrawal.withdraw(self, way, journey)

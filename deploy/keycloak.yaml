@@ -49,6 +49,7 @@ spec:
             - configMapRef: {name: keycloak-tls, optional: true}
           volumeMounts:
             - {name: tls, mountPath: /run/keycloak-tls, readOnly: true}
+            - {name: data, mountPath: /opt/keycloak/data}     # the realm outlives Keycloak being started again, not the pod
           ports:
             - {name: http, containerPort: 8080}
             - {name: https, containerPort: 8443}
@@ -68,6 +69,8 @@ spec:
       volumes:
         - name: tls
           secret: {secretName: keycloak-tls, optional: true}
+        - name: data
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

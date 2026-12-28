@@ -1,0 +1,36 @@
+# How the checks have the platform's key changed without being allowed to: they write the step they want into this ConfigMap,
+# and scripts/keychange.sh, which runs outside, takes it and writes down when. The first two steps are SPIRE's, the others are
+# done to Keycloak. The checks may read what SPIRE published as well, and nothing else of its namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: key-change, namespace: aib}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: key-change, namespace: aib}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [key-change]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: key-change, namespace: aib}
+subjects: [{kind: ServiceAccount, name: checks, namespace: aib}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: key-change}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: checks-read-bundle, namespace: spire}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [spire-bundle]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: checks-read-bundle, namespace: spire}
+subjects: [{kind: ServiceAccount, name: checks, namespace: aib}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: checks-read-bundle}

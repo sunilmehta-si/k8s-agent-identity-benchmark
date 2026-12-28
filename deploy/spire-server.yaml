@@ -78,6 +78,7 @@ data:
       Notifier "k8sbundle" {
         plugin_data {}
       }
+${SPIRE_ABOVE}
     }
     health_checks {
       listener_enabled = true
@@ -101,6 +102,7 @@ spec:
   template:
     metadata:
       labels: {app: spire-server}
+      annotations: {aib/authority: "${SPIRE_AUTHORITY}"}
     spec:
       serviceAccountName: spire-server
       securityContext:
@@ -121,6 +123,7 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /run/spire/config, readOnly: true}
             - {name: data, mountPath: /run/spire/data}
+            - {name: above, mountPath: /run/spire/above, readOnly: true}
           resources:
             requests: {cpu: 100m, memory: 128Mi}
             limits: {memory: 512Mi}
@@ -132,6 +135,8 @@ spec:
           configMap: {name: spire-server}
         - name: data
           emptyDir: {}
+        - name: above                 # an authority over SPIRE's, only where scripts/spire.sh was told to make one
+          secret: {secretName: spire-above, optional: true}
 ---
 apiVersion: v1
 kind: Service

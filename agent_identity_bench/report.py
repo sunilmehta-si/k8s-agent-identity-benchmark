@@ -4,7 +4,7 @@ from __future__ import annotations
 from statistics import median
 
 from .checks import Check
-from .results import ASKED, REFERENCE_NOTE, SIGNIN_KIND, WITHDRAWALS_KIND, ResultError, kind, questions
+from .results import ASKED, REFERENCE_NOTE, SIGNING_IN, WITHDRAWALS_KIND, ResultError, kind, questions
 from .withdrawal import PROBES, WAYS
 
 # Runs that share all of these are repeats of one configuration, and get one column.
@@ -23,7 +23,7 @@ def _group(results: list[dict]) -> dict[tuple, list[dict]]:
             raise ResultError(f"these runs are not comparable: {key} is {' and '.join(sorted(map(str, values)))}")
     groups: dict[tuple, list[dict]] = {}
     for result in results:
-        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("sign_in"), result.get("cache"), result.get("hands_on"),
+        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("sign_in"), result.get("cache"), result.get("hands_on"), result.get("authority"),
                                                                     tuple(result.get("faults", []))), []).append(result)
     for group in groups.values():
         if len({tuple(r["components"].items()) for r in group}) > 1:
@@ -70,7 +70,7 @@ def comparison(before: list[dict], after: list[dict]) -> str:
     The realm and the way the agents sign in are left out of what makes a configuration here: what those change is a thing to
     compare.
     """
-    old, new = ({tuple(r.get(key) for key in (*_CONFIGURATION, "cache", "hands_on", *(["sign_in"] if kind(r) == SIGNIN_KIND else []))): group for group in _group(side).values() for r in group[:1]}
+    old, new = ({tuple(r.get(key) for key in (*_CONFIGURATION, "cache", "hands_on", *(["sign_in", "authority"] if kind(r) in SIGNING_IN else []))): group for group in _group(side).values() for r in group[:1]}
                 for side in (before, after))
     if len(kinds := {kind(r) for r in before + after}) > 1 or not kinds <= set(ASKED):
         raise ResultError(f"only runs of the same checks can be compared, not {' and '.join(sorted(kinds))}")
@@ -91,15 +91,20 @@ def comparison(before: list[dict], after: list[dict]) -> str:
 
 _SIGNS_IN = {"secret": "a client secret", "kubernetes": "a Kubernetes token", "spiffe": "a JWT-SVID", "x509": "an X509-SVID",
              "x509-named": "an X509-SVID that has a DNS name"}
+_AUTHORITY = {"spire": "SPIRE its own authority", "above": "an authority above SPIRE"}
 _HANDS_ON = {"nothing": "hands on nothing", "same": "hands on the same token", "exchanged": "hands on an exchanged token"}
 
 
 def _where(result: dict) -> str:
     """A configuration in a comparison: what differs between the rows of one, and not what they all share."""
-    if kind(result) == SIGNIN_KIND:
-        return f"signs in with {_SIGNS_IN[result['sign_in']]}"
+    if kind(result) in SIGNING_IN:
+        return ", ".join(_signing_in(result))
     setting = f"cache {result['cache']}" if "cache" in result else _HANDS_ON[result["hands_on"]] if "hands_on" in result else result["validation"]
     return f"{result['mode']}, {result['hops']} agent{'s' if result['hops'] > 1 else ''}, {setting}"
+
+
+def _signing_in(result: dict) -> list[str]:
+    return [f"signs in with {_SIGNS_IN[result['sign_in']]}", *([_AUTHORITY[result["authority"]]] if "authority" in result else [])]
 
 
 def _title(result: dict) -> list[str]:
@@ -115,7 +120,7 @@ def _title(result: dict) -> list[str]:
     if "realm" in result:
         parts.append(f"{result['realm']} realm")
     if "sign_in" in result:
-        parts.append(f"signs in with {_SIGNS_IN[result['sign_in']]}")
+        parts += _signing_in(result)
     return parts + ([f"fault: {', '.join(result['faults'])}"] if result.get("faults") else [])
 
 

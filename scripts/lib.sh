@@ -27,7 +27,7 @@ require_context() {
 # render FILE: the manifest with its placeholders filled in. Only these names, so a $ in a configuration stays one.
 render() {
   # shellcheck disable=SC2016
-  envsubst '${KEYCLOAK_IMAGE} ${AGENTGATEWAY_IMAGE} ${SPIRE_SERVER_IMAGE} ${SPIRE_AGENT_IMAGE} ${SPIRE_KEYS_IMAGE} ${VALIDATION} ${GATEWAY_CACHE_ENTRIES} ${AGENT} ${TOKEN_SECONDS} ${JOB} ${ARGS} ${ACCOUNT} ${AUTOMOUNT}' \
+  envsubst '${KEYCLOAK_IMAGE} ${AGENTGATEWAY_IMAGE} ${SPIRE_SERVER_IMAGE} ${SPIRE_AGENT_IMAGE} ${SPIRE_KEYS_IMAGE} ${SPIRE_ABOVE} ${SPIRE_AUTHORITY} ${VALIDATION} ${GATEWAY_CACHE_ENTRIES} ${AGENT} ${TOKEN_SECONDS} ${JOB} ${ARGS} ${ACCOUNT} ${AUTOMOUNT}' \
     < "$ROOT/deploy/$1"
 }
 

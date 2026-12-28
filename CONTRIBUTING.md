@@ -38,6 +38,13 @@ another. `tests/test_signin.py` has to show it pass and fail: with a rule of Key
 not have (`also`), or a platform that behaves differently, in `tests/fake_platform.py`. Put it before `gone-workload`, which
 takes the agent away.
 
+## Add a question about a key change
+
+It goes in `keychange.py` and asks about the passage, `ctx.passage()`, which is gone through once: a question that needs another
+kind of change needs a passage of its own. A new step is a word in `STEPS`, done in `take()` in `scripts/keychange.sh`, because
+the checks have no right to do it, and by the stand-ins in `tests/fake_platform.py`. `tests/test_keychange.py` has to show the
+answer coming out either way.
+
 ## Add a way to sign in
 
 Its name goes into `WAYS` in `credentials.py`, with what a request then carries, and into `sources()` in `workload.py`, which
