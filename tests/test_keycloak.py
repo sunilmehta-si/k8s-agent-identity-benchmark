@@ -117,6 +117,18 @@ class SignInTests(unittest.TestCase):
                 self.assertEqual({name: f.outcome for name, f in bench.findings(1).items()}, with_secret)
                 self.assertEqual({e["details"]["client_auth_method"] for e in bench.fake.sign_ins}, {method})
 
+    def test_a_client_can_be_told_another_authority_and_back(self):
+        bench = Bench(self, sign_in=NAMED)
+        credential, attributes = bench.platform.credential("planner"), lambda: bench.fake.clients["planner"]["attributes"]
+        before = dict(attributes())
+        undo = bench.system.name_authority("planner", "O=other")
+        self.assertEqual(attributes(), {**before, "x509.casubjectdn": "O=other"})
+        with self.assertRaises(Refused):
+            bench.system.sign_in_as("planner", credential)
+        undo()
+        self.assertEqual(attributes(), before)
+        bench.system.sign_in_as("planner", credential)
+
     def test_a_client_with_a_certificate_names_its_subject_and_its_authority(self):
         for way in CERTIFICATES:
             made = {c["clientId"]: c for c in clients(new_secrets(), way, ROOT_NAME)}
