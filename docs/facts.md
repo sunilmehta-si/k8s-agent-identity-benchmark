@@ -188,6 +188,19 @@ key still good while the new one takes over.
   steps and nothing but the wait between them is left out, which is what makes the change something a run can ask for.
 - Activating replaces nothing that was handed out. An agent on a node goes on giving out what it has until about half its life
   is over, so with five minutes the first credential from the new key comes within three.
+- With an authority **above** it (`UpstreamAuthority`, here the [disk plugin](https://github.com/spiffe/spire/blob/v1.16.0/doc/plugin_server_upstreamauthority_disk.md))
+  SPIRE signs certificates with one that this authority made for it, and sends it along with each. The trust bundle is then the
+  authority above and stays the same when SPIRE takes a new key. For tokens nothing changes: the plugin has no part in them.
+- When a token names a key Keycloak does not have, it reads the published ones again, at most once in 10 seconds
+  ([`min-time-between-requests`](https://www.keycloak.org/server/all-provider-config)). A key that was published before it was
+  used is found there at the first sign-in that needs it.
+- The authorities Keycloak takes certificates from are read from its files when it starts
+  ([TruststoreBuilder.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/truststore/TruststoreBuilder.java),
+  [FileTruststoreProviderFactory.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/truststore/FileTruststoreProviderFactory.java)).
+  A new one in the same file should mean nothing until the next start.
+- `x509.casubjectdn` is compared with the authority **at the top** of the chain and not with the one that signed the certificate
+  ([CertificateValidator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/x509/CertificateValidator.java)). Where SPIRE is
+  that top, its new name has to be given to each client. Where there is one above it, both the name and the file stay right.
 
 ## agentgateway
 
