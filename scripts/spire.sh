@@ -1,10 +1,51 @@
 #!/usr/bin/env bash
 # SPIRE: a server, an agent on every node, its keys over HTTP for Keycloak, and an entry for each of the benchmark's agents.
 # From then on a pod that was given no credential can get a token, or a certificate, saying which workload it is.
-# Usage: scripts/spire.sh [x509-named], which gives each agent's certificate a DNS name as well
+# Usage: scripts/spire.sh [x509-named] [above]
+#   x509-named gives each agent's certificate a DNS name as well
+#   above      puts an authority over SPIRE's own: its certificates then lead up to that one, whatever key SPIRE signs with
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 require_context
+
+export SPIRE_AUTHORITY="${2:-spire}" SPIRE_ABOVE=""
+case "$SPIRE_AUTHORITY" in spire | above) ;; *) echo "SPIRE is its own authority, or has one above it, not $2" >&2; exit 2 ;; esac
+# Everything on the nodes trusts the authority SPIRE started with, and there is no going from one kind to the other.
+there="$(kubectl -n spire get deployment spire-server --ignore-not-found -o jsonpath='{.spec.template.metadata.annotations.aib/authority}')"
+if [ -n "$there" ] && [ "$there" != "$SPIRE_AUTHORITY" ]; then
+  echo "this cluster has a SPIRE of the other kind ($there): start with a new one, kind delete cluster --name aib" >&2
+  exit 1
+fi
+if [ "$SPIRE_AUTHORITY" = above ]; then
+  SPIRE_ABOVE='      UpstreamAuthority "disk" {
+        plugin_data {
+          cert_file_path = "/run/spire/above/tls.crt"
+          key_file_path = "/run/spire/above/tls.key"
+        }
+      }'
+  if [ -z "$there" ]; then
+    # Its key is in this cluster, where SPIRE has to have it, and nowhere else.
+    private="$(mktemp -d)"
+    trap 'rm -rf "$private"' EXIT
+    cat > "$private/request" <<'CNF'
+[req]
+prompt = no
+distinguished_name = name
+x509_extensions = authority
+[name]
+O = aib
+CN = workloads
+[authority]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+CNF
+    openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out "$private/tls.key"
+    openssl req -x509 -new -key "$private/tls.key" -config "$private/request" -days 7 -out "$private/tls.crt"
+    kubectl create namespace spire --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    kubectl -n spire create secret tls spire-above --cert="$private/tls.crt" --key="$private/tls.key" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  fi
+fi
 
 render spire-server.yaml | kubectl apply -f - >/dev/null
 kubectl -n spire rollout status deployment/spire-server --timeout=180s >/dev/null

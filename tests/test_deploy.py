@@ -27,7 +27,7 @@ DEPLOY, SCRIPTS = ROOT / "deploy", ROOT / "scripts"
 MANIFESTS = sorted(DEPLOY.glob("*.yaml"))
 PINS = read_pins()
 FILLED = {**PINS, "VALIDATION": "introspection", "GATEWAY_CACHE_ENTRIES": "8192", "JOB": "checks", "ARGS": '["versions"]',
-          "ACCOUNT": "default", "AUTOMOUNT": "false", "AGENT": "planner", "TOKEN_SECONDS": "600"}
+          "ACCOUNT": "default", "AUTOMOUNT": "false", "AGENT": "planner", "TOKEN_SECONDS": "600", "SPIRE_AUTHORITY": "spire", "SPIRE_ABOVE": ""}
 IMAGES = {PINS[f"{name}_IMAGE"] for name in ("KEYCLOAK", "AGENTGATEWAY", "SPIRE_SERVER", "SPIRE_AGENT", "SPIRE_KEYS")} | {"aib:dev"}
 
 
@@ -465,6 +465,41 @@ esac""")
         self.assertIn("-parentID spiffe://aib.local/node -selector k8s:ns:aib -selector k8s:sa:planner -x509SVIDTTL 300", planner)
         _, calls = self.run_script("spire.sh", "x509-named", KNOWN="")
         self.assertEqual({call.rpartition(" -dns ")[2] for call in calls if " -dns " in call}, {credentials.dns_name(agent) for agent in keycloak.WORKLOADS})
+
+    def test_an_authority_above_spire_is_made_once_and_only_when_asked_for(self):
+        self.command("kubectl", """case "$*" in
+  "config current-context") echo kind-aib ;;
+  "apply -f -") cat >> "$APPLIED" ;;
+  *"get deployment spire-server"*) echo "$THERE" ;;
+  *"create secret tls spire-above"*) all="$*"; cp "$(sed 's/.*--cert=//; s/ .*//' <<< "$all")" "$(sed 's/.*--key=//; s/ .*//' <<< "$all")" "$KEPT" ;;
+  *"get configmap spire-bundle"*) echo certificate ;;
+esac""")
+        kept, applied = self.tmp / "kept", self.tmp / "applied"
+        kept.mkdir()
+
+        def spire(*args, there=""):
+            applied.write_text("")
+            done, calls = self.run_script("spire.sh", *args, THERE=there, KEPT=str(kept), APPLIED=str(applied))
+            return done, sum("create secret tls spire-above" in call for call in calls)
+        done, made = spire("x509-named")
+        self.assertEqual((done.returncode, made, "UpstreamAuthority" in applied.read_text()), (0, 0, False), done.stderr)
+        done, made = spire("x509-named", "above")
+        self.assertEqual((done.returncode, made), (0, 1), done.stderr)
+        found = [d for d in yaml.safe_load_all(applied.read_text()) if d and d["metadata"]["name"] == "spire-server"]
+        conf = next(d for d in found if d["kind"] == "ConfigMap")["data"]["server.conf"]
+        self.assertRegex(conf, r'(?s)plugins \{.*UpstreamAuthority "disk" \{\s+plugin_data \{\s+cert_file_path = "/run/spire/above/tls.crt"\n.*\}\n\s+\}\s+\}\nhealth_checks')
+        template = next(d for d in found if d["kind"] == "Deployment")["spec"]["template"]
+        self.assertEqual(template["metadata"]["annotations"], {"aib/authority": "above"})
+        self.assertEqual(certificate.read((kept / "tls.crt").read_text()).subject, "CN=workloads,O=aib")
+        listed = subprocess.run(["openssl", "x509", "-in", kept / "tls.crt", "-noout", "-text"], capture_output=True, text=True, check=True).stdout
+        self.assertIn("CA:TRUE", listed)
+        self.assertEqual(spire("x509-named", "above", there="above")[1], 0, "the one that is there is kept")
+        for args, there, said in ((("x509-named",), "above", "SPIRE of the other kind (above)"), (("x509-named", "above"), "spire", "SPIRE of the other kind (spire)"),
+                                  (("x509-named", "beside"), "", "not beside")):
+            done, made = spire(*args, there=there)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn(said, done.stderr)
+            self.assertEqual((made, applied.read_text()), (0, ""))
 
     def test_every_placeholder_is_one_render_fills_in(self):
         listed = set(re.findall(r"\$\{(\w+)\}", re.search(r"envsubst '(.*)'", (SCRIPTS / "lib.sh").read_text())[1]))
