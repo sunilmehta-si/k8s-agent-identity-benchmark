@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from agent_identity_bench import certificate, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
+from agent_identity_bench import certificate, cluster, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
@@ -218,6 +218,17 @@ class AgentTests(unittest.TestCase):
         role, cluster_role = (one("checks-access.yaml", kind, name)["rules"] for kind, name in (("Role", "checks"), ("ClusterRole", "aib-checks-tokenreview")))
         self.assertEqual([(rule["resources"], rule.get("resourceNames"), rule["verbs"]) for rule in (*role, *cluster_role)],
                          [(["pods"], None, ["list"]), (["deployments"], [signin.AGENT], ["delete"]), (["tokenreviews"], None, ["create"])])
+
+
+class KeyChangeTests(unittest.TestCase):
+    def test_the_checks_ask_for_a_step_and_may_take_none(self):
+        rules = {d["metadata"]["name"]: (d["metadata"]["namespace"], d["rules"]) for d in documents(DEPLOY / "key-change.yaml") if d["kind"] == "Role"}
+        allowed = lambda name, verbs: [{"apiGroups": [""], "resources": ["configmaps"], "resourceNames": [name], "verbs": verbs}]
+        self.assertEqual(rules, {"key-change": (credentials.NAMESPACE, allowed(cluster.STEPS, ["get", "patch"])),
+                                 "checks-read-bundle": (cluster.BUNDLE[0], allowed(cluster.BUNDLE[1], ["get"]))})
+        bound = [d for d in documents(DEPLOY / "key-change.yaml") if d["kind"] == "RoleBinding"]
+        self.assertEqual([d["subjects"] for d in bound], [[{"kind": "ServiceAccount", "name": "checks", "namespace": "aib"}]] * 2)
+        one("key-change.yaml", "ConfigMap", cluster.STEPS)
 
 
 class SpireTests(unittest.TestCase):
