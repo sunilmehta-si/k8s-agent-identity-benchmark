@@ -157,6 +157,39 @@ A secret has no end, so what it still does after a minute counts as what it does
 The eighteen checks run as well with agents that sign in in each of these ways but the first, in delegation with one
 agent. A result says so in `sign_in`, and one that does not say has agents with secrets.
 
+## Changing the platform's key
+
+SPIRE replaces the key it signs with every twelve hours by default. `aib keycloak keychange` has it done at a moment of its own
+choosing, and asks nine questions about what the agents notice. The order is SPIRE's: the new key is prepared, then published
+beside the old one, and only then is anything signed with it. What a run leaves out is the hours in between.
+
+Three arrangements are asked about, each on a cluster of its own:
+
+| Arrangement | What Keycloak knows the platform by |
+|---|---|
+| a JWT-SVID | an address, where it reads SPIRE's public keys |
+| a certificate, SPIRE its own authority | SPIRE's own certificate in a file, and its name at each client |
+| a certificate, an authority above SPIRE | the certificate and the name of the authority above |
+
+The certificates have a DNS name for each agent. Without one, any workload can sign in as any agent, key change or not.
+
+The change is gone through once, and the checks ask about that one passage. The planner signs in every second, each time with
+what SPIRE gives it at that moment, from the activation until 30 seconds after its first credential signed with the new key.
+Which key signed a credential is read from the credential: the `kid` of a token, and in a certificate the name its signer's key
+has there. So `first-new` and `never-turned-away` do not depend on when anybody thinks the change took place.
+
+`old-to-its-end` goes on with the last credential the old key signed until it is refused. The old key is still published, so
+anything but its own expiry ending it would be a surprise. `other-workload-after` waits until the outsider has something signed
+with the new key too, and has it signed in as itself first. Where that is refused, the question was not reached.
+
+Where the agent was turned away, the last three questions do what an administrator would, one thing after the other and each on
+top of the one before: give the client the new authority's name, put the new authority into Keycloak's file beside the old one,
+and start Keycloak again. The first of them after which the agent is let in is the answer, and the rest are skipped.
+
+The checks may not do any of this themselves. They write the step they want into a ConfigMap, and `scripts/keychange.sh`, which
+runs beside the cluster, takes it and writes down when it was done. Starting Keycloak again means its process and not its pod,
+because its database is in the pod.
+
 ## Tokens
 
 In `exchange` and `delegation`, the token for a tool is bound to the agent's key
@@ -189,8 +222,10 @@ is being tested.
 - **A credential that cannot be copied.** The key of an X509-SVID is in the pod, and whoever can read it there has all of it.
   One in a hardware module, or one that never leaves the SPIRE agent, could pass `copied-credential`, which nothing asked
   here can. SPIRE's experimental WIT-SVIDs, which are bound to a key too, were not tried.
-- **A new authority in the middle.** SPIRE makes one within a day, under another name. What that does to clients that were told
-  the old one is read from the source and not measured.
+- **A platform key that has to go at once**, because somebody else has it. Only the planned change is asked about, in which the
+  old key stays good to its end.
+- **The authority above SPIRE changing.** It is made once here and lives longer than the cluster. Its own change would be the
+  same question one level up, only years apart and not hours.
 - **Where the platform's word comes from.** The checks take it that the kubelet and the SPIRE agent give a pod its own identity
   and no other. A node that was taken over can speak for every pod on it.
 - **A gateway whose own credentials are a workload's.** agentgateway signs in to Keycloak with the planner's client secret.

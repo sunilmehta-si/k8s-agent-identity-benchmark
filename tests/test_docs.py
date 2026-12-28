@@ -3,7 +3,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-from agent_identity_bench import __version__, credentials, gateway, mcp_checks, report, results, signin
+from agent_identity_bench import __version__, credentials, gateway, keychange, mcp_checks, report, results, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -339,6 +339,14 @@ class ClaimTests(unittest.TestCase):
 
     def test_the_package_needs_nothing_installed(self):
         self.assertIn("\ndependencies = []\n", (ROOT / "pyproject.toml").read_text())
+
+    def test_the_section_about_a_key_change_names_what_is_asked_and_how_it_is_read(self):
+        section = " ".join(METHODOLOGY.split("## Changing the platform's key")[1].split("\n## ")[0].split())
+        self.assertIn(f"asks {WORDS[len(keychange.CHECKS)]} questions", section)
+        self.assertIn(f"`aib keycloak keychange`: {WORDS[len(keychange.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
+        self.assertIn(f"until {keychange.AFTERWARDS:.0f} seconds after its first credential signed with the new key", section)
+        self.assertLessEqual(set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section)), {item.id for item in keychange.CHECKS})
+        self.assertEqual(sum(item.question == "mend" for item in keychange.CHECKS), 3, "the last three questions, it says")
 
     def test_the_defaults_named_in_the_methodology(self):
         args = parser().parse_args(["run"])
