@@ -142,7 +142,8 @@ Read on 27 December 2026, at the same releases of Keycloak and SPIRE.
   poor, default", after [issue 3841](https://github.com/spiffe/spire/issues/3841)). Each side is documented and neither is
   wrong. Together, by default, they let any workload in the trust domain sign in as any agent.
 - The subject of SPIRE's authority ends in its serial number unless one is configured, so it is another name each time SPIRE
-  makes a new authority, by default within a day (same file). A client that was told the name exactly has to be told again.
+  makes a new authority, by default within a day (same file). A client that was told the name exactly has to be told again. What
+  that does is [measured below](#when-the-platform-changes-its-keys).
 - Which authorities Keycloak takes certificates from is set for the whole server and
   [shared by all realms](https://www.keycloak.org/server/mutual-tls). Within a realm there is no such thing as the identity
   provider that can be switched off: it is each client that names an authority. On Kubernetes the server
@@ -384,3 +385,14 @@ And [the runs of 27 December](../results/README.md), with agents that show a cer
   the address the request came to
   ([DPoPUtil.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/services/util/DPoPUtil.java)),
   so an agent that connects over TLS to one name has to put that one into its proof, whatever the issuer is called.
+
+And [the runs of 28 December](../results/README.md), with SPIRE changing its key while the agent signs in:
+
+- As expected, the whole table. Keycloak found the new key of a token by itself, took certificates under an authority above
+  SPIRE's as before, and where SPIRE is its own authority refused the first certificate signed with the new key and all after it.
+- As expected, neither the new name nor the new file helped until Keycloak was started again. Whether the name alone could have
+  been left out was not tried.
+- Corrected while the first of them was running, from the source and not from the run: how often SPIRE does this. It said once
+  a day here, and it is every 12 hours.
+- Both of what refuses a certificate look the same from outside, `certificate unknown` while the connection is made: one that has
+  expired, and one whose authority Keycloak does not know. An agent cannot tell from it which it was.
