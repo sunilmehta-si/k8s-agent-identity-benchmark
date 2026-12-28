@@ -14,6 +14,7 @@ Other questions than the eighteen checks:
 | [51522233732](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51522233732), 24 December 2026 | the same agentgateway in front of an MCP server, handing on nothing, the same token or an exchanged one | 9, three per arrangement | [report](agentgateway-1.8.1/mcp.md) |
 | [52071332133](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52071332133), 27 December 2026 | how agents sign in to Keycloak 26.8.4: with a client secret, a Kubernetes token, or from SPIRE 1.16.0 a JWT-SVID or an X509-SVID, without and with a DNS name | 15, three per way | [report](keycloak-26.8.4/signin/signin.md) |
 | the same run | the eighteen checks with agents that sign in in each of these ways but with a secret | 12, three per way | [report](keycloak-26.8.4/signin/checks.md) |
+| [52246522105](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52246522105), 28 December 2026 | what agents notice when SPIRE 1.16.0 changes the key it signs with: with a JWT-SVID, and with an X509-SVID where SPIRE is its own authority and where one is above it | 9, three per arrangement | [report](keycloak-26.8.4/keychange/keychange.md) |
 
 The JSON files beside each report are the run's own, each with the link to it, and the reports are made from them with
 `aib report`. An earlier run with one repeat gave the same outcome on every check and is not committed. The
@@ -25,7 +26,9 @@ no answer to four questions about the client secret, because the checks did not 
 The questions about signing in were thirteen at first, asked about three ways, and
 [that run](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/51918416573) of 26 December gave the same
 thirteen answers. The [first run with certificates](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52069588545) had no answer wherever a token is exchanged: the checks had
-put the wrong address into their DPoP proofs.
+put the wrong address into their DPoP proofs. The key change was gone through
+[once in each arrangement](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52245251862) before the
+three repeats, with the same outcome on every check.
 
 What the in-process reference issuer produces is in [examples/reference](../examples/reference/README.md), and is not
 a result.

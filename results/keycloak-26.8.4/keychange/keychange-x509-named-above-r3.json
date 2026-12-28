@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "keycloak",
+  "components": {
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0",
+    "spire": "1.16.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "introspection",
+  "tokens": "bound",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-28T07:19:34Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52246522105",
+  "sign_in": "x509-named",
+  "kind": "keychange",
+  "authority": "above",
+  "checks": {
+    "published-first": {
+      "outcome": "skipped",
+      "detail": "whoever checks a certificate is told of the authority above SPIRE, and that stays"
+    },
+    "prepared-only": {
+      "outcome": "pass",
+      "detail": "with the new key prepared, signing in was accepted"
+    },
+    "first-new": {
+      "outcome": "pass",
+      "detail": "the agent was given it 100 s after the new key was activated, and it was accepted"
+    },
+    "never-turned-away": {
+      "outcome": "pass",
+      "detail": "124 sign-ins in 129 s, and none was refused"
+    },
+    "old-to-its-end": {
+      "outcome": "pass",
+      "detail": "the last of them worked for another 118.8 s, to its end (tls: certificate unknown)"
+    },
+    "other-workload-after": {
+      "outcome": "pass",
+      "detail": "outsider signed in as planner with its own credential, signed with the new key: refused (invalid_client: Invalid client or Invalid client credentials)"
+    },
+    "mended-by-name": {
+      "outcome": "skipped",
+      "detail": "the agent was not turned away"
+    },
+    "mended-by-file": {
+      "outcome": "skipped",
+      "detail": "the agent was not turned away"
+    },
+    "mended-by-restart": {
+      "outcome": "skipped",
+      "detail": "the agent was not turned away"
+    }
+  }
+}
