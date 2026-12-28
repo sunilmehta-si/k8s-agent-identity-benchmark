@@ -322,6 +322,7 @@ esac""")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(any("logs pod/keycloak-x" in call for call in calls))
         self.assertTrue(any("entry show" in call for call in calls))
+        self.assertTrue(any("get configmap key-change" in call for call in calls), "where a key change broke off")
         self.assertFalse([call for call in calls if "secret" in call], "a log of a public repository is no place for one")
 
     def test_the_secrets_go_into_the_cluster_and_are_gone_from_here(self):
@@ -690,6 +691,7 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(self.commands("gateway", "CACHE=off"), ["scripts/gateway.sh off introspection runs"])
         self.assertEqual(self.commands("mcp", "HANDS_ON=nothing"), ["scripts/mcp.sh nothing runs"])
         self.assertEqual(self.commands("signin", "SIGN_IN=spiffe"), ["scripts/signin.sh spiffe runs"])
+        self.assertEqual(self.commands("keychange", "SIGN_IN=x509-named", "ABOVE=above"), ["scripts/keychange.sh x509-named runs 1 60 above"])
 
 
 class IgnoreTests(unittest.TestCase):

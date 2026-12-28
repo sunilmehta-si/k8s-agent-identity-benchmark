@@ -12,8 +12,10 @@ HANDS_ON ?= same
 
 # SIGN_IN: what the agents sign in with, secret, kubernetes, spiffe, x509 or x509-named.
 SIGN_IN ?= kubernetes
+# ABOVE: empty where SPIRE is its own authority, or above for one over it. For keychange with SIGN_IN=x509-named only.
+ABOVE ?=
 
-.PHONY: test reference cluster withdrawals gateway mcp signin versions clean
+.PHONY: test reference cluster withdrawals gateway mcp signin keychange versions clean
 
 test:  ## run the unit tests
 	$(PY) -W error::SyntaxWarning -m unittest discover -s tests -t .
@@ -38,6 +40,9 @@ mcp:  ## on the same cluster: ask agentgateway in front of an MCP server, HANDS_
 
 signin:  ## on the same cluster, with a realm of its own: ask how the agents sign in, SIGN_IN=secret, kubernetes, spiffe, x509 or x509-named
 	scripts/signin.sh $(SIGN_IN) runs
+
+keychange:  ## on the same cluster, with a realm of its own: change SPIRE's signing key, SIGN_IN=spiffe or x509-named, ABOVE=above
+	scripts/keychange.sh $(SIGN_IN) runs 1 60 $(ABOVE)
 
 versions:  ## which pins in deploy/versions.env have a newer release upstream, and from when it can be taken
 	$(PY) -m agent_identity_bench versions
