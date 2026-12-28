@@ -39,4 +39,5 @@ agentgateway v1.8.1 in front of it.
 - A results format that says whether a run is `reference` or `measured`, holds no tokens, and is never mixed in a table.
 - Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
 - SPIRE's keys over HTTP, by its OIDC discovery provider, and a registration entry for each of the three agents.
+- `docs/spire-with-keycloak.md`: what to set so that agents can sign in with SPIRE's identities, and still can the day after.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.

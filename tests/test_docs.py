@@ -1,9 +1,9 @@
 import re
 import unittest
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
-from agent_identity_bench import __version__, credentials, gateway, keychange, mcp_checks, report, results, signin
+from agent_identity_bench import __version__, credentials, gateway, keychange, keycloak, mcp_checks, report, results, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -372,6 +372,42 @@ class KeyChangeResultTests(unittest.TestCase):
     def test_the_report_is_made_from_the_files_beside_it(self):
         runs = sorted(self.runs, key=lambda r: self.ARRANGEMENTS.index((r["sign_in"], r.get("authority"))))
         self.assertEqual((self.dir / "keychange.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
+class GuideTests(unittest.TestCase):
+    """What the guide tells people to set is what the runs had set."""
+    TEXT = (ROOT / "docs/spire-with-keycloak.md").read_text()
+    SCRIPTS = {name: (ROOT / f"scripts/{name}.sh").read_text() for name in ("spire", "keycloak-up")}
+
+    def test_the_settings_of_keycloak_are_the_ones_the_script_makes(self):
+        named = set(re.findall(r"`(KC_\w+)`", self.TEXT))
+        self.assertEqual(len(named), 3)
+        for name, value in (("KC_HTTPS_CLIENT_AUTH", "request"), ("KC_TRUSTSTORE_KUBERNETES_ENABLED", "false")):
+            self.assertRegex(self.TEXT, rf"\| `{name}` \| `{value}`")
+            self.assertIn(f"--from-literal={name}={value}", self.SCRIPTS["keycloak-up"])
+        for name in named:
+            self.assertIn(f"--from-literal={name}=", self.SCRIPTS["keycloak-up"])
+
+    def test_the_attributes_are_the_ones_the_client_is_given(self):
+        config = next(client for client in keycloak.clients(defaultdict(str), credentials.NAMED, "CN=above") if client["clientId"] == "planner")
+        self.assertEqual(set(re.findall(r"^\| `(x509[\w.]+)`", self.TEXT, re.M)), {name for name in config["attributes"] if name.startswith("x509.")})
+        self.assertIn(f"`{config['clientAuthenticatorType']}`", self.TEXT)
+
+    def test_spire_is_configured_as_the_script_does_it(self):
+        squeezed = lambda text: " ".join(text.split())
+        block = re.search(r"```hcl\n(.*?)```", self.TEXT, re.S)[1]
+        self.assertIn(squeezed(block), squeezed(self.SCRIPTS["spire"]))
+        self.assertIn(f"-dns {credentials.dns_name('planner')}\n", self.TEXT)
+        self.assertIn("-parentID spiffe://aib.local/node -selector", self.SCRIPTS["spire"])
+
+    def test_the_comparison_is_what_the_runs_said(self):
+        runs = [results.load(path) for path in (ROOT / "results/keycloak-26.8.4/signin").glob("signin-*.json")]
+        rows = dict(re.findall(r"^\| (.+?) \| (\w+.*? \| \w+.*?) \|$", self.TEXT.split("## Give every agent")[0], re.M))
+        for start, check, said in (("Whoever sees", "seen-credential", {"fail": "yes", "pass": "no"}), ("Whoever copies", "copied-credential", {"fail": "yes", "pass": "no"}),
+                                   ("Keycloak's log", "workload-logged", {"pass": "yes", "fail": "no"})):
+            cells = next(cells for row, cells in rows.items() if row.startswith(start)).split(" | ")
+            for way, cell in zip((credentials.SPIFFE, credentials.NAMED), cells, strict=True):
+                self.assertEqual({said[r["checks"][check]["outcome"]] for r in runs if r["sign_in"] == way}, {cell.partition(",")[0]}, (check, way))
 
 
 class ClaimTests(unittest.TestCase):

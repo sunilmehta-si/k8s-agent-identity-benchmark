@@ -183,6 +183,7 @@ three repeats for each arrangement:
 - **With tokens there is nothing to do.** Keycloak reads SPIRE's public keys from an address, and reads them again when a token
   names one it does not have. SPIRE had published the new key before anything was signed with it.
 
+[What to set](docs/spire-with-keycloak.md) so that neither this nor the shared subject happens to you is on a page of its own.
 None of this is a fault in either: SPIRE changes keys often on purpose, and Keycloak trusts exactly what it was told. This is
 the planned change, in which the old key stays good to its end. The [report](results/keycloak-26.8.4/keychange/keychange.md) has
 every answer.
