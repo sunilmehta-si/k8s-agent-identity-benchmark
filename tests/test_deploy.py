@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -588,6 +589,61 @@ esac'''
         self.measured("Complete", "{}")
         job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
         self.assertEqual((job["serviceAccountName"], job["automountServiceAccountToken"]), ("default", False))
+
+    STEPS = r'''
+case "$*" in
+  *"get configmap key-change"*) head -1 "$ASKED"; exit ;;
+  *"patch configmap key-change"*) all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed -i.bak 1d "$ASKED"; exit ;;
+  *"get job checks "*) [ -s "$ASKED" ] || echo Complete; exit ;;
+  *"get configmap spire-bundle"*) printf 'old\nnew\n'; exit ;;
+  *"patch secret keycloak-tls"*) all="$*"; echo "${all#*-p }" > "$ASKED.file"; exit ;;
+  *"localauthority"*" prepare"*) echo '{"prepared_authority":{"authority_id":"key-2","expires_at":"1"}}'; exit ;;
+  *"localauthority"*" activate -authorityID key-2 "*) echo '{"activated_authority":{"authority_id":"key-2","expires_at":"1"}}'; exit ;;
+  *"localauthority"*) exit 1 ;;
+  *"exec deployment/keycloak -- bash -c kill 1") echo 1 > "$ASKED.restarts"; exit 137 ;;
+  *"exec deployment/keycloak "*) printf 'old\nnew\n'; exit ;;
+  *"api fetch x509"*) all="$*"; agent="${all#*deployment/}"; cat "${SVID%svid}x509-${agent%% *}"; exit ;;
+  *"restartCount"*) cat "$ASKED.restarts" 2>/dev/null || echo 0; exit ;;
+  *"containerStatuses[0].ready"*) echo true; exit ;;
+esac'''
+
+    def changed(self, *script, steps=("prepare", "activate", "trust", "restart")):
+        for name in keycloak.WORKLOADS:
+            self.svid(name, f"spiffe://aib.local/ns/aib/sa/{name}", credentials.dns_name(name))
+        asked = self.tmp / "asked"
+        asked.write_text("".join(f"{step}\n" for step in steps))
+        for left in self.tmp.glob("asked.*"):
+            left.unlink()
+        with mock.patch.object(type(self), "KUBECTL", self.STEPS + self.KUBECTL), mock.patch.dict(os.environ, {"ASKED": str(asked)}):
+            done, calls = self.measured("", "{}", script=("keychange.sh", script[0], self.tmp / "out", 2, 60, *script[1:]))
+        answers = [json.loads(line)["data"] for line in (self.tmp / "asked.answers").read_text().splitlines()] if (self.tmp / "asked.answers").exists() else []
+        return done, calls, answers
+
+    def test_a_key_change_takes_each_step_the_checks_ask_for(self):
+        done, calls, answers = self.changed("x509-named")
+        self.assertEqual([(a["answered"], a.get("said"), "failed" in a) for a in answers],
+                         [("prepare", "key-2", False), ("activate", "key-2", False), ("trust", "", False), ("restart", "", False)], done.stderr)
+        self.assertLess(abs(float(answers[0]["at"]) - time.time()), 60)
+        self.assertEqual({call.split("localauthority ")[1].split()[0] for call in calls if "localauthority" in call}, {"x509"})
+        file = json.loads((self.tmp / "asked.file").read_text())["data"]
+        self.assertEqual({name: base64.b64decode(value).decode() for name, value in file.items()}, {"workloads.pem": "old\nnew"})
+        args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+        self.assertEqual((args.step, args.sign_in, args.authority_above, args.tls_authority.name), ("keychange", "x509-named", False, "keycloak.pem"))
+
+    def test_a_key_change_with_tokens_or_with_an_authority_above_says_so(self):
+        for script, kind, above in ((("spiffe",), "jwt", False), (("x509-named", "above"), "x509", True)):
+            done, calls, answers = self.changed(*script, steps=("prepare", "activate"))
+            self.assertEqual([a.get("said") for a in answers], ["key-2"] * 2, done.stderr)
+            self.assertEqual({call.split("localauthority ")[1].split()[0] for call in calls if "localauthority" in call}, {kind})
+            args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+            self.assertEqual((args.sign_in, args.authority_above), (script[0], above))
+            self.assertEqual(any("create secret tls spire-above" in call for call in calls), above)
+        for wrong in (("spiffe", "above"), ("x509",), ("kubernetes",)):
+            self.assertEqual(self.measured("", "{}", script=("keychange.sh", wrong[0], self.tmp / "out", 1, 60, *wrong[1:]))[0].returncode, 2)
+
+    def test_a_step_that_cannot_be_taken_is_answered_too(self):
+        _, _, answers = self.changed("spiffe", steps=("activate", "typo"))
+        self.assertEqual([(a["answered"], "could not take it" in a.get("failed", "")) for a in answers], [("activate", True), ("typo", True)])
 
     def test_the_checks_can_run_with_agents_that_sign_in_another_way(self):
         example = (ROOT / "examples/reference/delegation-1.json").read_text()
