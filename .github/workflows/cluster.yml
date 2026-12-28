@@ -295,7 +295,7 @@ jobs:
           if-no-files-found: warn
 
   keychange:
-    # SPIRE changes the key it signs with, as it does by itself every day, while an agent goes on signing in. A token's key
+    # SPIRE changes the key it signs with, as it does by itself every twelve hours, while an agent goes on signing in. A token's key
     # is looked up; a certificate's authority is something Keycloak was told, and an authority above SPIRE's stays the same.
     if: contains(fromJSON('["", "everything", "keychange"]'), inputs.what || '')
     runs-on: ubuntu-24.04

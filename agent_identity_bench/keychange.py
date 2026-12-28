@@ -1,5 +1,5 @@
 """What becomes of the agents when their platform changes the key it signs with: the change that is planned, and by default happens
-every day (docs/facts.md). The new key is prepared, published, and only then used, and the old one goes on counting.
+every twelve hours (docs/facts.md). The new key is prepared, published, and only then used, and the old one goes on counting.
 
 The change is gone through once, with the agent signing in every second, and the checks ask about that one passage. What is
 measured is SPIRE and Keycloak together: a token's key Keycloak looks up, a certificate's authority it was told.

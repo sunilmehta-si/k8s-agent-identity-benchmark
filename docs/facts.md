@@ -181,8 +181,10 @@ key still good while the new one takes over.
 - SPIRE makes itself a new signing key well before the old one ends. The new one is first **prepared**: it is published beside
   the old one and signs nothing. Later it is **activated**, and from then on everything is signed with it. With the default life
   of 24 hours the first is after 12 and the second after 20
-  ([manager.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/ca/manager/manager.go)). So it is not a rare event:
-  by default there is one every day, for tokens and for certificates each.
+  ([manager.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/ca/manager/manager.go)). By the time a key is used, 8 of
+  its own 24 hours are over, and the one after it is made 4 hours later. So it is not a rare event: once it is under way there
+  is one every 12 hours by default, for tokens and for certificates each
+  ([rotator.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/ca/rotator/rotator.go)).
 - An administrator can do both by hand, with `spire-server localauthority jwt` or `x509` and then `prepare` and `activate`
   ([service.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/api/localauthority/v1/service.go)). It is the same two
   steps and nothing but the wait between them is left out, which is what makes the change something a run can ask for.
