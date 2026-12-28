@@ -45,7 +45,8 @@ class ReadingTests(unittest.TestCase):
         found = certificate.read(self.made("/CN=x"))
         said = openssl("x509", "-in", self.tmp / "crt", "-noout", "-text")
         written = said.partition("Subject Key Identifier:")[2].split()[0].replace(":", "").lower()
-        self.assertEqual((found.key_id, found.signer_id), (written, ""))    # it signed itself, and OpenSSL leaves that out
+        self.assertEqual(found.key_id, written)
+        self.assertIn(found.signer_id, ("", written))       # it signed itself, which some releases of OpenSSL write down and some do not
         leaf = certificate.read(issue(name(("CN", "x")), certificate.public_key(key("leaf")), ROOT, key("root"), 0, 9))
         authority = certificate.read(root(0, 9))
         self.assertEqual((leaf.signer_id, len(leaf.key_id)), (authority.key_id, 40))
