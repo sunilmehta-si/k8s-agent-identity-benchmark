@@ -58,11 +58,14 @@ print(json.dumps({"data": {"workloads.pem": base64.b64encode(sys.argv[1].encode(
     *) echo "no step is called $1" >&2; return 1 ;;
   esac
 }
-# answer STEP WHAT TEXT: WHAT is `said` or `failed`. With the time it was done: this machine's clock is the cluster's.
+# answer STEP WHAT TEXT: WHAT is `said` or `failed`. With the time it was done: this machine's clock is the cluster's. A step is
+# taken once and its answer may take more than one try, or the checks would wait for one that never comes.
 answer() {
-  kubectl -n "$NS" patch configmap key-change --type merge -p "$(python3 -c '
+  local data
+  data="$(python3 -c '
 import json, sys, time
-print(json.dumps({"data": {"answered": sys.argv[1], "at": str(time.time()), sys.argv[2]: sys.argv[3]}}))' "$@")" >/dev/null
+print(json.dumps({"data": {"answered": sys.argv[1], "at": str(time.time()), sys.argv[2]: sys.argv[3]}}))' "$@")"
+  until_true kubectl -n "$NS" patch configmap key-change --type merge -p "$data" >/dev/null
 }
 serve_steps() {
   local asked done="" said prepared=""

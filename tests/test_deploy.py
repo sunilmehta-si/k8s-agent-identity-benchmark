@@ -594,7 +594,7 @@ esac'''
     STEPS = r'''
 case "$*" in
   *"get configmap key-change"*) head -1 "$ASKED"; exit ;;
-  *"patch configmap key-change"*) all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed -i.bak 1d "$ASKED"; exit ;;
+  *"patch configmap key-change"*) [ ! -e "$ASKED.busy" ] || { rm "$ASKED.busy"; exit 1; }; all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed -i.bak 1d "$ASKED"; exit ;;
   *"get job checks "*) [ -s "$ASKED" ] || echo Complete; exit ;;
   *"get configmap spire-bundle"*) printf 'old\nnew\n'; exit ;;
   *"patch secret keycloak-tls"*) all="$*"; echo "${all#*-p }" > "$ASKED.file"; exit ;;
@@ -608,13 +608,15 @@ case "$*" in
   *"containerStatuses[0].ready"*) echo true; exit ;;
 esac'''
 
-    def changed(self, *script, steps=("prepare", "activate", "trust", "restart")):
+    def changed(self, *script, steps=("prepare", "activate", "trust", "restart"), busy=False):
         for name in keycloak.WORKLOADS:
             self.svid(name, f"spiffe://aib.local/ns/aib/sa/{name}", credentials.dns_name(name))
         asked = self.tmp / "asked"
         asked.write_text("".join(f"{step}\n" for step in steps))
         for left in self.tmp.glob("asked.*"):
             left.unlink()
+        if busy:
+            (self.tmp / "asked.busy").touch()
         with mock.patch.object(type(self), "KUBECTL", self.STEPS + self.KUBECTL), mock.patch.dict(os.environ, {"ASKED": str(asked)}):
             done, calls = self.measured("", "{}", script=("keychange.sh", script[0], self.tmp / "out", 2, 60, *script[1:]))
         answers = [json.loads(line)["data"] for line in (self.tmp / "asked.answers").read_text().splitlines()] if (self.tmp / "asked.answers").exists() else []
@@ -641,6 +643,12 @@ esac'''
             self.assertEqual(any("create secret tls spire-above" in call for call in calls), above)
         for wrong in (("spiffe", "above"), ("x509",), ("kubernetes",)):
             self.assertEqual(self.measured("", "{}", script=("keychange.sh", wrong[0], self.tmp / "out", 1, 60, *wrong[1:]))[0].returncode, 2)
+
+    def test_a_step_is_taken_once_though_the_answer_does_not_get_through_at_first(self):
+        done, calls, answers = self.changed("spiffe", steps=("prepare", "activate"), busy=True)
+        self.assertEqual([a["answered"] for a in answers], ["prepare", "activate"], done.stderr)
+        self.assertEqual(sum("localauthority jwt prepare" in call for call in calls), 1)
+        self.assertEqual(sum("patch configmap key-change" in call for call in calls), 3)
 
     def test_a_step_that_cannot_be_taken_is_answered_too(self):
         _, _, answers = self.changed("spiffe", steps=("activate", "typo"))
