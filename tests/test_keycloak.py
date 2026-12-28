@@ -41,7 +41,13 @@ class Bench:
             server = TlsServer(Handler, authority, self.fake)
             serve(test, server)
             tls = server.url, authority
+            file = []
+
+            def step(name, authorities):
+                """What Keycloak has in its file it knows of when it is started, and not before."""
+                file.append(authorities) if name == "trust" else server.trust(file[-1])
         self.platform = self.fake.platform = FakePlatform(sign_in, self.fake.clock, self.secrets, self.fake.issuer.url, **(platform or {}))
+        self.platform.keycloak = step if tls else None
         realm = f"{self.fake.url}/realms/aib"
         urls = {}
         for name in ("records", "billing"):

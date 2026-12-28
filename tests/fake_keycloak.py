@@ -52,6 +52,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         self.sign_in_fields = []
         self.providers = {}                         # alias -> what the realm was told of a platform it trusts
         self.platform = None                        # the stand-in for that platform, once a test has one
+        self.keys, self.keys_read = set(), 0        # of that platform, as last read
         self.sign_ins = []                          # the events of agents that got a token for themselves, or were refused one
         self.used = set()
         self.overlooks, self.also = set(overlooks), set(also)       # rules of Keycloak's left out, and rules it does not have
@@ -132,7 +133,7 @@ class FakeKeycloak(ThreadingHTTPServer):
         if found[0]["clientId"] != form["client_id"] and "client" not in self.overlooks:
             details["authentication_error_detail"] = "client_id parameter does not match authenticated client"
             return details["authentication_error_detail"]
-        if not self.platform.verified(credential) and "signature" not in self.overlooks:
+        if not (self.finds_the_key(credential) and self.platform.verified(credential)) and "signature" not in self.overlooks:
             return unknown
         reason = None
         if claims["aud"] != [self.issuer.url] and "audience" not in self.overlooks:
@@ -150,13 +151,20 @@ class FakeKeycloak(ThreadingHTTPServer):
             details["authentication_error_detail"] = reason
         return reason
 
+    def finds_the_key(self, credential):
+        """The published keys are read again for a name that is not among them, and not twice in 10 seconds."""
+        name = credentials.signer(credential)
+        if name not in self.keys and self.clock.now() >= self.keys_read + 10:
+            self.keys, self.keys_read = self.platform.published(), self.clock.now()
+        return name in self.keys
+
     def is_the_clients(self, presented, wanted):
         """X509ClientAuthenticator: two names are compared, of the certificate and of its authority. Nothing it finds is said.
 
         That it is expired Keycloak notices while the connection is made. Here that would be by another clock than the test's."""
         if presented is None or not presented.not_before <= self.clock.now() <= presented.not_after:
             return False
-        if "trust" not in self.overlooks and presented.issuer != wanted["x509.casubjectdn"]:
+        if "trust" not in self.overlooks and self.platform.top(presented.issuer) != wanted["x509.casubjectdn"]:
             return False
         return presented.subject == wanted["x509.subjectdn"] or "client" in self.overlooks
 
