@@ -98,6 +98,14 @@ class ClusterTests(unittest.TestCase):
         reported = re.search(r'for way in (.*); do runs\+=\("out/signin/\$named-\$way-r"\*\.json\)', self.JOBS["report"]["steps"][-2]["run"])[1]
         self.assertEqual(reported.split(), list(WAYS))
 
+    def test_a_key_change_is_watched_in_every_arrangement_and_reported_in_that_order(self):
+        job = self.JOBS["keychange"]
+        asked = [(agents["sign_in"], agents["above"]) for agents in job["strategy"]["matrix"]["agents"]]
+        self.assertEqual(asked, [("spiffe", ""), ("x509-named", ""), ("x509-named", "above")])
+        self.assertTrue(any("scripts/keychange.sh" in s.get("run", "") for s in job["steps"]))
+        reported = re.search(r'for agents in (.*); do runs\+=\("out/keychange/keychange-\$agents-r"\*\.json\)', self.JOBS["report"]["steps"][-2]["run"])[1]
+        self.assertEqual(reported.split(), ["-".join(filter(None, agents)) for agents in asked])
+
     def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
         parts = set(self.JOBS) - {"report"}
         options = PARSED["cluster.yml"][True]["workflow_dispatch"]["inputs"]["what"]["options"]       # YAML reads `on` as True
