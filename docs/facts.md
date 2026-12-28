@@ -202,6 +202,24 @@ key still good while the new one takes over.
   ([CertificateValidator.java](https://github.com/keycloak/keycloak/blob/26.8.4/services/src/main/java/org/keycloak/authentication/authenticators/x509/CertificateValidator.java)). Where SPIRE is
   that top, its new name has to be given to each client. Where there is one above it, both the name and the file stay right.
 
+What the runs should therefore show, written down before the first of them. Each prepares a new key, waits until it is published,
+activates it, and has the agent sign in every second meanwhile:
+
+| | A JWT-SVID | An X509-SVID, SPIRE its own authority | An X509-SVID, an authority above SPIRE |
+|---|---|---|---|
+| the new key is published before it signs | yes, in seconds | yes, in seconds | there is nothing to publish |
+| signing in while it is only prepared | works | works | works |
+| the first credential signed with the new key | taken | **refused** | taken |
+| the agent is turned away at some moment | never | **from then on** | never |
+| what the old key signed | works until it expires | works until it expires | works until it expires |
+| another workload as the agent, afterwards | refused | cannot sign in as itself either | refused |
+| giving the client the new authority's name | not needed | not enough | not needed |
+| and Keycloak's file the new authority | not needed | not enough | not needed |
+| and starting Keycloak again | not needed | enough | not needed |
+
+The certificates have a DNS name, for without one it makes no difference whose they are. What becomes of a key that is
+**revoked**, because somebody else has it, is another question and not asked here.
+
 ## agentgateway
 
 Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.1) (1 December 2026).
