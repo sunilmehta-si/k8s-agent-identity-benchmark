@@ -109,10 +109,15 @@ class ManifestTests(unittest.TestCase):
         env = {v["name"]: v.get("value") for v in container["env"]}
         self.assertEqual(env["KC_HOSTNAME"], "http://keycloak.aib.svc:8080")     # the issuer in every token
 
+    def test_the_realm_is_there_when_keycloak_is_started_again_and_gone_with_the_pod(self):
+        pod = one("keycloak.yaml", "Deployment", "keycloak")["spec"]["template"]["spec"]
+        self.assertIn({"name": "data", "mountPath": "/opt/keycloak/data"}, pod["containers"][0]["volumeMounts"])
+        self.assertIn({"name": "data", "emptyDir": {}}, pod["volumes"])
+
     def test_tls_is_there_only_for_a_realm_that_needs_it_and_its_key_only_for_keycloak(self):
         pod = one("keycloak.yaml", "Deployment", "keycloak")["spec"]["template"]["spec"]
         self.assertEqual(pod["containers"][0]["envFrom"], [{"configMapRef": {"name": "keycloak-tls", "optional": True}}])
-        self.assertEqual(pod["volumes"], [{"name": "tls", "secret": {"secretName": "keycloak-tls", "optional": True}}])
+        self.assertIn({"name": "tls", "secret": {"secretName": "keycloak-tls", "optional": True}}, pod["volumes"])
         ports = {port["name"]: port["port"] for port in one("keycloak.yaml", "Service", "keycloak")["spec"]["ports"]}
         self.assertEqual(ports, {"http": 8080, "https": 8443})
         others = [json.dumps(pod) for where, pod in pods() if where != "keycloak.yaml/keycloak" and "keycloak-tls" in json.dumps(pod)]
