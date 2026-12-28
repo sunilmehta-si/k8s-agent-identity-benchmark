@@ -173,6 +173,22 @@ What the runs should therefore show, written down before the first of them:
 What an agent had shown should work again with the other three, a secret and both tokens. The five minutes are this
 benchmark's setting. And none of the eighteen checks should come out differently here either.
 
+### When the platform changes its keys
+
+Read on 28 December 2026, at the same releases. This is about the change that is planned and happens all the time, with the old
+key still good while the new one takes over.
+
+- SPIRE makes itself a new signing key well before the old one ends. The new one is first **prepared**: it is published beside
+  the old one and signs nothing. Later it is **activated**, and from then on everything is signed with it. With the default life
+  of 24 hours the first is after 12 and the second after 20
+  ([manager.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/ca/manager/manager.go)). So it is not a rare event:
+  by default there is one every day, for tokens and for certificates each.
+- An administrator can do both by hand, with `spire-server localauthority jwt` or `x509` and then `prepare` and `activate`
+  ([service.go](https://github.com/spiffe/spire/blob/v1.16.0/pkg/server/api/localauthority/v1/service.go)). It is the same two
+  steps and nothing but the wait between them is left out, which is what makes the change something a run can ask for.
+- Activating replaces nothing that was handed out. An agent on a node goes on giving out what it has until about half its life
+  is over, so with five minutes the first credential from the new key comes within three.
+
 ## agentgateway
 
 Latest stable release: [v1.8.1](https://github.com/agentgateway/agentgateway/releases/tag/v1.8.1) (1 December 2026).
