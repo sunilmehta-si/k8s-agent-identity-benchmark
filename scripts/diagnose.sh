@@ -14,6 +14,9 @@ for ns in "$NS" spire; do
     kubectl -n "$ns" logs "$pod" --all-containers --previous --tail=40 2>/dev/null
   done
 done
+echo "=== the key change, as far as it got: the step asked for last, the one answered last, and SPIRE's keys"
+kubectl -n "$NS" get configmap key-change --ignore-not-found -o jsonpath='{.data}{"\n"}'
+for kind in jwt x509; do kubectl -n spire exec deployment/spire-server -- /opt/spire/bin/spire-server localauthority "$kind" show; done
 echo "=== what SPIRE knows, and how Keycloak takes certificates"
 kubectl -n spire exec deployment/spire-server -- /opt/spire/bin/spire-server entry show
 kubectl -n "$NS" get configmap keycloak-tls -o jsonpath='{.data}{"\n"}'
