@@ -455,6 +455,7 @@ class ClaimTests(unittest.TestCase):
                      f"starts to sign with it {callers.SETTLED:.0f} seconds after it was published", f"until {callers.AFTERWARDS:.0f} seconds after both"):
             self.assertIn(said, section)
         self.assertLessEqual(set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section)), {item.id for item in callers.CHECKS})
+        self.assertIn(f"`aib keycloak callers`: {WORDS[len(callers.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
 
     def test_the_defaults_named_in_the_methodology(self):
         args = parser().parse_args(["run"])

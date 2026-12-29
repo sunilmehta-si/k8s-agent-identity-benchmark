@@ -32,6 +32,8 @@ agentgateway v1.8.1 in front of it.
   a Kubernetes service account token, a JWT-SVID from SPIRE, or an X509-SVID with and without a DNS name.
 - `aib keycloak keychange`: nine questions about what the agents notice when SPIRE changes the key it signs with, for tokens,
   for certificates, and for certificates with an authority above SPIRE.
+- `aib keycloak callers`: ten questions for a gateway that asks who is calling, set up to ask nobody, to take any workload with a
+  certificate, only the agent whose token it is, or that one for a minute at a time.
 - `aib inspect` says which authority a certificate leads up to, and whether that one will have another name with its next key.
 - `aib agent`: an agent as a workload, in a pod with a service account of its own, and `--sign-in` to run the eighteen
   checks and the withdrawals with agents that hold no secret.
