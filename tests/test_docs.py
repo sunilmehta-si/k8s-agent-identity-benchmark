@@ -405,6 +405,11 @@ class CallerResultTests(unittest.TestCase):
         for item, cells in zip(callers.CHECKS, rows, strict=True):
             self.assertEqual([said[cell] for cell in cells], [self.outcome(item.id, door) for door in callers.DOORS], item.id)
 
+    def test_the_facts_say_how_long_a_limited_connection_lasted(self):
+        ended = sorted(f["seconds"] for f in self.found("connection-ends", "strict"))
+        facts = " ".join((ROOT / "docs/facts.md").read_text().split())
+        self.assertIn(f"With one of 60 seconds it was over {ended[0]:g} to {ended[-1]:g} seconds after", facts)
+
     def test_the_report_is_made_from_the_files_beside_it(self):
         runs = sorted(self.runs, key=lambda r: list(callers.DOORS).index(r["door"]))
         self.assertEqual((self.dir / "callers.md").read_text(encoding="utf-8"), report.markdown(runs))

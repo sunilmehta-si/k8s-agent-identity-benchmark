@@ -441,3 +441,14 @@ And [the runs of 28 December](../results/README.md), with SPIRE changing its key
   a day here, and it is every 12 hours.
 - Both of what refuses a certificate look the same from outside, `certificate unknown` while the connection is made: one that has
   expired, and one whose authority Keycloak does not know. An agent cannot tell from it which it was.
+
+And [the runs of 29 December](../results/README.md), with a gateway that asks who is calling:
+
+- As expected, the whole table. A certificate is asked for and any workload's will do, one rule holds the caller to the token, and
+  SPIRE's new key needs nothing done at the gateway or the agent.
+- As expected, no limit to an open connection by default: it was good for calls for as long as the check looked, 120 seconds after
+  its certificate had ended. With one of 60 seconds it was over 46.9 to 48 seconds after, having been opened 10 seconds before and
+  a moment earlier than the first call over it.
+- Overlooked in the first design of the checks: what stands behind the gateway can end the caller's connection. The tool spoke
+  HTTP/1.0, where a connection has one answer, and the first run saw every connection end in time and gave the certificate the
+  credit. The check now says who ended it.
