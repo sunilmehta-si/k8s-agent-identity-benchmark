@@ -290,6 +290,8 @@ the agent, because nothing in that set-up asks who is calling. This is about wha
   ([httpproxy.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/httpproxy.rs)). A rule can
   therefore compare the caller with what the checked token says. One that is not met is a 403
   ([proxy/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/mod.rs)).
+- Of the kinds of rules, one that denies is advised against: where its expression cannot be evaluated, it does not deny
+  ([authorization.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/authorization.rs)).
 - A certificate is looked at when a connection is opened. How long one may stay open is `maxConnectionDuration`, and by default there
   is no limit ([frontend.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/frontend.rs)). Resuming
   an earlier TLS session is switched off for SPIFFE, so that nobody comes back without showing a certificate.

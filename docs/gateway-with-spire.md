@@ -50,7 +50,7 @@ authorization:
 
 `preserveToken` leaves the token where the exchange will look for it. The rule holds where a client has the name of its service
 account and the agents share a namespace. Where they do not, it has to be a list. Use `require` and not `deny`: a `deny` rule that
-cannot be evaluated lets the call through.
+cannot be evaluated [lets the call through](facts.md#who-is-calling).
 
 ## Limit a connection, and log who made it
 
