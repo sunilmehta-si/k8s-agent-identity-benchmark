@@ -381,6 +381,7 @@ class CallerResultTests(unittest.TestCase):
     def setUpClass(cls):
         cls.dir = ROOT / "results/agentgateway-1.8.1"
         cls.runs = [results.load(path) for path in sorted(cls.dir.glob("callers-*.json"))]
+        cls.section = README.split("## Who may call the gateway")[1].split("\n## ")[0]
 
     def found(self, check, door):
         return [r["checks"][check] for r in self.runs if r["door"] == door]
@@ -409,6 +410,29 @@ class CallerResultTests(unittest.TestCase):
         ended = sorted(f["seconds"] for f in self.found("connection-ends", "strict"))
         facts = " ".join((ROOT / "docs/facts.md").read_text().split())
         self.assertIn(f"With one of 60 seconds it was over {ended[0]:g} to {ended[-1]:g} seconds after", facts)
+
+    def test_the_table_has_every_check_that_is_not_the_same_everywhere_and_is_the_runs(self):
+        rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)`" + r" \| \**(\w+)\**" * 4 + r" \|$", self.section, re.M)}
+        self.assertEqual(len(rows), len(re.findall(r"^\| `", self.section, re.M)))
+        for item in callers.CHECKS:
+            cells = tuple(self.outcome(item.id, door) for door in callers.DOORS)
+            self.assertEqual(rows.get(item.id, ("pass",) * 4), cells, item.id)
+
+    def test_the_claims_below_the_table(self):
+        section = " ".join(self.section.split())
+        self.assertIn(f"{WORDS[len(callers.CHECKS)].capitalize()} questions", section)
+        for door in ("known", "matched"):
+            for finding in self.found("connection-ends", door):
+                self.assertTrue(finding["detail"].endswith(f"still good for calls {callers.WATCHED:.0f} s after it"), finding["detail"])
+        self.assertIn(f"One opened {callers.BEFORE_THE_END:.0f} seconds before the end was still good for calls {callers.WATCHED:.0f} seconds after it", section)
+        ended = sorted(f["seconds"] for f in self.found("connection-ends", "strict"))
+        self.assertIn("it was over after " + (f"{ended[0]:g}" if ended[0] == ended[-1] else f"{ended[0]:g} to {ended[-1]:g}") + " seconds", section)
+        for door in ("matched", "strict"):
+            for finding in self.found("stolen-pair", door):
+                self.assertIn("answered 403", finding["detail"])
+        for door in ("known", "matched", "strict"):
+            for finding in self.found("new-key", door):
+                self.assertIn("none was refused", finding["detail"])
 
     def test_the_report_is_made_from_the_files_beside_it(self):
         runs = sorted(self.runs, key=lambda r: list(callers.DOORS).index(r["door"]))

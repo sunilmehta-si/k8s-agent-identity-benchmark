@@ -204,6 +204,40 @@ Eight questions, three repeats with the gateway's cache on, as it is by default,
 
 The [report](results/agentgateway-1.8.1/gateway.md) has every answer.
 
+## Who may call the gateway
+
+The gateway above gives whoever holds an agent's two tokens what the agent would get. It can also ask for a certificate, and every
+workload that SPIRE knows has one. Ten questions, three repeats for each way to set it up:
+
+| Check | Asks nobody | Any workload | The token's own agent | The same, for a minute at a time |
+|---|---|---|---|---|
+| `gateway-proven` | **fail** | pass | pass | pass |
+| `no-certificate` | **fail** | pass | pass | pass |
+| `forged-certificate` | skipped | pass | pass | pass |
+| `stolen-pair` | **fail** | **fail** | pass | pass |
+| `copied-certificate` | skipped | **fail** | **fail** | **fail** |
+| `expired-certificate` | skipped | pass | pass | pass |
+| `connection-ends` | skipped | **fail** | **fail** | **fail** |
+| `new-key` | skipped | pass | pass | pass |
+| `caller-logged` | **fail** | **fail** | **fail** | pass |
+
+- **A certificate alone does not help against stolen tokens.** Asking for one keeps out whoever has none. Another workload in the
+  cluster has its own, and with that and the agent's two tokens it was let in as the agent.
+- **One rule closes that.** It compares the name in the caller's certificate with the agent the token was issued to. The other
+  workload then got a 403.
+- **An open connection outlives its certificate.** The gateway looks at a certificate when a connection is opened. One opened 10
+  seconds before the end was still good for calls 120 seconds after it, when the check stopped looking. With connections limited to
+  a minute it was over after 46.9 to 48 seconds.
+- **The log does not say who called** until it is told to. By default it has an address, and in a cluster the next pod may have the
+  same one.
+- **A copy of the certificate and its key is the agent**, until the certificate ends. That is so with any key that can be read, and
+  the reason to have certificates end soon.
+- **SPIRE changing its key goes unnoticed**, with nothing to set. Keycloak
+  [needs help with the same thing](#when-the-platform-changes-its-key).
+
+That a certificate is looked at only once is how TLS connections
+usually work, and no fault of the gateway's. The [report](results/agentgateway-1.8.1/callers.md) has every answer.
+
 ## What an MCP server learns behind it
 
 MCP clients send a token with every call, and a gateway can check it for the server. What the server then gets is a choice.
