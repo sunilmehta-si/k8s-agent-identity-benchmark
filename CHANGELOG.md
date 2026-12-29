@@ -5,7 +5,7 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 First stage, with Keycloak 26.8.4 measured, agents that sign in to it in three ways, SPIRE's identities among them, and
-agentgateway v1.8.1 in front of it.
+agentgateway v1.8.1 in front of it, with and without asking who is calling.
 
 ### Added
 - Results for Keycloak 26.8.4: every mode, with one agent and with two, three repeats on clusters of their own.
@@ -43,4 +43,5 @@ agentgateway v1.8.1 in front of it.
 - Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
 - SPIRE's keys over HTTP, by its OIDC discovery provider, and a registration entry for each of the three agents.
 - `docs/spire-with-keycloak.md`: what to set so that agents can sign in with SPIRE's identities, and still can the day after.
+- `docs/gateway-with-spire.md`: what to set so that agentgateway asks who is calling, and compares that with the token.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.
