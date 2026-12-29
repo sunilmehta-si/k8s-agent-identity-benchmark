@@ -766,6 +766,7 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(self.commands("mcp", "HANDS_ON=nothing"), ["scripts/mcp.sh nothing runs"])
         self.assertEqual(self.commands("signin", "SIGN_IN=spiffe"), ["scripts/signin.sh spiffe runs"])
         self.assertEqual(self.commands("keychange", "SIGN_IN=x509-named", "ABOVE=above"), ["scripts/keychange.sh x509-named runs 1 60 above"])
+        self.assertEqual(self.commands("callers", "DOOR=known"), ["scripts/callers.sh known runs"])
 
 
 class IgnoreTests(unittest.TestCase):
