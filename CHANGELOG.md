@@ -35,6 +35,7 @@ agentgateway v1.8.1 in front of it, with and without asking who is calling.
   for certificates, and for certificates with an authority above SPIRE.
 - `aib keycloak callers`: ten questions for a gateway that asks who is calling, set up to ask nobody, to take any workload with a
   certificate, only the agent whose token it is, or that one for a minute at a time.
+- The tools speak HTTP/1.1 and keep a connection open, so that what ends a caller's connection to a gateway is the gateway.
 - `aib inspect` says which authority a certificate leads up to, and whether that one will have another name with its next key.
 - `aib agent`: an agent as a workload, in a pod with a service account of its own, and `--sign-in` to run the eighteen
   checks and the withdrawals with agents that hold no secret.
