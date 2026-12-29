@@ -215,6 +215,10 @@ which is as late as somebody with a copy would do it, and used every second unti
 end. `connection-ends` is held to the same five seconds as a withdrawal. In between, `expired-certificate` tries to open another.
 The tokens are replaced as they run out, so it is never they that end it.
 
+A connection can end for a reason that has nothing to do with the certificate, and then the check has no answer: it says who ended
+it, and is unsupported where that was before the certificate's end. The tool behind the gateway has a part in this. One that speaks
+HTTP/1.0 ends every connection after one answer, the caller's as well, so the tools here speak HTTP/1.1.
+
 For `new-key` SPIRE prepares another key and starts to sign with it 30 seconds after it was published. The agent then calls every
 second, each time with the certificate it has at that moment and over a connection of its own, until 30 seconds after both the
 agent and the gateway have shown one signed with the new key.

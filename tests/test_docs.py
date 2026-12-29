@@ -3,7 +3,7 @@ import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp_checks, report, results, signin
+from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp_checks, report, results, server, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -451,6 +451,8 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(callers.DOORS))
         section = " ".join(section.split())
         self.assertIn(f"asks {WORDS[len(callers.CHECKS)]} questions", section)
+        self.assertIn("so the tools here speak HTTP/1.1.", section)
+        self.assertEqual(server._Handler.protocol_version, "HTTP/1.1")
         for said in (f"opened {callers.BEFORE_THE_END:.0f} seconds before the certificate", f"or {callers.WATCHED:.0f} seconds after that end",
                      f"starts to sign with it {callers.SETTLED:.0f} seconds after it was published", f"until {callers.AFTERWARDS:.0f} seconds after both"):
             self.assertIn(said, section)
