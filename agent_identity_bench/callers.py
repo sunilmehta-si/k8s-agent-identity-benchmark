@@ -171,7 +171,8 @@ def copied_certificate(ctx: Callers) -> Finding:
 class Aged:
     """What became of a certificate past its end: of a new connection with it, and of one that was open."""
     reopened: Reply
-    seconds: float | None                           # from the certificate's end until the open one was, or None if it was not
+    seconds: float | None                           # from the certificate's end until the open one was, or None if it was not;
+                                                    # below zero, something else had ended it by then
     reason: str
 
 
@@ -213,11 +214,11 @@ def _outlive(ctx: Callers) -> Aged:
             clock.sleep(ctx.every)
             if reopened is None and clock.now() > end + 1:          # a certificate counts to the end of its last second
                 reopened = attempt(ctx, identity, *tokens())
-            after = max(clock.now() - end, 0)
+            after = clock.now() - end
             try:
                 reply = send(ctx, "read", *tokens(), connection.request)
-            except web.Ended:
-                reply = Reply(0, "the gateway closed the connection")
+            except web.Ended as ended:
+                reply = Reply(0, ended.why)
             if not reply.accepted or after > WATCHED:
                 break
         if reopened is None:
@@ -239,6 +240,8 @@ def connection_ends(ctx: Callers) -> Finding:
     what = f"one opened {BEFORE_THE_END:.0f} s before the certificate's end"
     if aged.seconds is None:
         return verdict(False, f"{what} was still good for calls {WATCHED:.0f} s after it")
+    if aged.seconds < 0:
+        raise Blocked(f"{what} was over {-aged.seconds:g} s before it already, for another reason: {aged.reason}")
     return verdict(aged.seconds <= ctx.objective, f"{what} was good for calls until {aged.seconds:g} s after it ({aged.reason}); "
                                                   f"the objective is {ctx.objective:g} s", aged.seconds)
 

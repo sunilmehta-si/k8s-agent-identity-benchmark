@@ -65,10 +65,17 @@ class CallerTests(unittest.TestCase):
         finding = self.one("connection-ends", self.ctx("strict"))
         self.assertEqual(finding.outcome, "fail")
         self.assertTrue(48 <= finding.seconds <= 54, finding)
-        self.assertRegex(finding.detail, r"opened 10 s before the certificate's end was good for calls until .* s after it \(the gateway closed the connection\)")
+        self.assertRegex(finding.detail, r"opened 10 s before the certificate's end was good for calls until .* s after it \(the last answer said it was the last on this connection\)")
         finding = self.one("connection-ends", self.ctx("matched"))
         self.assertIsNone(finding.seconds)
         self.assertIn("still good for calls 120 s after it", finding.detail)
+
+    def test_a_connection_that_was_over_before_the_certificate_answers_nothing(self):
+        """As with a server behind the gateway that speaks HTTP/1.0: every connection ends at once, and no certificate had a part in it."""
+        finding = self.one("connection-ends", self.ctx("matched", limit=0))
+        self.assertEqual(finding.outcome, "unsupported")
+        self.assertRegex(finding.detail, r"was over \d s before it already, for another reason: the last answer said it was the last")
+        self.assertEqual(self.one("expired-certificate", self.ctx("matched", limit=0)).outcome, "pass")
 
     def test_the_certificate_is_waited_for_once(self):
         ctx = self.ctx("strict")
