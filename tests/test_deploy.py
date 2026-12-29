@@ -228,13 +228,13 @@ class AgentTests(unittest.TestCase):
 
 class KeyChangeTests(unittest.TestCase):
     def test_the_checks_ask_for_a_step_and_may_take_none(self):
-        rules = {d["metadata"]["name"]: (d["metadata"]["namespace"], d["rules"]) for d in documents(DEPLOY / "key-change.yaml") if d["kind"] == "Role"}
+        rules = {d["metadata"]["name"]: (d["metadata"]["namespace"], d["rules"]) for d in documents(DEPLOY / "steps.yaml") if d["kind"] == "Role"}
         allowed = lambda name, verbs: [{"apiGroups": [""], "resources": ["configmaps"], "resourceNames": [name], "verbs": verbs}]
-        self.assertEqual(rules, {"key-change": (credentials.NAMESPACE, allowed(cluster.STEPS, ["get", "patch"])),
+        self.assertEqual(rules, {"steps": (credentials.NAMESPACE, allowed(cluster.STEPS, ["get", "patch"])),
                                  "checks-read-bundle": (cluster.BUNDLE[0], allowed(cluster.BUNDLE[1], ["get"]))})
-        bound = [d for d in documents(DEPLOY / "key-change.yaml") if d["kind"] == "RoleBinding"]
+        bound = [d for d in documents(DEPLOY / "steps.yaml") if d["kind"] == "RoleBinding"]
         self.assertEqual([d["subjects"] for d in bound], [[{"kind": "ServiceAccount", "name": "checks", "namespace": "aib"}]] * 2)
-        one("key-change.yaml", "ConfigMap", cluster.STEPS)
+        one("steps.yaml", "ConfigMap", cluster.STEPS)
 
 
 class SpireTests(unittest.TestCase):
@@ -293,7 +293,7 @@ class ScriptTests(unittest.TestCase):
     def test_every_script_is_valid_and_stops_at_the_first_error(self):
         for path in SCRIPTS.glob("*.sh"):
             self.assertEqual(subprocess.run(["bash", "-n", str(path)]).returncode, 0, path.name)
-            if path.name != "lib.sh":
+            if path.name not in ("lib.sh", "steps.sh"):
                 self.assertIn("\nset -euo pipefail\n. \"$(dirname \"$0\")/lib.sh\"\n", path.read_text(), path.name)
                 self.assertTrue(os.access(path, os.X_OK), path.name)
 
@@ -322,7 +322,7 @@ esac""")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(any("logs pod/keycloak-x" in call for call in calls))
         self.assertTrue(any("entry show" in call for call in calls))
-        self.assertTrue(any("get configmap key-change" in call for call in calls), "where a key change broke off")
+        self.assertTrue(any("get configmap steps" in call for call in calls), "where a key change broke off")
         self.assertFalse([call for call in calls if "secret" in call], "a log of a public repository is no place for one")
 
     def test_the_secrets_go_into_the_cluster_and_are_gone_from_here(self):
@@ -593,8 +593,8 @@ esac'''
 
     STEPS = r'''
 case "$*" in
-  *"get configmap key-change"*) head -1 "$ASKED"; exit ;;
-  *"patch configmap key-change"*) [ ! -e "$ASKED.busy" ] || { rm "$ASKED.busy"; exit 1; }; all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed -i.bak 1d "$ASKED"; exit ;;
+  *"get configmap steps"*) head -1 "$ASKED"; exit ;;
+  *"patch configmap steps"*) [ ! -e "$ASKED.busy" ] || { rm "$ASKED.busy"; exit 1; }; all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed -i.bak 1d "$ASKED"; exit ;;
   *"get job checks "*) [ -s "$ASKED" ] || echo Complete; exit ;;
   *"get configmap spire-bundle"*) printf 'old\nnew\n'; exit ;;
   *"patch secret keycloak-tls"*) all="$*"; echo "${all#*-p }" > "$ASKED.file"; exit ;;
@@ -648,7 +648,7 @@ esac'''
         done, calls, answers = self.changed("spiffe", steps=("prepare", "activate"), busy=True)
         self.assertEqual([a["answered"] for a in answers], ["prepare", "activate"], done.stderr)
         self.assertEqual(sum("localauthority jwt prepare" in call for call in calls), 1)
-        self.assertEqual(sum("patch configmap key-change" in call for call in calls), 3)
+        self.assertEqual(sum("patch configmap steps" in call for call in calls), 3)
 
     def test_a_step_that_cannot_be_taken_is_answered_too(self):
         _, _, answers = self.changed("spiffe", steps=("activate", "typo"))

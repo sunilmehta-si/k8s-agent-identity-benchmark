@@ -16,7 +16,7 @@ INSIDE = "https://kubernetes.default.svc"
 ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 PATIENCE = 120.0                                    # seconds a deleted pod may take to be gone
 BUNDLE = ("spire", "spire-bundle")                  # the namespace and the ConfigMap SPIRE's server writes its authorities into
-STEPS = "key-change"                                # the ConfigMap in which the checks ask for a step, and are answered
+STEPS = "steps"                                # the ConfigMap in which the checks ask for a step, and are answered
 STEP_PATIENCE = 420.0                               # seconds one may take: the longest starts Keycloak again
 
 
