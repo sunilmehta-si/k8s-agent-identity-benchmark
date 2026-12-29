@@ -17,12 +17,13 @@ until_true() {
   return 1
 }
 # answer STEP WHAT TEXT: WHAT is `said` or `failed`. With the time it was done: this machine's clock is the cluster's. A step is
-# taken once and its answer may take more than one try, or the checks would wait for one that never comes.
+# taken once and its answer may take more than one try, or the checks would wait for one that never comes. A null takes the
+# answer to the step before out of the way, or every step after one that failed would have failed too.
 answer() {
   local data
   data="$(python3 -c '
 import json, sys, time
-print(json.dumps({"data": {"answered": sys.argv[1], "at": str(time.time()), sys.argv[2]: sys.argv[3]}}))' "$@")"
+print(json.dumps({"data": {"said": None, "failed": None, "answered": sys.argv[1], "at": str(time.time()), sys.argv[2]: sys.argv[3]}}))' "$@")"
   until_true kubectl -n "$NS" patch configmap steps --type merge -p "$data" >/dev/null
 }
 # serve_steps: the name of the key that was prepared is kept, for the step that activates it.

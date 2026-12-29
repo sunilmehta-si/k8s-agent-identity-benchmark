@@ -672,7 +672,7 @@ esac'''
 
     def test_a_key_change_takes_each_step_the_checks_ask_for(self):
         done, calls, answers = self.changed("x509-named")
-        self.assertEqual([(a["answered"], a.get("said"), "failed" in a) for a in answers],
+        self.assertEqual([(a["answered"], a.get("said"), bool(a["failed"])) for a in answers],
                          [("prepare", "key-2", False), ("activate", "key-2", False), ("trust", "", False), ("restart", "", False)], done.stderr)
         self.assertLess(abs(float(answers[0]["at"]) - time.time()), 60)
         self.assertEqual({call.split("localauthority ")[1].split()[0] for call in calls if "localauthority" in call}, {"x509"})
@@ -687,7 +687,7 @@ esac'''
                 for agent in keycloak.WORKLOADS:
                     self.svid(agent, f"spiffe://aib.local/ns/aib/sa/{agent}")
                 done, calls, answers = self.stepped("callers.sh", door, self.tmp / "out", 2, steps=("log", "prepare", "activate", "trust"))
-                self.assertEqual([(a["answered"], a.get("said"), "failed" in a) for a in answers],
+                self.assertEqual([(a["answered"], a.get("said"), bool(a["failed"])) for a in answers],
                                  [("log", "a line of the gateway's", False), ("prepare", "key-2", False), ("activate", "key-2", False), ("trust", None, True)], done.stderr)
                 self.assertEqual({call.split("localauthority ")[1].split()[0] for call in calls if "localauthority" in call}, {"x509"})
                 self.assertTrue(any(f"rollout status deployment/{name} " in call for call in calls))
@@ -718,7 +718,7 @@ esac'''
 
     def test_a_step_that_cannot_be_taken_is_answered_too(self):
         _, _, answers = self.changed("spiffe", steps=("activate", "typo"))
-        self.assertEqual([(a["answered"], "could not take it" in a.get("failed", "")) for a in answers], [("activate", True), ("typo", True)])
+        self.assertEqual([(a["answered"], "could not take it" in a["failed"], a["said"]) for a in answers], [("activate", True, None), ("typo", True, None)])
 
     def test_the_checks_can_run_with_agents_that_sign_in_another_way(self):
         example = (ROOT / "examples/reference/delegation-1.json").read_text()
