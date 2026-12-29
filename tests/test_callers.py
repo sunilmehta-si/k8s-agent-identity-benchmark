@@ -51,6 +51,11 @@ class CallerTests(unittest.TestCase):
             self.assertEqual(finding.outcome, "fail", (name, finding))
         self.assertEqual(self.one("agent-calls", self.ctx("known", faults=["drop-actor"])).outcome, "fail")
 
+    def test_the_answer_says_whether_the_other_workload_was_asked_who_it_is(self):
+        for door, said in (("open", "and was not asked who it is: accepted"), ("known", "with its own certificate: accepted"),
+                           ("matched", "with its own certificate: refused (the gateway answered 403")):
+            self.assertIn(f"outsider sent both of the agent's tokens {said}", self.one("stolen-pair", self.ctx(door)).detail)
+
     def test_a_copy_is_the_one_thing_no_door_can_tell(self):
         """Which is why nothing here makes that check pass: the checks themselves call with a copy, from a pod of their own."""
         always = set.intersection(*(failed | skipped for failed, skipped in EXPECTED.values()))

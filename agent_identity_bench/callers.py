@@ -152,7 +152,8 @@ def forged_certificate(ctx: Callers) -> Finding:
 @check("stolen-pair", "sent", "Another workload cannot use both tokens the agent sent")
 def stolen_pair(ctx: Callers) -> Finding:
     call = legitimate(ctx)
-    return _turned_away(f"{OUTSIDER} sent both of the agent's tokens as itself", attempt(ctx, ctx.identity(OUTSIDER), call.login, call.actor))
+    how = "and was not asked who it is" if ctx.door == "open" else "with its own certificate"
+    return _turned_away(f"{OUTSIDER} sent both of the agent's tokens {how}", attempt(ctx, ctx.identity(OUTSIDER), call.login, call.actor))
 
 
 @check("copied-certificate", "sent", "Nor with a copy of the agent's certificate and its key")
