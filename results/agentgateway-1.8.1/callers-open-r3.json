@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "agentgateway",
+  "components": {
+    "agentgateway": "v1.8.1",
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0",
+    "spire": "1.16.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "introspection",
+  "tokens": "bearer",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-29T07:48:47Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52475642201",
+  "kind": "callers",
+  "door": "open",
+  "checks": {
+    "agent-calls": {
+      "outcome": "pass",
+      "detail": "the tool saw alice via planner"
+    },
+    "gateway-proven": {
+      "outcome": "fail",
+      "detail": "whoever answers at that address is given both tokens, and showed nothing"
+    },
+    "no-certificate": {
+      "outcome": "fail",
+      "detail": "both tokens were sent by a caller that showed no certificate: accepted"
+    },
+    "forged-certificate": {
+      "outcome": "skipped",
+      "detail": "nothing here looks at a certificate"
+    },
+    "stolen-pair": {
+      "outcome": "fail",
+      "detail": "outsider sent both of the agent's tokens and was not asked who it is: accepted"
+    },
+    "copied-certificate": {
+      "outcome": "skipped",
+      "detail": "there is no certificate to copy"
+    },
+    "expired-certificate": {
+      "outcome": "skipped",
+      "detail": "nothing here looks at a certificate"
+    },
+    "connection-ends": {
+      "outcome": "skipped",
+      "detail": "nothing here looks at a certificate"
+    },
+    "new-key": {
+      "outcome": "skipped",
+      "detail": "nothing here looks at a certificate"
+    },
+    "caller-logged": {
+      "outcome": "fail",
+      "detail": "the line about the call from 10.244.0.15:54740 has the address, and not whose it is"
+    }
+  }
+}
