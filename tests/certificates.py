@@ -79,17 +79,24 @@ class TlsServer(ThreadingHTTPServer):
         self._behind = behind or self
         self.url = f"https://localhost:{self.server_address[1]}"
         self._tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        now = time.time()
-        with tempfile.NamedTemporaryFile("w") as file:
-            file.write(issue(name(("CN", "localhost")), public_key(key("server")), ROOT, key("root"), now - 10, now + 3600, dns_names=["localhost"])
-                       + private_key(key("server")))
-            file.flush()
-            self._tls.load_cert_chain(file.name)
+        self.shows(ROOT, "root")
         self._tls.verify_mode = ssl.CERT_OPTIONAL
         self._tls.load_verify_locations(authority)
         self.trust = lambda pem: self._tls.load_verify_locations(cadata=pem)
         if behind:
             self._tls.verify_flags |= NO_CHECK_TIME
+
+    def asks_nobody(self):
+        self._tls.verify_mode = ssl.CERT_NONE
+
+    def shows(self, issuer, signer):
+        """From now on a certificate by that authority, given as a name and a key."""
+        now = time.time()
+        with tempfile.NamedTemporaryFile("w") as file:
+            file.write(issue(name(("CN", "localhost")), public_key(key("server")), issuer, key(signer), now - 10, now + 3600, dns_names=["localhost"])
+                       + private_key(key("server")))
+            file.flush()
+            self._tls.load_cert_chain(file.name)
 
     def finish_request(self, request, client_address):
         """In the caller's own thread, so that nobody waits for somebody else's handshake."""
