@@ -14,7 +14,7 @@ from unittest import mock
 
 import yaml
 
-from agent_identity_bench import certificate, cluster, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
+from agent_identity_bench import callers, certificate, cluster, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEPLOY, SCRIPTS = ROOT / "deploy", ROOT / "scripts"
 MANIFESTS = sorted(DEPLOY.glob("*.yaml"))
 PINS = read_pins()
-FILLED = {**PINS, "VALIDATION": "introspection", "GATEWAY_CACHE_ENTRIES": "8192", "JOB": "checks", "ARGS": '["versions"]',
+FILLED = {**PINS, "VALIDATION": "introspection", "GATEWAY_CACHE_ENTRIES": "8192", "DOOR": "strict", "JOB": "checks", "ARGS": '["versions"]',
           "ACCOUNT": "default", "AUTOMOUNT": "false", "AGENT": "planner", "TOKEN_SECONDS": "600", "SPIRE_AUTHORITY": "spire", "SPIRE_ABOVE": ""}
 IMAGES = {PINS[f"{name}_IMAGE"] for name in ("KEYCLOAK", "AGENTGATEWAY", "SPIRE_SERVER", "SPIRE_AGENT", "SPIRE_KEYS")} | {"aib:dev"}
 
@@ -94,7 +94,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]}, where)
                 self.assertIs(container["securityContext"]["allowPrivilegeEscalation"], False, where)
                 self.assertIn("memory", container["resources"]["limits"], where)
-        self.assertEqual(len(seen), 10, seen)
+        self.assertEqual(len(seen), 11, seen)
 
     def test_no_secret_is_written_in_a_manifest(self):
         for path in MANIFESTS:
@@ -165,6 +165,50 @@ class GatewayTests(unittest.TestCase):
         pod = one("gateway.yaml", "Deployment", "gateway")["spec"]["template"]["spec"]
         mounts = {m["name"]: m["mountPath"] for m in pod["containers"][0]["volumeMounts"]}
         self.assertEqual(secret["clientSecret"]["file"], f"{mounts['secrets']}/planner")
+
+
+class GuardedGatewayTests(unittest.TestCase):
+    CONFIGS = {name.removesuffix(".yaml"): yaml.safe_load(text) for name, text in one("guarded-gateway.yaml", "ConfigMap", "guarded-gateway")["data"].items()}
+
+    def route(self, door):
+        return self.CONFIGS[door]["binds"][0]["listeners"][0]["routes"][0]
+
+    def test_there_is_a_file_for_every_way_to_ask(self):
+        self.assertEqual({"open", *self.CONFIGS}, set(callers.DOORS))      # and open is the gateway that asks nobody
+
+    def test_each_wants_a_certificate_of_the_platform_its_callers_are_from(self):
+        pod = one("guarded-gateway.yaml", "Deployment", "guarded-gateway")["spec"]["template"]["spec"]
+        self.assertEqual(pod["containers"][0]["args"], ["-f", "/config/strict.yaml"])
+        socket = next(m["mountPath"] for m in pod["containers"][0]["volumeMounts"] if m["name"] == "spire") + "/agent.sock"
+        for door, config in self.CONFIGS.items():
+            listener = config["binds"][0]["listeners"][0]
+            self.assertEqual((listener["protocol"], listener["tls"], config["config"]["spiffe"]["endpoint"]), ("HTTPS", {"spiffe": {}}, f"unix://{socket}"), door)
+        self.assertIn(f'workload "$NS" {pod["serviceAccountName"]} ', (SCRIPTS / "spire.sh").read_text())
+
+    def test_the_files_differ_in_what_they_ask_and_in_nothing_else(self):
+        known, matched, strict = (self.CONFIGS[door] for door in ("known", "matched", "strict"))
+        self.assertNotIn("policies", self.route("known"))
+        self.assertEqual({**self.route("matched"), "policies": None}, {**self.route("known"), "policies": None})
+        self.assertEqual({**strict, "frontendPolicies": None}, {**matched, "frontendPolicies": None})
+        self.assertEqual(strict["frontendPolicies"], {"http": {"maxConnectionDuration": "60s"}, "accessLog": {"add": {"caller": "source.spiffeId"}}})
+        self.assertFalse([door for door in (known, matched) if "frontendPolicies" in door])
+
+    def test_the_rule_compares_the_caller_with_the_agent_the_token_is_for(self):
+        policies = self.route("matched")["policies"]
+        self.assertEqual(policies["jwtAuth"]["location"], {"header": {"name": "x-actor-token"}})
+        self.assertEqual((policies["jwtAuth"]["mode"], policies["jwtAuth"]["preserveToken"]), ("strict", True))
+        self.assertTrue(policies["jwtAuth"]["issuer"].endswith(f"/realms/{keycloak.REALM}"))
+        prefix = credentials.subject(credentials.X509, "")
+        self.assertEqual(policies["authorization"]["rules"], [{"require": f'source.spiffeId == "{prefix}" + jwt.azp'}])
+
+    def test_the_exchange_is_the_one_the_other_gateway_makes(self):
+        """Apart from the cache, which is on in both and says so in one."""
+        config = yaml.safe_load(one("gateway.yaml", "ConfigMap", "gateway")["data"]["config.yaml"])
+        other = config["binds"][0]["listeners"][0]["routes"][0]["backends"][0]["policies"]["backendAuth"]["oauthTokenExchange"]
+        for door in self.CONFIGS:
+            backend = self.route(door)["backends"][0]
+            self.assertEqual(backend["policies"]["backendAuth"]["oauthTokenExchange"], {k: v for k, v in other.items() if k != "cache"})
+            self.assertEqual(backend["host"], "records.aib.svc:8080")
 
 
 class McpGatewayTests(unittest.TestCase):
