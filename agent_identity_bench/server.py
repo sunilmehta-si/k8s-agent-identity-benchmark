@@ -77,13 +77,16 @@ class ToolServer(ThreadingHTTPServer):
 class _Handler(BaseHTTPRequestHandler):
     server: ToolServer
     server_version, sys_version = "aib-tool", ""
-    timeout = 20
+    protocol_version = "HTTP/1.1"                   # or a gateway in front could keep no connection open, neither here nor to its caller
+    timeout = 120                                   # and one kept for later is not to be closed just as it is used
 
     def _answer(self, status: int, document: object, headers: dict[str, str] | None = None) -> None:
         body = json.dumps(document).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.end_headers()

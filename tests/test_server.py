@@ -97,6 +97,15 @@ class ToolServerTests(unittest.TestCase):
         self.stub.answers["/keys"] = good
         self.assertEqual(web.request("GET", f"{self.url}/healthz").status, 200)
 
+    def test_a_connection_is_kept_until_somebody_ends_it(self):
+        """Behind a gateway it decides how long the caller's connection can last as well."""
+        with web.Connection(self.url) as connection:
+            for _ in range(3):
+                self.assertEqual(connection.request("POST", f"{self.url}/read").status, 401)
+            self.assertEqual(connection.request("GET", f"{self.url}/log", headers={"Connection": "close"}).headers["Connection"], "close")
+            with self.assertRaisesRegex(web.Ended, "the last answer said it was the last"):
+                connection.request("GET", f"{self.url}/log")
+
     def test_requests_that_are_not_calls_are_refused(self):
         self.assertEqual(web.request("POST", f"{self.url}/read").status, 401)
         self.assertEqual(web.request("GET", f"{self.url}/read").status, 404)

@@ -119,6 +119,7 @@ class _McpHandler(_Handler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         self.end_headers()
         try:
             self._send(method="notifications/subscriptions/acknowledged", params={**about, "notifications": agreed})
