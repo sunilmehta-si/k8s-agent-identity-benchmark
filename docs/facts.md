@@ -298,6 +298,24 @@ the agent, because nothing in that set-up asks who is calling. This is about wha
   identity in Istio's format, which a SPIFFE listener does not look for, "never interpreted as an Istio identity" (tls.rs, above).
   So it stays empty here. A field of one's own can be added with `frontendPolicies.accessLog.add`.
 
+**What this should mean**, written before the first run. Four ways to set the gateway up: `open`, which asks nobody and is what was
+measured until now; `known`, which wants a certificate of SPIRE's; `matched`, which wants the one of the agent whose token came
+with it; and `strict`, which is `matched` with connections limited to a minute and the caller in the log. "Not asked" is where the
+question does not arise.
+
+| | open | known | matched | strict |
+|---|---|---|---|---|
+| The agent gets through | yes | yes | yes | yes |
+| It can tell that it is the gateway it talks to | no | yes | yes | yes |
+| Nobody gets in without a certificate | no | yes | yes | yes |
+| Nor with one they made themselves | not asked | yes | yes | yes |
+| Another workload cannot use both tokens the agent sent | no | no | yes | yes |
+| Nor with a copy of the agent's certificate and key | not asked | no | no | no |
+| An expired certificate opens no connection | not asked | yes | yes | yes |
+| An open connection ends with the certificate | not asked | no | no | no, but within a minute |
+| SPIRE changes its key and the agent is not turned away | not asked | yes | yes | yes |
+| The log names the caller | no | no | no | yes |
+
 ## MCP
 
 The current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28). It has no sessions: every
