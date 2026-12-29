@@ -33,5 +33,8 @@ most. Whoever has that key can be any agent. Yours belongs in one of the plugins
 agent must never do that. With a certificate the private key goes along, over plain HTTP inside the cluster. SPIRE's public
 keys are served over plain HTTP here: whoever can change them on the way can sign in as any agent.
 
+The gateway in `deploy/gateway.yaml` takes both tokens of an agent from anybody, over plain HTTP, because what that means is one of
+the questions. `deploy/guarded-gateway.yaml` asks who is calling, and still signs in to Keycloak with a secret that is in its pod.
+
 `agent_identity_bench/certificate.py` reads a certificate and verifies nothing about it. It also makes forgeries, and key files
 that claim a certificate, for the checks to see refused. Neither gets past a TLS library that looks.

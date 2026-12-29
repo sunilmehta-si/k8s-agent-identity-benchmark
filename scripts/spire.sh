@@ -89,7 +89,9 @@ agent() {
 agent planner -x509SVIDTTL 300
 agent outsider -x509SVIDTTL 300
 agent researcher -x509SVIDTTL 900 -jwtSVIDTTL 900   # longer than Keycloak takes a JWT-SVID for: docs/facts.md
+# A gateway that asks who is calling shows a certificate itself. Whoever calls it knows it by its address, so that is in there.
+workload "$NS" guarded-gateway -x509SVIDTTL 300 -dns "guarded-gateway.$NS.svc"
 
 render spire-keys.yaml | kubectl apply -f - >/dev/null
 kubectl -n spire rollout status deployment/spire-keys --timeout=120s >/dev/null
-echo "spire ready: ${SPIRE_SERVER_IMAGE%@*}, three agents registered"
+echo "spire ready: ${SPIRE_SERVER_IMAGE%@*}, three agents and a gateway registered"

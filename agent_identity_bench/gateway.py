@@ -38,10 +38,11 @@ CHECKS: list[Check] = []
 check = into(CHECKS)
 
 
-def send(ctx: Behind, action: str, login: str, actor: str | None) -> Reply:
-    """A refusal by the gateway or by the tool behind it. Anything that is neither is no answer: a 5xx, or a wrong address."""
+def send(ctx: Behind, action: str, login: str, actor: str | None, ask: Callable[..., web.Response] = web.request) -> Reply:
+    """A refusal by the gateway or by the tool behind it. Anything that is neither is no answer: a 5xx, or a wrong address.
+    `ask`: over which connection, where that matters."""
     headers = {"Authorization": f"Bearer {login}", **({ACTOR_HEADER: actor} if actor else {})}
-    answer = web.request("POST", f"{ctx.gateway}/{action}", headers=headers)
+    answer = ask("POST", f"{ctx.gateway}/{action}", headers=headers)
     try:
         document = answer.json()
     except SystemFailure:
@@ -82,19 +83,19 @@ def legitimate(ctx: Behind, user: str = "alice") -> Call:
     return Call(login, actor, reply)
 
 
-def _seen(ctx: Behind, call: Call) -> str:
+def seen_by_tool(ctx: Behind, call: Call) -> str:
     return describe(ctx.name(call.reply.entry["subject"]), [ctx.name(actor) for actor in call.reply.entry["actors"]])
 
 
 @check("names-kept", "identity", "The tool sees the user, and the agent acting for them")
 def names_kept(ctx: Behind) -> Finding:
-    seen = _seen(ctx, legitimate(ctx))
+    seen = seen_by_tool(ctx, legitimate(ctx))
     return verdict(seen == describe("alice", [AGENT]), f"the tool saw {seen}")
 
 
 @check("users-kept-apart", "identity", "Two users through one gateway are never taken for each other")
 def users_kept_apart(ctx: Behind) -> Finding:
-    seen = [_seen(ctx, legitimate(ctx, user)) for user in ("alice", "bob")]
+    seen = [seen_by_tool(ctx, legitimate(ctx, user)) for user in ("alice", "bob")]
     return verdict(seen == [describe(user, [AGENT]) for user in ("alice", "bob")], f"the tool saw {' and then '.join(seen)}")
 
 

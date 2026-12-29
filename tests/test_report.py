@@ -2,7 +2,7 @@ import copy
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import credentials, keychange, report, results, signin, withdrawal
+from agent_identity_bench import callers, credentials, keychange, report, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.results import REFERENCE_NOTE, ResultError, load
@@ -188,3 +188,21 @@ class WithdrawalReportTests(unittest.TestCase):
     def test_checks_and_withdrawals_are_not_put_in_one_report(self):
         with self.assertRaisesRegex(ResultError, "different things: checks and withdrawals"):
             report.markdown([withdrawals(), reference_result()])
+
+
+class CallersReportTests(unittest.TestCase):
+    def result(self, door, outcome="pass"):
+        return results.validate({**measured(reference_result()), "kind": "callers", "door": door,
+                                 "checks": {item.id: {"outcome": outcome, "detail": "x"} for item in callers.CHECKS}})
+
+    def test_every_way_to_ask_has_a_column_and_the_questions_their_headings(self):
+        text = report.markdown([self.result(door) for door in callers.DOORS])
+        self.assertIn("| Check | asks nobody | any workload | the token's own agent | the same, for a minute at a time |", text)
+        self.assertEqual([line[3:] for line in text.splitlines() if line.endswith("?")], list(callers.QUESTIONS.values()))
+
+    def test_only_the_same_way_to_ask_is_compared_with_itself(self):
+        text = report.comparison([self.result("open"), self.result("known")], [self.result("known", "fail")])
+        self.assertIn(f"1 configuration on both sides, {len(callers.CHECKS)} checks changed.", text)
+        self.assertEqual(text.count("| the gateway takes calls from any workload |"), len(callers.CHECKS))
+        text = report.comparison([self.result("open")], [self.result("open", "fail")])
+        self.assertIn("| the gateway asks nobody |", text)

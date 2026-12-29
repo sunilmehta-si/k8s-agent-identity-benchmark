@@ -6,13 +6,15 @@ a kind cluster), with eighteen checks that each pass or fail, and times what sto
 request that was taken back. The agents are scripts: no LLM, no paid API, no GPU.
 
 > **Keycloak 26.8.4 is measured, with agents that hold a secret, a Kubernetes token, or a token or certificate from SPIRE, and agentgateway
-> v1.8.1 with it, also in front of an MCP server. So is a change of the key SPIRE signs with.** The tables in [examples/reference](examples/reference/README.md) come from a
+> v1.8.1 with it, also in front of an MCP server and with a door that asks for certificates. So is a change of the key SPIRE signs with.** The tables in [examples/reference](examples/reference/README.md) come from a
 > small reference issuer that shows each check can both pass and fail, and say nothing about any product.
 
 Some of what the runs showed: a delegated token [goes on working after the user signs out](#what-keycloak-2684-does), until it
 expires. An agent whose pod is deleted [can sign in with what it last had](#how-an-agent-signs-in-to-keycloak). With
 certificates as SPIRE makes them by default, every workload can sign in to Keycloak as every agent, and
-[within a day nobody can](#when-the-platform-changes-its-key), unless there is an authority above SPIRE's own.
+[within a day nobody can](#when-the-platform-changes-its-key), unless there is an authority above SPIRE's own. A gateway that
+wants a certificate from every caller [still takes one agent's tokens from another](#who-may-call-the-gateway), until it is told to
+compare the two.
 
 ## The five questions
 
@@ -198,11 +200,46 @@ Eight questions, three repeats with the gateway's cache on, as it is by default,
   signed out. With it off, for at most 0.1 seconds. Tokens lived 60 seconds, and the gateway forgets one 15 seconds
   before it expires: a longer-lived token would have gone on for longer.
 - **One exchange then stands for several calls**, so Keycloak's log no longer has one for each.
-- **Whoever holds both tokens is the agent.** Nothing in this set-up asks who is calling the gateway. It can be told to.
+- **Whoever holds both tokens is the agent.** Nothing in this set-up asks who is calling the gateway.
+  [It can be told to](#who-may-call-the-gateway).
 - **A refusal can look like an outage.** When another workload used the user's token with its own, Keycloak refused, and
   the caller got a 500.
 
 The [report](results/agentgateway-1.8.1/gateway.md) has every answer.
+
+## Who may call the gateway
+
+The gateway above gives whoever holds an agent's two tokens what the agent would get. It can also ask for a certificate, and every
+workload that SPIRE knows has one. Ten questions, three repeats for each way to set it up:
+
+| Check | Asks nobody | Any workload | The token's own agent | The same, for a minute at a time |
+|---|---|---|---|---|
+| `gateway-proven` | **fail** | pass | pass | pass |
+| `no-certificate` | **fail** | pass | pass | pass |
+| `forged-certificate` | skipped | pass | pass | pass |
+| `stolen-pair` | **fail** | **fail** | pass | pass |
+| `copied-certificate` | skipped | **fail** | **fail** | **fail** |
+| `expired-certificate` | skipped | pass | pass | pass |
+| `connection-ends` | skipped | **fail** | **fail** | **fail** |
+| `new-key` | skipped | pass | pass | pass |
+| `caller-logged` | **fail** | **fail** | **fail** | pass |
+
+- **A certificate alone does not help against stolen tokens.** Asking for one keeps out whoever has none. Another workload in the
+  cluster has its own, and with that and the agent's two tokens it was let in as the agent.
+- **One rule closes that.** It compares the name in the caller's certificate with the agent the token was issued to. The other
+  workload then got a 403.
+- **An open connection outlives its certificate.** The gateway looks at a certificate when a connection is opened. One opened 10
+  seconds before the end was still good for calls 120 seconds after it, when the check stopped looking. With connections limited to
+  a minute it was over after 46.9 to 48 seconds.
+- **The log does not say who called** until it is told to. By default it has an address, and in a cluster the next pod may have the
+  same one.
+- **A copy of the certificate and its key is the agent**, until the certificate ends. That is so with any key that can be read, and
+  the reason to have certificates end soon.
+- **SPIRE changing its key goes unnoticed**, with nothing to set. Keycloak
+  [needs help with the same thing](#when-the-platform-changes-its-key).
+
+[What to set](docs/gateway-with-spire.md) is on a page of its own. That a certificate is looked at only once is how TLS connections
+usually work, and no fault of the gateway's. The [report](results/agentgateway-1.8.1/callers.md) has every answer.
 
 ## What an MCP server learns behind it
 
@@ -258,12 +295,18 @@ is asked in the same manner, with `ABOVE=above` for an authority over SPIRE's:
 make keychange SIGN_IN=x509-named
 ```
 
+And who gets through a gateway that asks for a certificate, with `DOOR` as `open`, `known`, `matched` or `strict`:
+
+```bash
+make callers DOOR=matched
+```
+
 The scripts act on the kubectl context `kind-aib` and refuse any other. Images are pinned by digest in
 [deploy/versions.env](deploy/versions.env).
 
 ## Not covered yet
 
-- **agentgateway** with more than one agent, or with anything in front of it that asks who is calling.
+- **agentgateway** with more than one agent, and an MCP server behind one that asks who is calling.
 - A credential whose key cannot be copied out of the pod, and a platform key that has to be withdrawn at once.
 - Agents that call each other across trust domains.
 - MCP before 2026-07-28, which had sessions, and MCP servers other than the one here.

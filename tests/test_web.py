@@ -100,7 +100,7 @@ class CertificateTests(unittest.TestCase):
         real, own = self.identity(), certificate.private_key(key("other"))
         for wrong, why in ((certificate.forged(real, key("other")) + own, "unknown ca|decrypt error|bad certificate"),
                            (self.identity(-20, -10), "certificate expired"), (certificate.claimed_key(real) + certificate.shown(real), "decrypt error")):
-            with self.subTest(why), self.assertRaisesRegex(web.TlsRefused, f"/x: the server ended the handshake: .*({why})"):
+            with self.subTest(why), self.assertRaisesRegex(web.TlsRefused, f"the server ended the handshake: .*({why})"):
                 self.ask(wrong)
 
     def test_a_server_that_is_not_there_or_not_known_refused_nothing(self):
@@ -119,6 +119,69 @@ class CertificateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(tempfile, "tempdir", folder):
             self.ask(self.identity())
             self.assertEqual(list(Path(folder).iterdir()), [])
+
+
+class Staying(Asking):
+    """Keeps the connection, and says which one a request came over. After `/last` it is closed, after `/gone` without a word,
+    and `/old` is answered as a server of HTTP/1.0 would."""
+    protocol_version = "HTTP/1.1"
+
+    def do_GET(self):
+        shown = self.connection.getpeercert(binary_form=True) if isinstance(self.connection, ssl.SSLSocket) else None
+        body = json.dumps({"from": f"{self.client_address[0]}:{self.client_address[1]}",
+                           "subject": shown and certificate.read(certificate.pem("CERTIFICATE", shown)).subject}).encode()
+        self.protocol_version = "HTTP/1.0" if self.path == "/old" else "HTTP/1.1"
+        self.close_connection |= self.path == "/gone"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        if self.path == "/last":
+            self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class ConnectionTests(CertificateTests):
+    def setUp(self):
+        super().setUp()
+        self.trusted = self.authority.read_text()
+        self.plain = serve(self, ThreadingHTTPServer(("127.0.0.1", 0), Staying))
+        server = TlsServer(Staying, self.authority)
+        serve(self, server)
+        self.tls = server.url
+
+    def ask(self, identity):
+        with web.Connection(self.tls, self.trusted, identity) as connection:
+            return connection.request("GET", f"{self.tls}/x").json()["subject"]
+
+    def test_every_request_goes_over_the_one_connection(self):
+        for url in (self.plain, self.tls):
+            with self.subTest(url), web.Connection(url, self.trusted) as connection:
+                came = {connection.request("GET", f"{url}/x").json()["from"] for _ in range(3)}
+                self.assertEqual(came, {connection.address})
+
+    def test_one_that_was_closed_is_not_opened_again_and_says_who_ended_it(self):
+        for url in (self.plain, self.tls):
+            for last, why in (("last", "the last answer said it was the last"), ("old", "the last answer was one of HTTP/1.0"), ("gone", "the server closed the connection")):
+                with self.subTest(url=url, last=last), web.Connection(url, self.trusted) as connection:
+                    connection.request("GET", f"{url}/{last}")
+                    for _ in range(2):
+                        with self.assertRaisesRegex(web.Ended, f"/x: {why}"):
+                            connection.request("GET", f"{url}/x")
+
+    def test_the_server_is_checked_and_its_certificate_can_be_read(self):
+        with web.Connection(self.tls, self.trusted) as connection:
+            self.assertEqual(certificate.read(connection.server).dns_names, ("localhost",))
+        with web.Connection(self.plain) as connection:
+            self.assertIsNone(connection.server)
+        with self.assertRaisesRegex(SystemFailure, "certificate verify failed") as caught:
+            web.Connection(self.tls.replace("localhost", "127.0.0.1"), self.trusted)
+        self.assertNotIsInstance(caught.exception, web.TlsRefused)
+
+    def test_it_is_for_one_server_and_http(self):
+        with web.Connection(self.plain) as connection, self.assertRaisesRegex(SystemFailure, "not to where this is for"):
+            connection.request("GET", "http://elsewhere.invalid/x")
+        with self.assertRaisesRegex(SystemFailure, "not http"):
+            web.Connection("file:///etc/passwd")
 
 
 if __name__ == "__main__":

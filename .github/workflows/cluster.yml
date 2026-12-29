@@ -14,7 +14,7 @@ on:
       what:
         description: What to measure
         type: choice
-        options: [everything, checks, downscoped, withdrawals, gateway, mcp, signin, keychange]
+        options: [everything, checks, downscoped, withdrawals, gateway, mcp, signin, keychange, callers]
         default: everything
       repeats:
         description: Runs per configuration, each on its own cluster (JSON list)
@@ -332,8 +332,45 @@ jobs:
           path: out/keychange/*.json
           if-no-files-found: warn
 
+  callers:
+    # Who may call the gateway, for each way it can ask, on a cluster each: SPIRE changes its key on the way, and that is
+    # everybody's there.
+    if: contains(fromJSON('["", "everything", "callers"]'), inputs.what || '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        door: [open, known, matched, strict]
+        repeat: ${{ fromJSON(inputs.repeats || (github.event_name == 'push' && '[1]' || '[1, 2, 3]')) }}
+    env:
+      DOOR: ${{ matrix.door }}
+      REPEAT: ${{ matrix.repeat }}
+      LIFETIME: ${{ inputs.lifetime || '60' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kind
+        run: |
+          scripts/install-kind.sh "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Cluster and image
+        run: scripts/cluster-up.sh
+      - name: Who may call the gateway
+        run: scripts/callers.sh "$DOOR" out/callers "$REPEAT" "$LIFETIME"
+      - name: Diagnostics
+        if: failure()
+        run: scripts/diagnose.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: callers-${{ matrix.door }}-r${{ matrix.repeat }}
+          path: out/callers/*.json
+          if-no-files-found: warn
+
   report:
-    needs: [checks, downscoped, withdrawals, gateway, mcp, signin, keychange]
+    needs: [checks, downscoped, withdrawals, gateway, mcp, signin, keychange, callers]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -361,6 +398,11 @@ jobs:
           pattern: keychange-*
           merge-multiple: true
           path: out/keychange
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: callers-*
+          merge-multiple: true
+          path: out/callers
       - name: Side by side
         run: |
           shopt -s nullglob
@@ -395,6 +437,12 @@ jobs:
           if [ "${#runs[@]}" -gt 0 ]; then
             python3 -m agent_identity_bench report "${runs[@]}" -o out/keychange/keychange.md
             cat out/keychange/keychange.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          runs=()
+          for door in open known matched strict; do runs+=("out/callers/callers-$door-r"*.json); done
+          if [ "${#runs[@]}" -gt 0 ]; then
+            python3 -m agent_identity_bench report "${runs[@]}" -o out/callers/callers.md
+            cat out/callers/callers.md >> "$GITHUB_STEP_SUMMARY"
           fi
           ls out/*.md out/*/*.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

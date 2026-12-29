@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import keychange, results, withdrawal
+from agent_identity_bench import callers, keychange, results, withdrawal
 from agent_identity_bench.checks import Context, Finding, run_all
 from agent_identity_bench.reference import ReferenceSystem
 from tests.keys import key
@@ -74,6 +74,17 @@ class ResultTests(unittest.TestCase):
         self.assertEqual(self.good["checks"]["revocation-stops-calls"]["seconds"], 0)
         self.assertNotIn("seconds", self.good["checks"]["user-kept"])
         self.assertIsNone(Finding("pass", "x").seconds)
+
+
+class CallersResultTests(unittest.TestCase):
+    def test_the_file_has_to_say_whom_the_gateway_asked_for(self):
+        base = {**reference_result(), "kind": "callers", "checks": {item.id: {"outcome": "pass", "detail": "x"} for item in callers.CHECKS}}
+        for door in callers.DOORS:
+            self.assertEqual(results.validate({**base, "door": door})["door"], door)
+        for wrong in ({}, {"door": "ajar"}):
+            with self.subTest(wrong), self.assertRaisesRegex(results.ResultError, "door must be one of open, known, matched, strict"):
+                results.validate({**base, **wrong})
+        self.assertEqual(results.questions("callers"), callers.QUESTIONS)
 
 
 class KeyChangeResultTests(unittest.TestCase):

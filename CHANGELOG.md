@@ -5,7 +5,7 @@ All notable changes to this project. The format follows [Keep a Changelog](https
 ## [Unreleased]
 
 First stage, with Keycloak 26.8.4 measured, agents that sign in to it in three ways, SPIRE's identities among them, and
-agentgateway v1.8.1 in front of it.
+agentgateway v1.8.1 in front of it, with and without asking who is calling.
 
 ### Added
 - Results for Keycloak 26.8.4: every mode, with one agent and with two, three repeats on clusters of their own.
@@ -14,6 +14,7 @@ agentgateway v1.8.1 in front of it.
 - Results for agents that sign in with a client secret, a Kubernetes token or a JWT-SVID, three repeats each.
 - Results for agentgateway v1.8.1 in front of an MCP server, for each of the three things it can hand on.
 - Results for a change of SPIRE's signing key, three repeats for tokens, certificates, and certificates with an authority above.
+- Results for who may call agentgateway v1.8.1, three repeats for each of four ways to set it up.
 - Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
   three modes (`passthrough`, `exchange`, `delegation`).
 - An in-process reference issuer with nineteen faults, which shows that every check can pass and can fail.
@@ -32,6 +33,9 @@ agentgateway v1.8.1 in front of it.
   a Kubernetes service account token, a JWT-SVID from SPIRE, or an X509-SVID with and without a DNS name.
 - `aib keycloak keychange`: nine questions about what the agents notice when SPIRE changes the key it signs with, for tokens,
   for certificates, and for certificates with an authority above SPIRE.
+- `aib keycloak callers`: ten questions for a gateway that asks who is calling, set up to ask nobody, to take any workload with a
+  certificate, only the agent whose token it is, or that one for a minute at a time.
+- The tools speak HTTP/1.1 and keep a connection open, so that what ends a caller's connection to a gateway is the gateway.
 - `aib inspect` says which authority a certificate leads up to, and whether that one will have another name with its next key.
 - `aib agent`: an agent as a workload, in a pod with a service account of its own, and `--sign-in` to run the eighteen
   checks and the withdrawals with agents that hold no secret.
@@ -40,4 +44,5 @@ agentgateway v1.8.1 in front of it.
 - Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
 - SPIRE's keys over HTTP, by its OIDC discovery provider, and a registration entry for each of the three agents.
 - `docs/spire-with-keycloak.md`: what to set so that agents can sign in with SPIRE's identities, and still can the day after.
+- `docs/gateway-with-spire.md`: what to set so that agentgateway asks who is calling, and compares that with the token.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.

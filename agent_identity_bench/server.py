@@ -77,17 +77,27 @@ class ToolServer(ThreadingHTTPServer):
 class _Handler(BaseHTTPRequestHandler):
     server: ToolServer
     server_version, sys_version = "aib-tool", ""
-    timeout = 20
+    protocol_version = "HTTP/1.1"                   # or a gateway in front could keep no connection open, neither here nor to its caller
+    timeout = 120                                   # and one kept for later is not to be closed just as it is used
 
     def _answer(self, status: int, document: object, headers: dict[str, str] | None = None) -> None:
         body = json.dumps(document).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+    def parse_request(self) -> bool:
+        """A body that nobody here reads would be taken for the next request on the connection, so there is none after it."""
+        understood = super().parse_request()
+        if understood and ("Transfer-Encoding" in self.headers or self.command != "POST" and self.headers.get("Content-Length", "0") != "0"):
+            self.close_connection = True
+        return understood
 
     def do_GET(self) -> None:
         if self.path == "/log":
@@ -105,6 +115,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _body(self) -> bytes | None:
         """What was sent, or None after a refusal."""
         length = self.headers.get("Content-Length", "0")
+        if "Transfer-Encoding" in self.headers:
+            self._answer(411, {"reason": "a body has to say how long it is"})
+            return None
         if not length.isdecimal() or int(length) > MAX_BODY:
             self.close_connection = True
             self._answer(413, {"reason": "body too large"})

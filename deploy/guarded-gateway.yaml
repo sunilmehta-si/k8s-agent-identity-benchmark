@@ -1,0 +1,182 @@
+# agentgateway in front of the records tool once more, exchanging as in gateway.yaml and now asking who is calling. It has a
+# certificate of SPIRE's itself and takes calls only over TLS from somebody who has one too. A file for each way to ask:
+#
+# known    any workload that SPIRE knows
+# matched  and only the one that the token in X-Actor-Token was issued to: the gateway checks that token as well, and leaves it
+#          where it is for the exchange. Which workload may be which client is the naming rule in the last line of the policy
+# strict   the same, a connection being good for a minute only, and with the caller in the access log, which has a field for the
+#          identities of Istio alone (docs/facts.md)
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: guarded-gateway, namespace: aib}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: guarded-gateway
+  namespace: aib
+data:
+  known.yaml: |
+    config: {spiffe: {endpoint: "unix:///run/spire/sockets/agent.sock"}}
+    binds:
+      - port: 3000
+        listeners:
+          - name: default
+            protocol: HTTPS
+            tls: {spiffe: {}}
+            routes:
+              - name: records
+                backends:
+                  - host: records.aib.svc:8080
+                    policies:
+                      backendAuth:
+                        oauthTokenExchange:
+                          host: keycloak.aib.svc:8080
+                          path: /realms/aib/protocol/openid-connect/token
+                          clientAuth:
+                            method: clientSecretBasic
+                            clientId: planner
+                            clientSecret: {file: /secrets/planner}
+                          audiences: [records]
+                          scopes: [records.read]
+                          actorToken:
+                            source: {header: {name: x-actor-token}}
+                            tokenType: urn:ietf:params:oauth:token-type:access_token
+  matched.yaml: |
+    config: {spiffe: {endpoint: "unix:///run/spire/sockets/agent.sock"}}
+    binds:
+      - port: 3000
+        listeners:
+          - name: default
+            protocol: HTTPS
+            tls: {spiffe: {}}
+            routes:
+              - name: records
+                policies:
+                  jwtAuth:
+                    mode: strict
+                    location: {header: {name: x-actor-token}}
+                    preserveToken: true
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                  authorization:
+                    rules:
+                      - require: 'source.spiffeId == "spiffe://aib.local/ns/aib/sa/" + jwt.azp'
+                backends:
+                  - host: records.aib.svc:8080
+                    policies:
+                      backendAuth:
+                        oauthTokenExchange:
+                          host: keycloak.aib.svc:8080
+                          path: /realms/aib/protocol/openid-connect/token
+                          clientAuth:
+                            method: clientSecretBasic
+                            clientId: planner
+                            clientSecret: {file: /secrets/planner}
+                          audiences: [records]
+                          scopes: [records.read]
+                          actorToken:
+                            source: {header: {name: x-actor-token}}
+                            tokenType: urn:ietf:params:oauth:token-type:access_token
+  strict.yaml: |
+    config: {spiffe: {endpoint: "unix:///run/spire/sockets/agent.sock"}}
+    frontendPolicies:
+      http: {maxConnectionDuration: 60s}
+      accessLog: {add: {caller: source.spiffeId}}
+    binds:
+      - port: 3000
+        listeners:
+          - name: default
+            protocol: HTTPS
+            tls: {spiffe: {}}
+            routes:
+              - name: records
+                policies:
+                  jwtAuth:
+                    mode: strict
+                    location: {header: {name: x-actor-token}}
+                    preserveToken: true
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                  authorization:
+                    rules:
+                      - require: 'source.spiffeId == "spiffe://aib.local/ns/aib/sa/" + jwt.azp'
+                backends:
+                  - host: records.aib.svc:8080
+                    policies:
+                      backendAuth:
+                        oauthTokenExchange:
+                          host: keycloak.aib.svc:8080
+                          path: /realms/aib/protocol/openid-connect/token
+                          clientAuth:
+                            method: clientSecretBasic
+                            clientId: planner
+                            clientSecret: {file: /secrets/planner}
+                          audiences: [records]
+                          scopes: [records.read]
+                          actorToken:
+                            source: {header: {name: x-actor-token}}
+                            tokenType: urn:ietf:params:oauth:token-type:access_token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guarded-gateway
+  namespace: aib
+  labels: {app: guarded-gateway}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: guarded-gateway}
+  template:
+    metadata:
+      labels: {app: guarded-gateway}
+    spec:
+      serviceAccountName: guarded-gateway      # by which SPIRE knows it
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agentgateway
+          image: ${AGENTGATEWAY_IMAGE}
+          args: [-f, "/config/${DOOR}.yaml"]
+          ports:
+            - {name: https, containerPort: 3000}
+            - {name: health, containerPort: 15021}
+          startupProbe:
+            httpGet: {path: /healthz/ready, port: health}
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz/ready, port: health}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: spire, mountPath: /run/spire/sockets, readOnly: true}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: guarded-gateway}
+        - name: secrets
+          secret:
+            secretName: aib
+            items: [{key: planner, path: planner}]
+        - name: spire
+          hostPath: {path: /run/spire/sockets, type: Directory}  # acr:ignore[ACR-K8S-003] the agent's socket, read-only
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: guarded-gateway
+  namespace: aib
+spec:
+  selector: {app: guarded-gateway}
+  ports:
+    - {name: https, port: 3000, targetPort: https}

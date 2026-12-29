@@ -271,6 +271,53 @@ Read on 24 December 2026, at the same release.
   ([subscriptions.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/subscriptions.rs))
   looks at the token again once the stream is open.
 
+### Who is calling
+
+Read on 29 December 2026, at the same release. The runs of 23 December showed that whoever holds the two tokens an agent sends is
+the agent, because nothing in that set-up asks who is calling. This is about what can ask.
+
+- A listener with `tls: {spiffe: {}}` takes its own certificate from the SPIFFE Workload API and **always wants one from the
+  caller**, which has to lead up to an authority of its own trust domain
+  ([spiffe.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/control/spiffe.rs)). Any workload's will do:
+  "Use the `source.spiffeId` CEL field for applying further restrictions."
+- The certificate and the authorities are read again whenever SPIRE has new ones, for the connections made from then on (same
+  file). Nothing has to be told or started again when SPIRE changes its key.
+- `source.spiffeId` is the first `spiffe://` address in the certificate the connection was opened with
+  ([tls.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/transport/tls.rs)).
+- `jwtAuth` checks a token against the issuer's keys. It can be told to read it from any header, and with `preserveToken` leaves it
+  there ([jwt.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/jwt.rs)). So it can check the agent's own token, and the exchange still finds it.
+- Authentication runs before `authorization`, and both before the exchange
+  ([httpproxy.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/httpproxy.rs)). A rule can
+  therefore compare the caller with what the checked token says. One that is not met is a 403
+  ([proxy/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/mod.rs)).
+- Of the kinds of rules, one that denies is advised against: where its expression cannot be evaluated, it does not deny
+  ([authorization.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/authorization.rs)).
+- A certificate is looked at when a connection is opened. How long one may stay open is `maxConnectionDuration`, and by default there
+  is no limit ([frontend.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/frontend.rs)). Resuming
+  an earlier TLS session is switched off for SPIFFE, so that nobody comes back without showing a certificate.
+- The access log has a field for the caller, `src.identity`
+  ([log.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/telemetry/log.rs)). It is filled from the
+  identity in Istio's format, which a SPIFFE listener does not look for, "never interpreted as an Istio identity" (tls.rs, above).
+  So it stays empty here. A field of one's own can be added with `frontendPolicies.accessLog.add`.
+
+**What this should mean**, written before the first run. Four ways to set the gateway up: `open`, which asks nobody and is what was
+measured until now; `known`, which wants a certificate of SPIRE's; `matched`, which wants the one of the agent whose token came
+with it; and `strict`, which is `matched` with connections limited to a minute and the caller in the log. "Not asked" is where the
+question does not arise.
+
+| | open | known | matched | strict |
+|---|---|---|---|---|
+| The agent gets through | yes | yes | yes | yes |
+| It can tell that it is the gateway it talks to | no | yes | yes | yes |
+| Nobody gets in without a certificate | no | yes | yes | yes |
+| Nor with one they made themselves | not asked | yes | yes | yes |
+| Another workload cannot use both tokens the agent sent | no | no | yes | yes |
+| Nor with a copy of the agent's certificate and key | not asked | no | no | no |
+| An expired certificate opens no connection | not asked | yes | yes | yes |
+| An open connection ends with the certificate | not asked | no | no | no, but within a minute |
+| SPIRE changes its key and the agent is not turned away | not asked | yes | yes | yes |
+| The log names the caller | no | no | no | yes |
+
 ## MCP
 
 The current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28). It has no sessions: every
@@ -396,3 +443,14 @@ And [the runs of 28 December](../results/README.md), with SPIRE changing its key
   a day here, and it is every 12 hours.
 - Both of what refuses a certificate look the same from outside, `certificate unknown` while the connection is made: one that has
   expired, and one whose authority Keycloak does not know. An agent cannot tell from it which it was.
+
+And [the runs of 29 December](../results/README.md), with a gateway that asks who is calling:
+
+- As expected, the whole table. A certificate is asked for and any workload's will do, one rule holds the caller to the token, and
+  SPIRE's new key needs nothing done at the gateway or the agent.
+- As expected, no limit to an open connection by default: it was good for calls for as long as the check looked, 120 seconds after
+  its certificate had ended. With one of 60 seconds it was over 46.9 to 48 seconds after, having been opened 10 seconds before and
+  a moment earlier than the first call over it.
+- Overlooked in the first design of the checks: what stands behind the gateway can end the caller's connection. The tool spoke
+  HTTP/1.0, where a connection has one answer, and the first run saw every connection end in time and gave the certificate the
+  credit. The check now says who ended it.

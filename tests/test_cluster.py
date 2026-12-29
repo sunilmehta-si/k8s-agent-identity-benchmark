@@ -31,7 +31,7 @@ class ApiServer(ThreadingHTTPServer):
             answer = {"kind": "Status", "message": "forbidden: no"} if server.status != 200 else {}
             if server.status == 200 and self.path.endswith("tokenreviews"):
                 answer = {"status": {"authenticated": True} if server.stands else {"error": "the pod is gone"}}
-            elif server.status == 200 and self.path.endswith("/configmaps/key-change"):
+            elif server.status == 200 and self.path.endswith("/configmaps/steps"):
                 if self.command == "PATCH":
                     assert self.headers["Content-Type"] == "application/merge-patch+json"
                     server.steps |= body["data"]

@@ -1,4 +1,6 @@
 import json
+import re
+import socket
 import threading
 import unittest
 import unittest.mock
@@ -96,6 +98,28 @@ class ToolServerTests(unittest.TestCase):
         self.assertEqual(web.request("GET", f"{self.url}/healthz").status, 503)
         self.stub.answers["/keys"] = good
         self.assertEqual(web.request("GET", f"{self.url}/healthz").status, 200)
+
+    def test_a_connection_is_kept_until_somebody_ends_it(self):
+        """Behind a gateway it decides how long the caller's connection can last as well."""
+        with web.Connection(self.url) as connection:
+            for _ in range(3):
+                self.assertEqual(connection.request("POST", f"{self.url}/read").status, 401)
+            self.assertEqual(connection.request("GET", f"{self.url}/log", headers={"Connection": "close"}).headers["Connection"], "close")
+            with self.assertRaisesRegex(web.Ended, "the last answer said it was the last"):
+                connection.request("GET", f"{self.url}/log")
+
+    def test_what_is_in_a_body_is_never_taken_for_the_next_request(self):
+        address = self.url.removeprefix("http://").split(":")
+        hidden = "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n"
+        for head, status in ((f"GET /log HTTP/1.1\r\nContent-Length: {len(hidden)}", 200), ("GET /log HTTP/1.1\r\nTransfer-Encoding: chunked", 200),
+                             ("POST /read HTTP/1.1\r\nTransfer-Encoding: chunked", 411), (f"POST /read HTTP/1.1\r\nContent-Length: {len(hidden)}", 401)):
+            with self.subTest(head), socket.create_connection((address[0], int(address[1])), timeout=5) as connection:
+                connection.sendall(f"{head}\r\nHost: x\r\n\r\n{hidden}".encode())
+                connection.shutdown(socket.SHUT_WR)
+                said = b""
+                while more := connection.recv(65536):
+                    said += more
+                self.assertEqual(re.findall(rb"HTTP/1.1 (\d+)", said), [str(status).encode()])
 
     def test_requests_that_are_not_calls_are_refused(self):
         self.assertEqual(web.request("POST", f"{self.url}/read").status, 401)

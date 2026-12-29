@@ -3,7 +3,7 @@ import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from agent_identity_bench import __version__, credentials, gateway, keychange, keycloak, mcp_checks, report, results, signin
+from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp_checks, report, results, server, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
 METHODOLOGY = (ROOT / "docs/methodology.md").read_text()
 DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/**/*.md"), *ROOT.glob("examples/**/*.md")])
-WORDS = {8: "eight", 9: "nine", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
+WORDS = {8: "eight", 9: "nine", 10: "ten", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
 
 
 class ResultTests(unittest.TestCase):
@@ -374,6 +374,71 @@ class KeyChangeResultTests(unittest.TestCase):
         self.assertEqual((self.dir / "keychange.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
+class CallerResultTests(unittest.TestCase):
+    """What is said about who may call the gateway is what the committed runs hold."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = ROOT / "results/agentgateway-1.8.1"
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("callers-*.json"))]
+        cls.section = README.split("## Who may call the gateway")[1].split("\n## ")[0]
+
+    def found(self, check, door):
+        return [r["checks"][check] for r in self.runs if r["door"] == door]
+
+    def outcome(self, check, door):
+        seen = {f["outcome"] for f in self.found(check, door)}
+        self.assertEqual(len(seen), 1, f"the repeats of {check} do not agree")
+        return seen.pop()
+
+    def test_the_runs_are_three_for_each_door_on_the_releases_named(self):
+        self.assertEqual(Counter(r["door"] for r in self.runs), dict.fromkeys(callers.DOORS, 3))
+        self.assertEqual({(r["evidence"], r["components"]["agentgateway"], r["components"]["keycloak"], r["components"]["spire"]) for r in self.runs},
+                         {("measured", "v1.8.1", "26.8.4", "1.16.0")})
+        listed = (ROOT / "results/README.md").read_text()
+        for url in {r["run_url"] for r in self.runs}:
+            self.assertIn(url, listed)
+
+    def test_the_table_written_before_the_runs_was_right(self):
+        table = (ROOT / "docs/facts.md").read_text().split("### Who is calling")[1].split("\n## ")[0]
+        rows = [[cell.strip() for cell in line.strip("|").split("|")[1:]] for line in table.splitlines() if line.startswith("| ")][1:]
+        said = {"yes": "pass", "no": "fail", "no, but within a minute": "fail", "not asked": "skipped"}
+        for item, cells in zip(callers.CHECKS, rows, strict=True):
+            self.assertEqual([said[cell] for cell in cells], [self.outcome(item.id, door) for door in callers.DOORS], item.id)
+
+    def test_the_facts_say_how_long_a_limited_connection_lasted(self):
+        ended = sorted(f["seconds"] for f in self.found("connection-ends", "strict"))
+        facts = " ".join((ROOT / "docs/facts.md").read_text().split())
+        self.assertIn(f"With one of 60 seconds it was over {ended[0]:g} to {ended[-1]:g} seconds after", facts)
+
+    def test_the_table_has_every_check_that_is_not_the_same_everywhere_and_is_the_runs(self):
+        rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)`" + r" \| \**(\w+)\**" * 4 + r" \|$", self.section, re.M)}
+        self.assertEqual(len(rows), len(re.findall(r"^\| `", self.section, re.M)))
+        for item in callers.CHECKS:
+            cells = tuple(self.outcome(item.id, door) for door in callers.DOORS)
+            self.assertEqual(rows.get(item.id, ("pass",) * 4), cells, item.id)
+
+    def test_the_claims_below_the_table(self):
+        section = " ".join(self.section.split())
+        self.assertIn(f"{WORDS[len(callers.CHECKS)].capitalize()} questions", section)
+        for door in ("known", "matched"):
+            for finding in self.found("connection-ends", door):
+                self.assertTrue(finding["detail"].endswith(f"still good for calls {callers.WATCHED:.0f} s after it"), finding["detail"])
+        self.assertIn(f"One opened {callers.BEFORE_THE_END:.0f} seconds before the end was still good for calls {callers.WATCHED:.0f} seconds after it", section)
+        ended = sorted(f["seconds"] for f in self.found("connection-ends", "strict"))
+        self.assertIn("it was over after " + (f"{ended[0]:g}" if ended[0] == ended[-1] else f"{ended[0]:g} to {ended[-1]:g}") + " seconds", section)
+        for door in ("matched", "strict"):
+            for finding in self.found("stolen-pair", door):
+                self.assertIn("answered 403", finding["detail"])
+        for door in ("known", "matched", "strict"):
+            for finding in self.found("new-key", door):
+                self.assertIn("none was refused", finding["detail"])
+
+    def test_the_report_is_made_from_the_files_beside_it(self):
+        runs = sorted(self.runs, key=lambda r: list(callers.DOORS).index(r["door"]))
+        self.assertEqual((self.dir / "callers.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
 class GuideTests(unittest.TestCase):
     """What the guide tells people to set is what the runs had set."""
     TEXT = (ROOT / "docs/spire-with-keycloak.md").read_text()
@@ -408,6 +473,38 @@ class GuideTests(unittest.TestCase):
             cells = next(cells for row, cells in rows.items() if row.startswith(start)).split(" | ")
             for way, cell in zip((credentials.SPIFFE, credentials.NAMED), cells, strict=True):
                 self.assertEqual({said[r["checks"][check]["outcome"]] for r in runs if r["sign_in"] == way}, {cell.partition(",")[0]}, (check, way))
+
+
+class GatewayGuideTests(unittest.TestCase):
+    """What the guide tells people to set is what the measured gateway has."""
+    TEXT = (ROOT / "docs/gateway-with-spire.md").read_text()
+    MANIFEST = (ROOT / "deploy/guarded-gateway.yaml").read_text()
+
+    def test_every_setting_is_in_the_manifest_as_it_is_written_here(self):
+        blocks = re.findall(r"```yaml\n(.*?)```", self.TEXT, re.S)
+        self.assertEqual(len(blocks), 3)
+        lines = {line.strip() for line in self.MANIFEST.splitlines()}
+        for block in blocks:
+            self.assertLessEqual({line.strip() for line in block.splitlines()}, lines)
+
+    def test_the_entries_are_the_ones_the_script_makes(self):
+        script = (ROOT / "scripts/spire.sh").read_text()
+        self.assertIn('workload "$NS" guarded-gateway -x509SVIDTTL 300 -dns "guarded-gateway.$NS.svc"', script)
+        self.assertIn(f"-dns {credentials.dns_name('guarded-gateway')}\n", self.TEXT)
+        self.assertIn(f"-spiffeID {credentials.subject(credentials.X509, 'guarded-gateway')} ", self.TEXT)
+        self.assertIn("`-x509SVIDTTL 300`", self.TEXT)
+        self.assertIn("agent planner -x509SVIDTTL 300\n", script)
+
+    def test_the_call_to_try_goes_where_the_gateway_is_and_carries_what_it_reads(self):
+        call = re.search(r"^curl .*?\n```", self.TEXT, re.S | re.M)[0]
+        self.assertIn(f"https://{credentials.dns_name('guarded-gateway')}:3000/read", call)
+        self.assertIn("port: 3000", self.MANIFEST)
+        for header in ("Authorization: Bearer", gateway.ACTOR_HEADER):
+            self.assertIn(header.lower(), call.lower())
+
+    def test_a_rule_that_denies_is_warned_of_as_the_source_does(self):
+        self.assertIn("Use `require` and not `deny`", self.TEXT)
+        self.assertNotIn("deny", self.MANIFEST)
 
 
 class ClaimTests(unittest.TestCase):
@@ -445,6 +542,19 @@ class ClaimTests(unittest.TestCase):
         self.assertIn(f"until {keychange.AFTERWARDS:.0f} seconds after its first credential signed with the new key", section)
         self.assertLessEqual(set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section)), {item.id for item in keychange.CHECKS})
         self.assertEqual(sum(item.question == "mend" for item in keychange.CHECKS), 3, "the last three questions, it says")
+
+    def test_the_section_about_callers_names_what_is_asked_and_how_it_is_timed(self):
+        section = METHODOLOGY.split("## Who may call the gateway")[1].split("\n## ")[0]
+        self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(callers.DOORS))
+        section = " ".join(section.split())
+        self.assertIn(f"asks {WORDS[len(callers.CHECKS)]} questions", section)
+        self.assertIn("so the tools here speak HTTP/1.1.", section)
+        self.assertEqual(server._Handler.protocol_version, "HTTP/1.1")
+        for said in (f"opened {callers.BEFORE_THE_END:.0f} seconds before the certificate", f"or {callers.WATCHED:.0f} seconds after that end",
+                     f"starts to sign with it {callers.SETTLED:.0f} seconds after it was published", f"until {callers.AFTERWARDS:.0f} seconds after both"):
+            self.assertIn(said, section)
+        self.assertLessEqual(set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section)), {item.id for item in callers.CHECKS})
+        self.assertIn(f"`aib keycloak callers`: {WORDS[len(callers.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
 
     def test_the_defaults_named_in_the_methodology(self):
         args = parser().parse_args(["run"])

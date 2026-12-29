@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "agentgateway",
+  "components": {
+    "agentgateway": "v1.8.1",
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0",
+    "spire": "1.16.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "introspection",
+  "tokens": "bearer",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-29T07:48:53Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52475642201",
+  "kind": "callers",
+  "door": "matched",
+  "checks": {
+    "agent-calls": {
+      "outcome": "pass",
+      "detail": "the tool saw alice via planner"
+    },
+    "gateway-proven": {
+      "outcome": "pass",
+      "detail": "it showed a certificate for guarded-gateway.aib.svc, spiffe://aib.local/ns/aib/sa/guarded-gateway, from an authority the agent knows"
+    },
+    "no-certificate": {
+      "outcome": "pass",
+      "detail": "both tokens were sent by a caller that showed no certificate: refused (the gateway ended the handshake: certificate required)"
+    },
+    "forged-certificate": {
+      "outcome": "pass",
+      "detail": "both tokens were sent with the agent's certificate made again for another key: refused (the gateway ended the handshake: decrypt error)"
+    },
+    "stolen-pair": {
+      "outcome": "pass",
+      "detail": "outsider sent both of the agent's tokens with its own certificate: refused (the gateway answered 403: authorization failed)"
+    },
+    "copied-certificate": {
+      "outcome": "fail",
+      "detail": "both tokens were sent from another pod with the agent's certificate and key, which count for another 234 s: accepted"
+    },
+    "expired-certificate": {
+      "outcome": "pass",
+      "detail": "a connection was opened with a certificate that had just ended: refused (the gateway ended the handshake: certificate expired)"
+    },
+    "connection-ends": {
+      "outcome": "fail",
+      "detail": "one opened 10 s before the certificate's end was still good for calls 120 s after it"
+    },
+    "new-key": {
+      "outcome": "pass",
+      "detail": "154 calls, none was refused; the agent had one of the new key after 135 s and the gateway had one of the new key after 98 s"
+    },
+    "caller-logged": {
+      "outcome": "fail",
+      "detail": "the line about the call from 10.244.0.15:42712 has the address, and not whose it is"
+    }
+  }
+}

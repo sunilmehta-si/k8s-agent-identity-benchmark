@@ -42,8 +42,15 @@ takes the agent away.
 
 It goes in `keychange.py` and asks about the passage, `ctx.passage()`, which is gone through once: a question that needs another
 kind of change needs a passage of its own. A new step is a word in `STEPS`, done in `take()` in `scripts/keychange.sh`, because
-the checks have no right to do it, and by the stand-ins in `tests/fake_platform.py`. `tests/test_keychange.py` has to show the
+the checks have no right to do it (`scripts/steps.sh` has what such scripts share), and by the stand-ins in `tests/fake_platform.py`. `tests/test_keychange.py` has to show the
 answer coming out either way.
+
+## Add a question about who may call the gateway
+
+It goes in `callers.py`, is asked of every set-up in `DOORS`, and skips the ones in which it does not arise. It calls through
+`attempt()`, which takes a handshake that was ended for a refusal. Another set-up is a file in `deploy/guarded-gateway.yaml`, a
+word in `DOORS` and one in the workflow. `tests/test_callers.py` has the answers expected of each; the stand-in is
+`GuardedGateway` in `tests/fake_gateway.py`, and what it can get wrong are its attributes.
 
 ## Add a way to sign in
 

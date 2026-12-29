@@ -190,6 +190,42 @@ The checks may not do any of this themselves. They write the step they want into
 runs beside the cluster, takes it and writes down when it was done. Starting Keycloak again means its process and not its pod,
 because its database is in the pod.
 
+## Who may call the gateway
+
+A gateway that makes the exchange takes two tokens from whoever sends them. `aib keycloak callers` asks ten questions about one
+that also asks for a certificate. Its callers are the agents' pods, their certificates are SPIRE's, and the gateway is set up in
+one of four ways, each on a cluster of its own:
+
+| Set up as | Takes a call from |
+|---|---|
+| `open` | anybody, over plain HTTP; it is the [gateway above](#a-gateway-that-makes-the-exchange) with its cache on |
+| `known` | every workload that has a certificate of SPIRE's |
+| `matched` | the workload that the agent's token was issued to, by a rule that compares the two names |
+| `strict` | the same, for a minute at a time, and the caller is in the log |
+
+A handshake that the gateway ends counts as a refusal, like a 401 or a 403. An answer that never came, or a server whose
+certificate the caller cannot check, counts as none.
+
+The checks have a pod of their own and call with the certificate and key that the agent's pod gave them. So every call here that
+succeeds is one with a copy, and `copied-certificate` says so in a finding of its own. `stolen-pair` sends the same tokens with
+the outsider's own certificate.
+
+Two checks are about time and share one wait. A connection is opened 10 seconds before the certificate it is opened with ends,
+which is as late as somebody with a copy would do it, and used every second until the gateway closes it or 120 seconds after that
+end. `connection-ends` is held to the same five seconds as a withdrawal. In between, `expired-certificate` tries to open another.
+The tokens are replaced as they run out, so it is never they that end it.
+
+A connection can end for a reason that has nothing to do with the certificate, and then the check has no answer: it says who ended
+it, and is unsupported where that was before the certificate's end. The tool behind the gateway has a part in this. One that speaks
+HTTP/1.0 ends every connection after one answer, the caller's as well, so the tools here speak HTTP/1.1.
+
+For `new-key` SPIRE prepares another key and starts to sign with it 30 seconds after it was published. The agent then calls every
+second, each time with the certificate it has at that moment and over a connection of its own, until 30 seconds after both the
+agent and the gateway have shown one signed with the new key.
+
+`caller-logged` makes one call and has the gateway's log fetched. The line about that call is the one with the caller's address and
+port in it, and the question is whether it also names the workload.
+
 ## Tokens
 
 In `exchange` and `delegation`, the token for a tool is bound to the agent's key
@@ -217,8 +253,8 @@ is being tested.
 
 ## What is not covered
 
-- **agentgateway beyond one agent.** It has eight questions of its own, and thirteen in front of an MCP server, with nothing before it
-  that authenticates the caller. The eighteen checks do not go through it.
+- **agentgateway beyond one agent.** It has eight questions of its own, thirteen in front of an MCP server and ten about its callers. The
+  eighteen checks do not go through it, and the MCP server is only asked about behind one that lets anybody call.
 - **A credential that cannot be copied.** The key of an X509-SVID is in the pod, and whoever can read it there has all of it.
   One in a hardware module, or one that never leaves the SPIRE agent, could pass `copied-credential`, which nothing asked
   here can. SPIRE's experimental WIT-SVIDs, which are bound to a key too, were not tried.
@@ -226,6 +262,8 @@ is being tested.
   old key stays good to its end.
 - **The authority above SPIRE changing.** It is made once here and lives longer than the cluster. Its own change would be the
   same question one level up, only years apart and not hours.
+- **A mesh in front of the gateway**, such as Istio, which would ask for the caller's certificate in the gateway's place. Here the
+  gateway asks for itself.
 - **Where the platform's word comes from.** The checks take it that the kubelet and the SPIRE agent give a pod its own identity
   and no other. A node that was taken over can speak for every pod on it.
 - **A gateway whose own credentials are a workload's.** agentgateway signs in to Keycloak with the planner's client secret.

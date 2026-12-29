@@ -144,13 +144,17 @@ class Pods:
     def published(self) -> set[str]:
         """The names of the keys a credential of this kind can be checked with, as whoever checks one gets them."""
         if self.way in CERTIFICATES:
-            return {certificate.read(one).key_id for one in certificate.each(self.cluster.bundle())}
+            return {certificate.read(one).key_id for one in certificate.each(self.authority())}
         answer = web.request("GET", self.keys)
         document = answer.json()
         listed = document.get("keys") if isinstance(document, dict) else None
         if answer.status != 200 or not isinstance(listed, list):
             raise SystemFailure(f"{answer.where}: answered {answer.status} without keys")
         return {str(one.get("kid")) for one in listed if isinstance(one, dict)}
+
+    def authority(self) -> str:
+        """Whom to take certificates from, as SPIRE has it now: during a change of keys these are two."""
+        return self.cluster.bundle()
 
     def take(self, step: str) -> Step:
         return self.cluster.take(step)
