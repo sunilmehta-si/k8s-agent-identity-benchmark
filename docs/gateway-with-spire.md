@@ -63,6 +63,20 @@ frontendPolicies:
 A certificate is looked at when a connection is opened, and there is no limit on how long one stays open. The access log has the
 caller's address and not its name.
 
+## See whether it is right
+
+From the agent's pod, with its own certificate and its two tokens:
+
+```bash
+spire-agent api fetch x509 -write /tmp
+curl --cert /tmp/svid.0.pem --key /tmp/svid.0.key --cacert /tmp/bundle.0.pem -X POST \
+  -H "Authorization: Bearer $LOGIN" -H "x-actor-token: $ACTOR" https://guarded-gateway.aib.svc:3000/read
+```
+
+Then the same without `--cert` and `--key`, which has to end while the connection is made, and from another workload's pod with that
+one's certificate, which has to be a 403. If the last one gets an answer from the tool, the gateway asks who is calling and does
+not compare. The directory holds the key as well, so delete it afterwards.
+
 ## What is left
 
 Whoever copies the certificate and its key as well is the agent, until the certificate ends. So the time it is made for is worth

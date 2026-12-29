@@ -495,6 +495,13 @@ class GatewayGuideTests(unittest.TestCase):
         self.assertIn("`-x509SVIDTTL 300`", self.TEXT)
         self.assertIn("agent planner -x509SVIDTTL 300\n", script)
 
+    def test_the_call_to_try_goes_where_the_gateway_is_and_carries_what_it_reads(self):
+        call = re.search(r"^curl .*?\n```", self.TEXT, re.S | re.M)[0]
+        self.assertIn(f"https://{credentials.dns_name('guarded-gateway')}:3000/read", call)
+        self.assertIn("port: 3000", self.MANIFEST)
+        for header in ("Authorization: Bearer", gateway.ACTOR_HEADER):
+            self.assertIn(header.lower(), call.lower())
+
     def test_a_rule_that_denies_is_warned_of_as_the_source_does(self):
         self.assertIn("Use `require` and not `deny`", self.TEXT)
         self.assertNotIn("deny", self.MANIFEST)
