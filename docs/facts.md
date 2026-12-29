@@ -271,6 +271,33 @@ Read on 24 December 2026, at the same release.
   ([subscriptions.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/subscriptions.rs))
   looks at the token again once the stream is open.
 
+### Who is calling
+
+Read on 29 December 2026, at the same release. The runs of 23 December showed that whoever holds the two tokens an agent sends is
+the agent, because nothing in that set-up asks who is calling. This is about what can ask.
+
+- A listener with `tls: {spiffe: {}}` takes its own certificate from the SPIFFE Workload API and **always wants one from the
+  caller**, which has to lead up to an authority of its own trust domain
+  ([spiffe.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/control/spiffe.rs)). Any workload's will do:
+  "Use the `source.spiffeId` CEL field for applying further restrictions."
+- The certificate and the authorities are read again whenever SPIRE has new ones, for the connections made from then on (same
+  file). Nothing has to be told or started again when SPIRE changes its key.
+- `source.spiffeId` is the first `spiffe://` address in the certificate the connection was opened with
+  ([tls.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/transport/tls.rs)).
+- `jwtAuth` checks a token against the issuer's keys. It can be told to read it from any header, and with `preserveToken` leaves it
+  there ([jwt.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/jwt.rs)). So it can check the agent's own token, and the exchange still finds it.
+- Authentication runs before `authorization`, and both before the exchange
+  ([httpproxy.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/httpproxy.rs)). A rule can
+  therefore compare the caller with what the checked token says. One that is not met is a 403
+  ([proxy/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/mod.rs)).
+- A certificate is looked at when a connection is opened. How long one may stay open is `maxConnectionDuration`, and by default there
+  is no limit ([frontend.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/frontend.rs)). Resuming
+  an earlier TLS session is switched off for SPIFFE, so that nobody comes back without showing a certificate.
+- The access log has a field for the caller, `src.identity`
+  ([log.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/telemetry/log.rs)). It is filled from the
+  identity in Istio's format, which a SPIFFE listener does not look for, "never interpreted as an Istio identity" (tls.rs, above).
+  So it stays empty here. A field of one's own can be added with `frontendPolicies.accessLog.add`.
+
 ## MCP
 
 The current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28). It has no sessions: every
