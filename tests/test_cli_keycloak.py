@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import socket
@@ -10,13 +11,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from agent_identity_bench import cli, keychange, mcp, results, signin, web
+from agent_identity_bench import callers, cli, keychange, keycloak, mcp, results, signin, web
 from agent_identity_bench.clock import RealClock
 from agent_identity_bench.keycloak import EXCHANGE_GRANT
 from agent_identity_bench.system import SystemFailure
 from tests import fake_platform
 from tests.certificates import ROOT_NAME, TlsServer, root
 from tests.fake_keycloak import FakeKeycloak, Handler
+from tests.fake_gateway import guarded
 from tests.fake_platform import FakePlatform
 from tests.test_cli import aib
 from tests.test_server import serve
@@ -225,6 +227,27 @@ class KeycloakCommandTests(unittest.TestCase):
         self.assertEqual((code, err, seen["path"]), (0, "", "/read"), out)
         self.assertEqual((result["kind"], result["cache"], result["tokens"]), ("gateway", "off", "bearer"))
         self.assertIn("  pass        names-kept: the tool saw alice via planner\n", out)
+
+    def test_a_gateway_that_asks_who_calls_is_asked_and_its_answers_kept(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 20)[0], 0)
+        records, out, secrets = self.start_tool("records"), self.tmp / "callers.json", json.loads(self.secrets.read_text())
+        behind = keycloak.KeycloakSystem(self.url, {"records": records}, secrets, keycloak.Admin(self.url, "admin", "pw", RealClock()),
+                                         mode="delegation", lifetime=20, sender_constrained=False)
+        soon = {name: mock.patch.object(callers, name, seconds) for name, seconds in
+                {"BEFORE_THE_END": 1, "WATCHED": 1, "SETTLED": 0, "AFTERWARDS": 0.5, "TOKENS_LEFT": 5}.items()}
+        address, pods, _ = guarded(self, behind, "strict")
+        command = ("keycloak", "callers", "--url", self.url, "--secrets", self.secrets, "--records", records, "--gateway", address, "--door", "strict",
+                   "--agents", "http://NAME.invalid", "--validation", "introspection", "--lifetime", 20, "--every", 0.2, "--component", "keycloak=stand-in", "-o", out)
+        life = {**fake_platform.LIFE, "x509": dict.fromkeys(("planner", "researcher", "outsider"), 4)}
+        pods.publishes_after = 0
+        with mock.patch.object(cli.workload, "Pods", return_value=pods) as made, mock.patch.object(fake_platform, "LIFE", life), contextlib.ExitStack() as patches:
+            for patch in soon.values():
+                patches.enter_context(patch)
+            code, text, err = aib(*command)
+        self.assertEqual((code, err, made.call_args.args[0]), (0, "", "x509"), text)
+        result = results.load(out)
+        self.assertEqual((result["kind"], result["door"], result["tokens"], result.get("sign_in")), ("callers", "strict", "bearer", None))
+        self.assertIn("\nCan somebody else use what the agent sends?\n  pass        stolen-pair:", text)
 
     def test_a_gateway_nothing_gets_through_has_no_answers(self):
         self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 3)[0], 0)
