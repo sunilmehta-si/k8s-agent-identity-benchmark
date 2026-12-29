@@ -475,6 +475,31 @@ class GuideTests(unittest.TestCase):
                 self.assertEqual({said[r["checks"][check]["outcome"]] for r in runs if r["sign_in"] == way}, {cell.partition(",")[0]}, (check, way))
 
 
+class GatewayGuideTests(unittest.TestCase):
+    """What the guide tells people to set is what the measured gateway has."""
+    TEXT = (ROOT / "docs/gateway-with-spire.md").read_text()
+    MANIFEST = (ROOT / "deploy/guarded-gateway.yaml").read_text()
+
+    def test_every_setting_is_in_the_manifest_as_it_is_written_here(self):
+        blocks = re.findall(r"```yaml\n(.*?)```", self.TEXT, re.S)
+        self.assertEqual(len(blocks), 3)
+        lines = {line.strip() for line in self.MANIFEST.splitlines()}
+        for block in blocks:
+            self.assertLessEqual({line.strip() for line in block.splitlines()}, lines)
+
+    def test_the_entries_are_the_ones_the_script_makes(self):
+        script = (ROOT / "scripts/spire.sh").read_text()
+        self.assertIn('workload "$NS" guarded-gateway -x509SVIDTTL 300 -dns "guarded-gateway.$NS.svc"', script)
+        self.assertIn(f"-dns {credentials.dns_name('guarded-gateway')}\n", self.TEXT)
+        self.assertIn(f"-spiffeID {credentials.subject(credentials.X509, 'guarded-gateway')} ", self.TEXT)
+        self.assertIn("`-x509SVIDTTL 300`", self.TEXT)
+        self.assertIn("agent planner -x509SVIDTTL 300\n", script)
+
+    def test_a_rule_that_denies_is_warned_of_as_the_source_does(self):
+        self.assertIn("Use `require` and not `deny`", self.TEXT)
+        self.assertNotIn("deny", self.MANIFEST)
+
+
 class ClaimTests(unittest.TestCase):
     def test_the_questions_and_checks_are_the_ones_that_run(self):
         rows = dict(re.findall(r"^\| ([^|]*\?) \| ([^|]*) \|$", README, re.M))

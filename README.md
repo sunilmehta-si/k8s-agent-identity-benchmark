@@ -235,7 +235,7 @@ workload that SPIRE knows has one. Ten questions, three repeats for each way to 
 - **SPIRE changing its key goes unnoticed**, with nothing to set. Keycloak
   [needs help with the same thing](#when-the-platform-changes-its-key).
 
-That a certificate is looked at only once is how TLS connections
+[What to set](docs/gateway-with-spire.md) is on a page of its own. That a certificate is looked at only once is how TLS connections
 usually work, and no fault of the gateway's. The [report](results/agentgateway-1.8.1/callers.md) has every answer.
 
 ## What an MCP server learns behind it
