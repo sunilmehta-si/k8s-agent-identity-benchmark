@@ -6,13 +6,15 @@ a kind cluster), with eighteen checks that each pass or fail, and times what sto
 request that was taken back. The agents are scripts: no LLM, no paid API, no GPU.
 
 > **Keycloak 26.8.4 is measured, with agents that hold a secret, a Kubernetes token, or a token or certificate from SPIRE, and agentgateway
-> v1.8.1 with it, also in front of an MCP server. So is a change of the key SPIRE signs with.** The tables in [examples/reference](examples/reference/README.md) come from a
+> v1.8.1 with it, also in front of an MCP server and with a door that asks for certificates. So is a change of the key SPIRE signs with.** The tables in [examples/reference](examples/reference/README.md) come from a
 > small reference issuer that shows each check can both pass and fail, and say nothing about any product.
 
 Some of what the runs showed: a delegated token [goes on working after the user signs out](#what-keycloak-2684-does), until it
 expires. An agent whose pod is deleted [can sign in with what it last had](#how-an-agent-signs-in-to-keycloak). With
 certificates as SPIRE makes them by default, every workload can sign in to Keycloak as every agent, and
-[within a day nobody can](#when-the-platform-changes-its-key), unless there is an authority above SPIRE's own.
+[within a day nobody can](#when-the-platform-changes-its-key), unless there is an authority above SPIRE's own. A gateway that
+wants a certificate from every caller [still takes one agent's tokens from another](#who-may-call-the-gateway), until it is told to
+compare the two.
 
 ## The five questions
 
