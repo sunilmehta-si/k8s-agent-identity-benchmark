@@ -74,3 +74,8 @@ python3 -m agent_identity_bench inspect /tmp/svid.0.pem
 
 It says so where the subject names nobody, and where the authority will have another name with its next key. Where it says
 neither, both traps are out of the way. The directory then holds the key as well, so delete it.
+
+## The same certificate at a gateway
+
+Where the agents call their tools through agentgateway, it can ask them for the certificate too:
+[what to set there](gateway-with-spire.md).
