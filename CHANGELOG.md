@@ -14,6 +14,7 @@ agentgateway v1.8.1 in front of it.
 - Results for agents that sign in with a client secret, a Kubernetes token or a JWT-SVID, three repeats each.
 - Results for agentgateway v1.8.1 in front of an MCP server, for each of the three things it can hand on.
 - Results for a change of SPIRE's signing key, three repeats for tokens, certificates, and certificates with an authority above.
+- Results for who may call agentgateway v1.8.1, three repeats for each of four ways to set it up.
 - Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
   three modes (`passthrough`, `exchange`, `delegation`).
 - An in-process reference issuer with nineteen faults, which shows that every check can pass and can fail.
