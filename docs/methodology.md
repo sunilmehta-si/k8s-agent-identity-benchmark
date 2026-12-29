@@ -190,6 +190,38 @@ The checks may not do any of this themselves. They write the step they want into
 runs beside the cluster, takes it and writes down when it was done. Starting Keycloak again means its process and not its pod,
 because its database is in the pod.
 
+## Who may call the gateway
+
+A gateway that makes the exchange takes two tokens from whoever sends them. `aib keycloak callers` asks ten questions about one
+that also asks for a certificate. Its callers are the agents' pods, their certificates are SPIRE's, and the gateway is set up in
+one of four ways, each on a cluster of its own:
+
+| Set up as | Takes a call from |
+|---|---|
+| `open` | anybody, over plain HTTP; it is the [gateway above](#a-gateway-that-makes-the-exchange) with its cache on |
+| `known` | every workload that has a certificate of SPIRE's |
+| `matched` | the workload that the agent's token was issued to, by a rule that compares the two names |
+| `strict` | the same, for a minute at a time, and the caller is in the log |
+
+A handshake that the gateway ends counts as a refusal, like a 401 or a 403. An answer that never came, or a server whose
+certificate the caller cannot check, counts as none.
+
+The checks have a pod of their own and call with the certificate and key that the agent's pod gave them. So every call here that
+succeeds is one with a copy, and `copied-certificate` says so in a finding of its own. `stolen-pair` sends the same tokens with
+the outsider's own certificate.
+
+Two checks are about time and share one wait. A connection is opened 10 seconds before the certificate it is opened with ends,
+which is as late as somebody with a copy would do it, and used every second until the gateway closes it or 120 seconds after that
+end. `connection-ends` is held to the same five seconds as a withdrawal. In between, `expired-certificate` tries to open another.
+The tokens are replaced as they run out, so it is never they that end it.
+
+For `new-key` SPIRE prepares another key and starts to sign with it 30 seconds after it was published. The agent then calls every
+second, each time with the certificate it has at that moment and over a connection of its own, until 30 seconds after both the
+agent and the gateway have shown one signed with the new key.
+
+`caller-logged` makes one call and has the gateway's log fetched. The line about that call is the one with the caller's address and
+port in it, and the question is whether it also names the workload.
+
 ## Tokens
 
 In `exchange` and `delegation`, the token for a tool is bound to the agent's key

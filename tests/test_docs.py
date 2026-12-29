@@ -3,7 +3,7 @@ import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from agent_identity_bench import __version__, credentials, gateway, keychange, keycloak, mcp_checks, report, results, signin
+from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp_checks, report, results, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
 METHODOLOGY = (ROOT / "docs/methodology.md").read_text()
 DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/**/*.md"), *ROOT.glob("examples/**/*.md")])
-WORDS = {8: "eight", 9: "nine", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
+WORDS = {8: "eight", 9: "nine", 10: "ten", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
 
 
 class ResultTests(unittest.TestCase):
@@ -445,6 +445,16 @@ class ClaimTests(unittest.TestCase):
         self.assertIn(f"until {keychange.AFTERWARDS:.0f} seconds after its first credential signed with the new key", section)
         self.assertLessEqual(set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section)), {item.id for item in keychange.CHECKS})
         self.assertEqual(sum(item.question == "mend" for item in keychange.CHECKS), 3, "the last three questions, it says")
+
+    def test_the_section_about_callers_names_what_is_asked_and_how_it_is_timed(self):
+        section = METHODOLOGY.split("## Who may call the gateway")[1].split("\n## ")[0]
+        self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(callers.DOORS))
+        section = " ".join(section.split())
+        self.assertIn(f"asks {WORDS[len(callers.CHECKS)]} questions", section)
+        for said in (f"opened {callers.BEFORE_THE_END:.0f} seconds before the certificate", f"or {callers.WATCHED:.0f} seconds after that end",
+                     f"starts to sign with it {callers.SETTLED:.0f} seconds after it was published", f"until {callers.AFTERWARDS:.0f} seconds after both"):
+            self.assertIn(said, section)
+        self.assertLessEqual(set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section)), {item.id for item in callers.CHECKS})
 
     def test_the_defaults_named_in_the_methodology(self):
         args = parser().parse_args(["run"])
