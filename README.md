@@ -258,6 +258,12 @@ is asked in the same manner, with `ABOVE=above` for an authority over SPIRE's:
 make keychange SIGN_IN=x509-named
 ```
 
+And who gets through a gateway that asks for a certificate, with `DOOR` as `open`, `known`, `matched` or `strict`:
+
+```bash
+make callers DOOR=matched
+```
+
 The scripts act on the kubectl context `kind-aib` and refuse any other. Images are pinned by digest in
 [deploy/versions.env](deploy/versions.env).
 
