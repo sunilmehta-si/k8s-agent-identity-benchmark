@@ -253,8 +253,8 @@ is being tested.
 
 ## What is not covered
 
-- **agentgateway beyond one agent.** It has eight questions of its own, and thirteen in front of an MCP server, with nothing before it
-  that authenticates the caller. The eighteen checks do not go through it.
+- **agentgateway beyond one agent.** It has eight questions of its own, thirteen in front of an MCP server and ten about its callers. The
+  eighteen checks do not go through it, and the MCP server is only asked about behind one that lets anybody call.
 - **A credential that cannot be copied.** The key of an X509-SVID is in the pod, and whoever can read it there has all of it.
   One in a hardware module, or one that never leaves the SPIRE agent, could pass `copied-credential`, which nothing asked
   here can. SPIRE's experimental WIT-SVIDs, which are bound to a key too, were not tried.
@@ -262,6 +262,8 @@ is being tested.
   old key stays good to its end.
 - **The authority above SPIRE changing.** It is made once here and lives longer than the cluster. Its own change would be the
   same question one level up, only years apart and not hours.
+- **A mesh in front of the gateway**, such as Istio, which would ask for the caller's certificate in the gateway's place. Here the
+  gateway asks for itself.
 - **Where the platform's word comes from.** The checks take it that the kubelet and the SPIRE agent give a pod its own identity
   and no other. A node that was taken over can speak for every pod on it.
 - **A gateway whose own credentials are a workload's.** agentgateway signs in to Keycloak with the planner's client secret.
