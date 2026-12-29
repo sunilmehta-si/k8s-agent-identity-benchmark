@@ -92,6 +92,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def parse_request(self) -> bool:
+        """A body that nobody here reads would be taken for the next request on the connection, so there is none after it."""
+        understood = super().parse_request()
+        if understood and ("Transfer-Encoding" in self.headers or self.command != "POST" and self.headers.get("Content-Length", "0") != "0"):
+            self.close_connection = True
+        return understood
+
     def do_GET(self) -> None:
         if self.path == "/log":
             self._answer(200, list(self.server.tool.log))
@@ -108,6 +115,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _body(self) -> bytes | None:
         """What was sent, or None after a refusal."""
         length = self.headers.get("Content-Length", "0")
+        if "Transfer-Encoding" in self.headers:
+            self._answer(411, {"reason": "a body has to say how long it is"})
+            return None
         if not length.isdecimal() or int(length) > MAX_BODY:
             self.close_connection = True
             self._answer(413, {"reason": "body too large"})
