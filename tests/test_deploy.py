@@ -455,18 +455,17 @@ esac""")
   *"entry show"*) echo "Found 0 or 1 entries"; [ -z "$KNOWN" ] || printf 'Entry ID         : e-1\\nSPIFFE ID        : x\\n%s' "${KNOWN#1}" ;;
 esac""")
         dns = "1DNS name         : x\n"
-        # Of the five entries three are agents', and only those can have a DNS name or lose it.
-        for way, known, created, deleted in (("spiffe", "", 5, 0), ("spiffe", "1", 0, 0), ("x509", "1", 0, 0), ("x509-named", "", 5, 0), ("x509-named", "1", 3, 3), ("x509", dns, 5, 5)):
+        # Of the six entries three are agents', and only those can have a DNS name or lose it. The gateway's always has one.
+        for way, known, created, deleted in (("spiffe", "", 6, 0), ("spiffe", "1", 1, 1), ("x509", "1", 1, 1), ("x509-named", "", 6, 0), ("x509-named", "1", 4, 4), ("x509", dns, 5, 5)):
             with self.subTest(way=way, known=known):
                 done, calls = self.run_script("spire.sh", way, KNOWN=known)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual([sum(f"entry {what}" in call for call in calls) for what in ("create", "delete -entryID e-1")], [created, deleted])
-                self.assertEqual(sum(" -dns " in call for call in calls), 3 if way == "x509-named" else 0)
+                named = {call.rpartition(" -dns ")[2] for call in calls if " -dns " in call}
+                self.assertEqual(named, {credentials.dns_name(name) for name in (*(keycloak.WORKLOADS if way == "x509-named" else ()), *(["guarded-gateway"] if known != dns else []))})
         done, calls = self.run_script("spire.sh", KNOWN="")
         planner = next(call for call in calls if "entry create -spiffeID spiffe://aib.local/ns/aib/sa/planner " in call)
         self.assertIn("-parentID spiffe://aib.local/node -selector k8s:ns:aib -selector k8s:sa:planner -x509SVIDTTL 300", planner)
-        _, calls = self.run_script("spire.sh", "x509-named", KNOWN="")
-        self.assertEqual({call.rpartition(" -dns ")[2] for call in calls if " -dns " in call}, {credentials.dns_name(agent) for agent in keycloak.WORKLOADS})
 
     def test_an_authority_above_spire_is_made_once_and_only_when_asked_for(self):
         self.command("kubectl", """case "$*" in
