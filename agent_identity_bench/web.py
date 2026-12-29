@@ -139,7 +139,11 @@ def request(method: str, url: str, **options) -> Response:
 
 
 class Ended(SystemFailure):
-    """The server had closed the connection, or closed it instead of answering."""
+    """The connection is over: the server closed it, or had said with its last answer that there would be no other on it."""
+
+    def __init__(self, where: str, why: str) -> None:
+        super().__init__(f"{where}: {why}")
+        self.why = why
 
 
 class Connection:
@@ -164,6 +168,7 @@ class Connection:
                 raise TlsRefused(self.url, said) from exc
             raise SystemFailure(f"{self.url}: {exc}") from exc
         self._http.auto_open = 0                    # or it would quietly connect again
+        self._why = "the server closed the connection"
         host, port = self._http.sock.getsockname()[:2]
         self.address = f"{host}:{port}"             # this end of it, as the server sees the caller where nothing is in between
 
@@ -180,13 +185,16 @@ class Connection:
         try:
             self._http.request(method, url.removeprefix(self.url), headers={"User-Agent": "aib", **(headers or {})})
             with self._http.getresponse() as answer:
+                if answer.will_close:
+                    self._why = "the last answer said it was the last on this connection" if answer.version > 10 else \
+                        "the last answer was one of HTTP/1.0, after which there is no other"
                 content = answer.read(LIMIT + 1)
                 if len(content) > LIMIT:
                     raise SystemFailure(f"{where}: answered with more than {LIMIT} bytes")
                 return Response(answer.status, answer.headers, content, url)
         except (http.client.NotConnected, http.client.RemoteDisconnected, ConnectionError, ssl.SSLEOFError) as exc:
             self.close()
-            raise Ended(f"{where}: the connection was closed") from exc
+            raise Ended(where, self._why) from exc
         except (OSError, http.client.HTTPException) as exc:
             self.close()
             raise SystemFailure(f"{where}: {exc}") from exc

@@ -122,13 +122,16 @@ class CertificateTests(unittest.TestCase):
 
 
 class Staying(Asking):
-    """Keeps the connection, and says which one a request came over. After `/last` it is closed."""
+    """Keeps the connection, and says which one a request came over. After `/last` it is closed, after `/gone` without a word,
+    and `/old` is answered as a server of HTTP/1.0 would."""
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):
         shown = self.connection.getpeercert(binary_form=True) if isinstance(self.connection, ssl.SSLSocket) else None
         body = json.dumps({"from": f"{self.client_address[0]}:{self.client_address[1]}",
                            "subject": shown and certificate.read(certificate.pem("CERTIFICATE", shown)).subject}).encode()
+        self.protocol_version = "HTTP/1.0" if self.path == "/old" else "HTTP/1.1"
+        self.close_connection |= self.path == "/gone"
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         if self.path == "/last":
@@ -156,13 +159,14 @@ class ConnectionTests(CertificateTests):
                 came = {connection.request("GET", f"{url}/x").json()["from"] for _ in range(3)}
                 self.assertEqual(came, {connection.address})
 
-    def test_one_that_was_closed_is_not_opened_again(self):
+    def test_one_that_was_closed_is_not_opened_again_and_says_who_ended_it(self):
         for url in (self.plain, self.tls):
-            with self.subTest(url), web.Connection(url, self.trusted) as connection:
-                connection.request("GET", f"{url}/last")
-                for _ in range(2):
-                    with self.assertRaisesRegex(web.Ended, "/x: the connection was closed"):
-                        connection.request("GET", f"{url}/x")
+            for last, why in (("last", "the last answer said it was the last"), ("old", "the last answer was one of HTTP/1.0"), ("gone", "the server closed the connection")):
+                with self.subTest(url=url, last=last), web.Connection(url, self.trusted) as connection:
+                    connection.request("GET", f"{url}/{last}")
+                    for _ in range(2):
+                        with self.assertRaisesRegex(web.Ended, f"/x: {why}"):
+                            connection.request("GET", f"{url}/x")
 
     def test_the_server_is_checked_and_its_certificate_can_be_read(self):
         with web.Connection(self.tls, self.trusted) as connection:
