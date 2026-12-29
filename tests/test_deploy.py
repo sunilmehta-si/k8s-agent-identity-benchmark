@@ -343,7 +343,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_no_script_acts_on_another_cluster(self):
         self.command("kubectl", 'if [ "$1 $2" = "config current-context" ]; then echo production; else exit 97; fi')
-        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "mcp.sh", "spire.sh", "agents-up.sh", "signin.sh", "diagnose.sh"):
+        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "mcp.sh", "spire.sh", "agents-up.sh", "signin.sh", "keychange.sh", "callers.sh", "diagnose.sh"):
             with self.subTest(script=name):
                 done, calls = self.run_script(name, "delegation", 1, "introspection", self.tmp)
                 self.assertEqual((done.returncode, calls), (1, ["kubectl config current-context"]), done.stderr)
@@ -647,6 +647,7 @@ case "$*" in
   *"exec deployment/keycloak -- bash -c kill 1") echo 1 > "$ASKED.restarts"; exit 137 ;;
   *"exec deployment/keycloak "*) printf 'old\nnew\n'; exit ;;
   *"api fetch x509"*) all="$*"; agent="${all#*deployment/}"; cat "${SVID%svid}x509-${agent%% *}"; exit ;;
+  *"logs deployment/"*) echo "a line of the gateway's"; exit ;;
   *"restartCount"*) cat "$ASKED.restarts" 2>/dev/null || echo 0; exit ;;
   *"containerStatuses[0].ready"*) echo true; exit ;;
 esac'''
@@ -654,6 +655,10 @@ esac'''
     def changed(self, *script, steps=("prepare", "activate", "trust", "restart"), busy=False):
         for name in keycloak.WORKLOADS:
             self.svid(name, f"spiffe://aib.local/ns/aib/sa/{name}", credentials.dns_name(name))
+        return self.stepped("keychange.sh", script[0], self.tmp / "out", 2, 60, *script[1:], steps=steps, busy=busy)
+
+    def stepped(self, *script, steps, busy=False):
+        """The script, with checks that ask for these steps and then end."""
         asked = self.tmp / "asked"
         asked.write_text("".join(f"{step}\n" for step in steps))
         for left in self.tmp.glob("asked.*"):
@@ -661,7 +666,7 @@ esac'''
         if busy:
             (self.tmp / "asked.busy").touch()
         with mock.patch.object(type(self), "KUBECTL", self.STEPS + self.KUBECTL), mock.patch.dict(os.environ, {"ASKED": str(asked)}):
-            done, calls = self.measured("", "{}", script=("keychange.sh", script[0], self.tmp / "out", 2, 60, *script[1:]))
+            done, calls = self.measured("", "{}", script=script)
         answers = [json.loads(line)["data"] for line in (self.tmp / "asked.answers").read_text().splitlines()] if (self.tmp / "asked.answers").exists() else []
         return done, calls, answers
 
@@ -675,6 +680,24 @@ esac'''
         self.assertEqual({name: base64.b64decode(value).decode() for name, value in file.items()}, {"workloads.pem": "old\nnew"})
         args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
         self.assertEqual((args.step, args.sign_in, args.authority_above, args.tls_authority.name), ("keychange", "x509-named", False, "keycloak.pem"))
+
+    def test_the_gateway_is_asked_who_may_call_it_and_the_steps_are_taken(self):
+        for door, name, address in (("open", "gateway", "http://gateway.aib.svc:3000"), ("matched", "guarded-gateway", "https://guarded-gateway.aib.svc:3000")):
+            with self.subTest(door=door):
+                for agent in keycloak.WORKLOADS:
+                    self.svid(agent, f"spiffe://aib.local/ns/aib/sa/{agent}")
+                done, calls, answers = self.stepped("callers.sh", door, self.tmp / "out", 2, steps=("log", "prepare", "activate", "trust"))
+                self.assertEqual([(a["answered"], a.get("said"), "failed" in a) for a in answers],
+                                 [("log", "a line of the gateway's", False), ("prepare", "key-2", False), ("activate", "key-2", False), ("trust", None, True)], done.stderr)
+                self.assertEqual({call.split("localauthority ")[1].split()[0] for call in calls if "localauthority" in call}, {"x509"})
+                self.assertTrue(any(f"rollout status deployment/{name} " in call for call in calls))
+                self.assertTrue(any(f"logs deployment/{name} " in call for call in calls))
+                job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
+                args = parser().parse_args(job["containers"][0]["args"])
+                self.assertEqual((args.step, args.door, args.gateway, args.agents, args.name), ("callers", door, address, "http://NAME.aib.svc:8080", "agentgateway"))
+                self.assertEqual(job["serviceAccountName"], "checks")
+                self.assertLessEqual({"agentgateway", "keycloak", "spire", "kubernetes"}, set(dict(args.component)))
+        self.assertEqual(self.measured("", "{}", script=("callers.sh", "ajar", self.tmp / "out"))[0].returncode, 2)
 
     def test_a_key_change_with_tokens_or_with_an_authority_above_says_so(self):
         for script, kind, above in ((("spiffe",), "jwt", False), (("x509-named", "above"), "x509", True)):
