@@ -60,14 +60,17 @@ def _trusted(authority: Path | None) -> ssl.SSLContext:
     return ssl.create_default_context(cafile=str(authority) if authority else None)
 
 
-def _presenting(identity: str, authority: Path | None) -> ssl.SSLContext:
-    """With a certificate and its key to present. Python reads those from a file only, so for a moment there is one.
+def _presenting(identity: str | None, authority: Path | str | None) -> ssl.SSLContext:
+    """With a certificate and its key to present, or none to a server that may want one. Python reads those from a file only, so
+    for a moment there is one. `authority` is a file, or the text of one.
 
     TLS 1.2 at most: there a server says that it does not take a certificate before the handshake is over. In 1.3 the client is
     done first, and the refusal can be lost behind a request that is already on its way.
     """
-    context = ssl.create_default_context(cafile=str(authority) if authority else None)
+    context = ssl.create_default_context(**({"cadata": authority} if isinstance(authority, str) else {"cafile": str(authority) if authority else None}))
     context.maximum_version = ssl.TLSVersion.TLSv1_2
+    if identity is None:
+        return context
     with tempfile.NamedTemporaryFile("w", encoding="ascii") as file:        # for its owner alone, and gone at the end
         file.write(identity)
         file.flush()
@@ -79,8 +82,8 @@ def _presenting(identity: str, authority: Path | None) -> ssl.SSLContext:
 
 
 def _refused(exc: Exception) -> str | None:
-    """What the server said if it was the one to end the handshake: a TLS alert, in OpenSSL's words."""
-    cause = getattr(exc, "reason", None)
+    """What the server said if it was the one to end the handshake: a TLS alert, in OpenSSL's words. urllib wraps the error."""
+    cause = exc if isinstance(exc, ssl.SSLError) else getattr(exc, "reason", None)
     said = (cause.reason or "") if isinstance(cause, ssl.SSLError) else ""
     return said.partition("ALERT_")[2].replace("_", " ").lower() or None
 
@@ -133,3 +136,66 @@ class Browser:
 
 def request(method: str, url: str, **options) -> Response:
     return Browser().request(method, url, **options)
+
+
+class Ended(SystemFailure):
+    """The server had closed the connection, or closed it instead of answering."""
+
+
+class Connection:
+    """One connection for as many requests as it lasts. When it is gone it stays gone: opening another is for the caller to do,
+    because a server looks at a certificate only when a connection is opened."""
+
+    def __init__(self, url: str, authority: str | None = None, identity: str | None = None, timeout: float = 20) -> None:
+        """`authority`: whose word to take for the server's certificate, in PEM. `identity`: a certificate and its key, likewise."""
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise SystemFailure("refusing to open an address that is not http(s)")
+        self.url = f"{parts.scheme}://{parts.netloc}"
+        if parts.scheme == "https":
+            self._http = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=timeout, context=_presenting(identity, authority))
+        else:
+            self._http = http.client.HTTPConnection(parts.hostname, parts.port, timeout=timeout)
+        try:
+            self._http.connect()
+        except OSError as exc:
+            self.close()
+            if said := _refused(exc):
+                raise TlsRefused(self.url, said) from exc
+            raise SystemFailure(f"{self.url}: {exc}") from exc
+        self._http.auto_open = 0                    # or it would quietly connect again
+        host, port = self._http.sock.getsockname()[:2]
+        self.address = f"{host}:{port}"             # this end of it, as the server sees the caller where nothing is in between
+
+    @property
+    def server(self) -> str | None:
+        """The certificate the server showed, in PEM, or None where it had none to show."""
+        shown = self._http.sock.getpeercert(binary_form=True) if isinstance(self._http.sock, ssl.SSLSocket) else None
+        return ssl.DER_cert_to_PEM_cert(shown) if shown else None
+
+    def request(self, method: str, url: str, headers: dict[str, str] | None = None) -> Response:
+        if not url.startswith(f"{self.url}/"):
+            raise SystemFailure(f"the connection is to {self.url}, and not to where this is for")
+        where = url.split("?", 1)[0]
+        try:
+            self._http.request(method, url.removeprefix(self.url), headers={"User-Agent": "aib", **(headers or {})})
+            with self._http.getresponse() as answer:
+                content = answer.read(LIMIT + 1)
+                if len(content) > LIMIT:
+                    raise SystemFailure(f"{where}: answered with more than {LIMIT} bytes")
+                return Response(answer.status, answer.headers, content, url)
+        except (http.client.NotConnected, http.client.RemoteDisconnected, ConnectionError, ssl.SSLEOFError) as exc:
+            self.close()
+            raise Ended(f"{where}: the connection was closed") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            self.close()
+            raise SystemFailure(f"{where}: {exc}") from exc
+
+    def close(self) -> None:
+        self._http.close()
+
+    def __enter__(self) -> Connection:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
