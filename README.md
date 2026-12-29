@@ -198,7 +198,8 @@ Eight questions, three repeats with the gateway's cache on, as it is by default,
   signed out. With it off, for at most 0.1 seconds. Tokens lived 60 seconds, and the gateway forgets one 15 seconds
   before it expires: a longer-lived token would have gone on for longer.
 - **One exchange then stands for several calls**, so Keycloak's log no longer has one for each.
-- **Whoever holds both tokens is the agent.** Nothing in this set-up asks who is calling the gateway. It can be told to.
+- **Whoever holds both tokens is the agent.** Nothing in this set-up asks who is calling the gateway.
+  [It can be told to](#who-may-call-the-gateway).
 - **A refusal can look like an outage.** When another workload used the user's token with its own, Keycloak refused, and
   the caller got a 500.
 
@@ -303,7 +304,7 @@ The scripts act on the kubectl context `kind-aib` and refuse any other. Images a
 
 ## Not covered yet
 
-- **agentgateway** with more than one agent, or with anything in front of it that asks who is calling.
+- **agentgateway** with more than one agent, and an MCP server behind one that asks who is calling.
 - A credential whose key cannot be copied out of the pod, and a platform key that has to be withdrawn at once.
 - Agents that call each other across trust domains.
 - MCP before 2026-07-28, which had sessions, and MCP servers other than the one here.
