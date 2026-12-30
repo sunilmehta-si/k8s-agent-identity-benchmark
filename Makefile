@@ -14,10 +14,10 @@ HANDS_ON ?= same
 SIGN_IN ?= kubernetes
 # ABOVE: empty where SPIRE is its own authority, or above for one over it. For keychange with SIGN_IN=x509-named only.
 ABOVE ?=
-# DOOR: whom the gateway asks for, open, known, matched or strict.
+# DOOR: whom the gateway asks for, open, known, matched or strict; for `make mcp-callers` open, known, tools or route.
 DOOR ?= matched
 
-.PHONY: test reference cluster withdrawals gateway mcp signin keychange callers versions clean
+.PHONY: test reference cluster withdrawals gateway mcp signin keychange callers mcp-callers versions clean
 
 test:  ## run the unit tests
 	$(PY) -W error::SyntaxWarning -m unittest discover -s tests -t .
@@ -48,6 +48,9 @@ keychange:  ## on the same cluster, with a realm of its own: change SPIRE's sign
 
 callers:  ## on the same cluster: ask a gateway who may call it, DOOR=open, known, matched or strict
 	scripts/callers.sh $(DOOR) runs
+
+mcp-callers:  ## on the same cluster: ask a gateway who may call the MCP server behind it, DOOR=open, known, tools or route
+	scripts/mcp-callers.sh $(DOOR) runs
 
 versions:  ## which pins in deploy/versions.env have a newer release upstream, and from when it can be taken
 	$(PY) -m agent_identity_bench versions
