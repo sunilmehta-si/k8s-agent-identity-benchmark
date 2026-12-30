@@ -494,3 +494,10 @@ And [the runs of 29 December](../results/README.md), with a gateway that asks wh
 - Overlooked in the first design of the checks: what stands behind the gateway can end the caller's connection. The tool spoke
   HTTP/1.0, where a connection has one answer, and the first run saw every connection end in time and gave the certificate the
   credit. The check now says who ended it.
+
+And [the runs of 30 December](../results/README.md), with such a gateway in front of an MCP server:
+
+- As expected, the whole table, in the first run and in each repeat. The rule beside those about tools refuses another workload's call
+  as an unknown tool and shows it an empty list, and lets it open a stream. Before MCP the same rule answers all three with a 403.
+- As expected, a stream goes on after the certificate it was opened with, and is not ended by a limit of a minute to its
+  connection: it still delivered 130 seconds after it was opened.
