@@ -83,6 +83,13 @@ and a test holds, and says how many repeats agreed when not all did.
 `aib versions` says which pins in `deploy/versions.env` have a newer release and from when it can be taken: 14 days
 after publication, except to fix a security problem, and then the file says so. Bump in a pull request of its own. For
 Keycloak and agentgateway, read `docs/facts.md` again next to the new source: it is where the expectations come from.
+Run the cluster workflow on the branch, unpack its `comparison` artifact into `out`, and let `aib compare` say which answers changed:
+
+```bash
+python3 -m agent_identity_bench compare results/agentgateway-1.8.1 out/mcp-callers
+```
+
+It compares what both sides have and names what it left out.
 
 ## Before you open a pull request
 
