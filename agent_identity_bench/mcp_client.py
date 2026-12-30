@@ -27,22 +27,44 @@ def _headers(message: dict, token: str | None, extra: dict[str, str] | None) -> 
     return {**mcp.headers(message), **({"Authorization": f"Bearer {token}"} if token else {}), **(extra or {})}
 
 
-def judged(answer: web.Response) -> Reply:
-    """What the answer to a tool call means. A 5xx, or a result that is not the tool's, is evidence for nothing."""
+def _message(answer: web.Response) -> dict:
     try:
-        message = mcp.reply(answer.headers.get("Content-Type", ""), answer.body)
+        return mcp.reply(answer.headers.get("Content-Type", ""), answer.body)
     except ValueError:
-        message = {}
+        return {}
+
+
+def _refusal(answer: web.Response, message: dict) -> Reply | None:
     error = message.get("error")
     if isinstance(error, dict) and (answer.status in REFUSALS or answer.status == 200 and error.get("code") in _REFUSAL_CODES):
         return Reply(answer.status if answer.status != 200 else 400, f"answered {answer.status}: {error.get('code')} {error.get('message')}")
     if answer.status in REFUSALS:
         return Reply(answer.status, f"answered {answer.status}: {' '.join(answer.text.split())[:200]}")
+    return None
+
+
+def judged(answer: web.Response) -> Reply:
+    """What the answer to a tool call means. A 5xx, or a result that is not the tool's, is evidence for nothing."""
+    message = _message(answer)
+    if refusal := _refusal(answer, message):
+        return refusal
     result = message.get("result")
     content = result.get("structuredContent") if isinstance(result, dict) else None
     if answer.status == 200 and isinstance(content, dict) and isinstance(content.get("entry"), dict) and not result.get("isError"):
         return Reply(200, "accepted", content["entry"])
     raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
+
+
+def tools(answer: web.Response) -> list[str] | Reply:
+    """The names in the answer to tools/list, which may be none, or the refusal it was."""
+    message = _message(answer)
+    if refusal := _refusal(answer, message):
+        return refusal
+    result = message.get("result")
+    listed = result.get("tools") if isinstance(result, dict) else None
+    if answer.status == 200 and isinstance(listed, list) and all(isinstance(tool, dict) and isinstance(tool.get("name"), str) for tool in listed):
+        return sorted(tool["name"] for tool in listed)
+    raise SystemFailure(f"{answer.where}: answered {answer.status} without a list of tools: {answer.text[:300]}")
 
 
 class Stream:

@@ -36,6 +36,15 @@ class JudgementTests(unittest.TestCase):
         self.assertTrue(mcp_client.judged(answer(200, mcp.event(response(result=accepted)), "text/event-stream")).accepted)
 
 
+    def test_a_list_without_tools_is_a_list_and_one_that_is_none_is_no_answer(self):
+        for listed in ([], [{"name": "write"}, {"name": "read"}]):
+            self.assertEqual(mcp_client.tools(answer(200, response(result={"tools": listed}))), sorted(tool["name"] for tool in listed))
+        self.assertEqual(mcp_client.tools(answer(403, b"authorization failed")).reason, "answered 403: authorization failed")
+        for body in (response(result={}), response(result={"tools": ["read"]}), b"<html>"):
+            with self.subTest(body=body), self.assertRaisesRegex(SystemFailure, "without a list of tools"):
+                mcp_client.tools(answer(200, body))
+
+
 class ClientTests(ServerCase):
     def call(self, name, bearer, **extra):
         return mcp_client.judged(mcp_client.post(self.url, mcp_client.tool_call(name), bearer, extra))
@@ -44,6 +53,10 @@ class ClientTests(ServerCase):
         self.assertEqual(self.call("read", token()).entry["subject"], "alice")
         self.assertEqual([self.call("write", token()).status, self.call("read", None).status], [403, 401])
         self.assertIn("-32020", self.call("read", token(), **{mcp.NAME: "write"}).reason)
+
+    def test_the_tools_are_listed_by_name(self):
+        said = mcp_client.post(self.url, mcp.request("tools/list", {}), token())
+        self.assertEqual(mcp_client.tools(said), ["read", "write"])
 
     def test_a_stream_is_followed_to_its_end(self):
         bearer = token()
