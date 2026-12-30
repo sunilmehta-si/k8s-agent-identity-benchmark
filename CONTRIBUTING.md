@@ -8,6 +8,9 @@ pip install -e ".[test]"
 make test
 ```
 
+`make test` runs the modules at the same time and takes about a minute. `python -m tests test_callers` runs one of them, or as
+many as are named, and prints what each said as soon as it is done.
+
 The package itself uses the standard library alone. PyYAML is for the tests that read the manifests and workflows.
 
 ## Add a check
