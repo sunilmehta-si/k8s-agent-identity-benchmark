@@ -270,7 +270,7 @@ class McpResultTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dir = ROOT / "results/agentgateway-1.8.1"
-        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("mcp-*.json"))]
+        cls.runs = [run for path in sorted(cls.dir.glob("mcp-*.json")) if results.kind(run := results.load(path)) == "mcp"]
         cls.section = README.split("## What an MCP server learns behind it")[1].split("\n## ")[0]
 
     def found(self, check, hands_on):

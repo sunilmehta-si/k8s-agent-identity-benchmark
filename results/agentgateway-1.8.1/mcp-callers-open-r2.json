@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "agentgateway",
+  "components": {
+    "agentgateway": "v1.8.1",
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0",
+    "spire": "1.16.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "none",
+  "tokens": "bearer",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-30T08:10:48Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52708973082",
+  "kind": "mcp-callers",
+  "door": "open",
+  "checks": {
+    "agent-served": {
+      "outcome": "pass",
+      "detail": "it called read, was told of read, and heard of a change"
+    },
+    "no-certificate": {
+      "outcome": "fail",
+      "detail": "the agent's token was sent by a caller that showed no certificate: accepted"
+    },
+    "told-where": {
+      "outcome": "pass",
+      "detail": "refused with a 401 whose metadata names ['http://keycloak.aib.svc:8080/realms/aib']; the token came from http://keycloak.aib.svc:8080/realms/aib"
+    },
+    "stolen-call": {
+      "outcome": "fail",
+      "detail": "outsider, not asked who it is, called read with the agent's token: accepted"
+    },
+    "stolen-list": {
+      "outcome": "fail",
+      "detail": "outsider, not asked who it is, asked for the list of tools with the agent's token, and was told of read"
+    },
+    "stolen-stream": {
+      "outcome": "fail",
+      "detail": "outsider, not asked who it is, opened a stream with the agent's token, and heard of a change"
+    },
+    "stream-ends": {
+      "outcome": "skipped",
+      "detail": "nothing here looks at a certificate"
+    }
+  }
+}
