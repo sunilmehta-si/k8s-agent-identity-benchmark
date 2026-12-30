@@ -27,7 +27,9 @@ for name in ("records", "billing", "planner", "researcher", "outsider", "handove
     (private / name).write_text(found[name])
 (private / "admin-password").write_text(secrets.token_urlsafe(24))
 PY
-kubectl -n "$NS" delete deployment keycloak records billing gateway mcp-gateway planner researcher outsider --ignore-not-found --wait=true >/dev/null
+# Everything that has a secret of the last realm or remembers its keys goes with it.
+kubectl -n "$NS" delete deployment keycloak records billing gateway mcp-gateway guarded-gateway guarded-mcp-gateway planner researcher outsider \
+  --ignore-not-found --wait=true >/dev/null
 kubectl -n "$NS" create secret generic aib --from-file="$private" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 # Certificates are shown over TLS, so for those Keycloak gets one of its own, and SPIRE's authority to check the agents' by.

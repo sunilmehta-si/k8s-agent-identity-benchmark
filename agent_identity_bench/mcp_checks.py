@@ -110,19 +110,24 @@ def headers_match(ctx: Front) -> Finding:
 @check("no-token", "theft", "A call without a token gets a 401 that says where to get one")
 def no_token(ctx: Front) -> Finding:
     has, _ = legitimate(ctx)
-    answer = post(ctx.url, tool_call("read"), None)
+    return told_where(ctx.url, web.Browser(), has.token)
+
+
+def told_where(url: str, browser: web.Browser, token: str) -> Finding:
+    """Whether a client that comes without a token learns where to get one, and it is where `token` came from."""
+    answer = post(url, tool_call("read"), None, browser=browser)
     if judged(answer).status != 401:
         return verdict(False, f"a call without a token was answered with {answer.status}")
     where = mcp.challenge(answer.headers.get_all("WWW-Authenticate") or []).get("resource_metadata")
     if not where:
         return verdict(False, "refused with a 401 that does not say where the metadata is")
-    metadata = web.request("GET", where)
+    metadata = browser.request("GET", where)
     try:
         listed = metadata.json()
     except SystemFailure:
         listed = None
     servers = listed.get("authorization_servers") if metadata.status == 200 and isinstance(listed, dict) else None
-    issuer = claims_unverified(has.token).get("iss")
+    issuer = claims_unverified(token).get("iss")
     return verdict(isinstance(servers, list) and issuer in servers, f"refused with a 401 whose metadata names {servers or 'no issuer'}; "
                                                                     f"the token came from {issuer}")
 

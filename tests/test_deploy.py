@@ -14,7 +14,7 @@ from unittest import mock
 
 import yaml
 
-from agent_identity_bench import callers, certificate, cluster, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
+from agent_identity_bench import callers, certificate, cluster, credentials, keycloak, mcp, mcp_callers, mcp_checks, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
@@ -94,7 +94,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]}, where)
                 self.assertIs(container["securityContext"]["allowPrivilegeEscalation"], False, where)
                 self.assertIn("memory", container["resources"]["limits"], where)
-        self.assertEqual(len(seen), 11, seen)
+        self.assertEqual(len(seen), 12, seen)
 
     def test_no_secret_is_written_in_a_manifest(self):
         for path in MANIFESTS:
@@ -245,6 +245,48 @@ class McpGatewayTests(unittest.TestCase):
         self.assertEqual({name for name, route in self.ROUTES.items() if "mcpAuthorization" in route["policies"]}, {"nothing"})
 
 
+class GuardedMcpGatewayTests(unittest.TestCase):
+    CONFIGS = {name.removesuffix(".yaml"): yaml.safe_load(text) for name, text in one("guarded-mcp-gateway.yaml", "ConfigMap", "guarded-mcp-gateway")["data"].items()}
+    RULE = {"require": f'source.spiffeId == "{credentials.subject(credentials.X509, "")}" + jwt.azp'}
+
+    def route(self, door):
+        return self.CONFIGS[door]["binds"][0]["listeners"][0]["routes"][0]
+
+    def test_there_is_a_file_for_every_way_to_ask(self):
+        self.assertEqual({"open", *self.CONFIGS}, set(mcp_callers.DOORS))      # and open is the gateway that asks nobody
+
+    def test_each_wants_a_certificate_as_the_other_gateway_does(self):
+        other = GuardedGatewayTests.CONFIGS["known"]
+        for door, config in self.CONFIGS.items():
+            here, there = (c["binds"][0]["listeners"][0] for c in (config, other))
+            self.assertEqual(({**here, "routes": None}, config["config"]), ({**there, "routes": None}, other["config"]), door)
+
+    def test_it_is_the_one_that_asks_nobody_apart_from_its_address(self):
+        plain, here = McpGatewayTests.ROUTES["nothing"], self.route("known")
+        self.assertEqual(here["backends"], plain["backends"])
+        self.assertEqual(here["policies"]["mcpAuthorization"], plain["policies"]["mcpAuthorization"])
+        checked, other = here["policies"]["mcpAuthentication"], plain["policies"]["mcpAuthentication"]
+        self.assertEqual({**checked, "resourceMetadata": None}, {**other, "resourceMetadata": None})
+        endpoint = f"https://{credentials.dns_name('guarded-mcp-gateway')}:3000"
+        self.assertEqual(checked["resourceMetadata"], {**other["resourceMetadata"], "resource": f"{endpoint}/mcp"})
+        self.assertEqual([match["path"]["exact"] for match in here["matches"]], ["/mcp", mcp.metadata_url(f"{endpoint}/mcp").removeprefix(endpoint)])
+
+    def test_the_rule_is_in_one_place_or_the_other(self):
+        known, tools, route = (self.route(door)["policies"] for door in ("known", "tools", "route"))
+        self.assertEqual(tools, {**known, "mcpAuthorization": {"rules": [*known["mcpAuthorization"]["rules"], self.RULE]}})
+        self.assertEqual(route, {**known, "authorization": {"rules": [self.RULE]}})
+        self.assertEqual({door: config.get("frontendPolicies") for door, config in self.CONFIGS.items()},
+                         {"known": None, "tools": None, "route": {"http": {"maxConnectionDuration": "60s"}}})
+
+    def test_spire_knows_it_by_its_account_and_puts_its_address_in_the_certificate(self):
+        pod = one("guarded-mcp-gateway.yaml", "Deployment", "guarded-mcp-gateway")["spec"]["template"]["spec"]
+        self.assertIn(f'workload "$NS" {pod["serviceAccountName"]} -x509SVIDTTL 300 -dns "guarded-mcp-gateway.$NS.svc"\n', (SCRIPTS / "spire.sh").read_text())
+
+    def test_it_exchanges_nothing_and_so_holds_no_secret(self):
+        pod = one("guarded-mcp-gateway.yaml", "Deployment", "guarded-mcp-gateway")["spec"]["template"]["spec"]
+        self.assertEqual({volume["name"] for volume in pod["volumes"]}, {"config", "spire"})
+
+
 class AgentTests(unittest.TestCase):
     POD = one("agent.yaml", "Deployment", "planner")["spec"]["template"]["spec"]
 
@@ -343,7 +385,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_no_script_acts_on_another_cluster(self):
         self.command("kubectl", 'if [ "$1 $2" = "config current-context" ]; then echo production; else exit 97; fi')
-        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "mcp.sh", "spire.sh", "agents-up.sh", "signin.sh", "keychange.sh", "callers.sh", "diagnose.sh"):
+        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "mcp.sh", "spire.sh", "agents-up.sh", "signin.sh", "keychange.sh", "callers.sh", "mcp-callers.sh", "diagnose.sh"):
             with self.subTest(script=name):
                 done, calls = self.run_script(name, "delegation", 1, "introspection", self.tmp)
                 self.assertEqual((done.returncode, calls), (1, ["kubectl config current-context"]), done.stderr)
@@ -382,6 +424,9 @@ esac""")
         self.assertEqual({call[4:] for call in calls if call.startswith("key ")}, {"secrets.json", "admin-password", "records", "billing", "planner", "researcher", "outsider", "handover"})
         self.assertFalse(Path(next(call[7:] for call in calls if call.startswith("folder "))).exists())
         self.assertNotIn("--downscope", (self.tmp / "applied").read_text())
+        gone = next(call for call in calls if "delete deployment keycloak " in call).split(" deployment ")[1].split(" --")[0].split()
+        ours = {d["metadata"]["name"] for path in MANIFESTS for d in documents(path) if d["kind"] == "Deployment" and d["metadata"].get("namespace") == "aib"}
+        self.assertEqual(set(gone), ours | set(keycloak.WORKLOADS), "nothing is left that knew the realm before")
         done, _ = self.run_script("keycloak-up.sh", 60, "downscoped", APPLIED=self.tmp / "downscoped")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("tokens live 60 s, downscoped realm", done.stdout)
@@ -499,14 +544,15 @@ esac""")
   *"entry show"*) echo "Found 0 or 1 entries"; [ -z "$KNOWN" ] || printf 'Entry ID         : e-1\\nSPIFFE ID        : x\\n%s' "${KNOWN#1}" ;;
 esac""")
         dns = "1DNS name         : x\n"
-        # Of the six entries three are agents', and only those can have a DNS name or lose it. The gateway's always has one.
-        for way, known, created, deleted in (("spiffe", "", 6, 0), ("spiffe", "1", 1, 1), ("x509", "1", 1, 1), ("x509-named", "", 6, 0), ("x509-named", "1", 4, 4), ("x509", dns, 5, 5)):
+        gateways = {"guarded-gateway", "guarded-mcp-gateway"}
+        # Of the seven entries three are agents', and only those can have a DNS name or lose it. The gateways' always have one.
+        for way, known, created, deleted in (("spiffe", "", 7, 0), ("spiffe", "1", 2, 2), ("x509", "1", 2, 2), ("x509-named", "", 7, 0), ("x509-named", "1", 5, 5), ("x509", dns, 5, 5)):
             with self.subTest(way=way, known=known):
                 done, calls = self.run_script("spire.sh", way, KNOWN=known)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual([sum(f"entry {what}" in call for call in calls) for what in ("create", "delete -entryID e-1")], [created, deleted])
                 named = {call.rpartition(" -dns ")[2] for call in calls if " -dns " in call}
-                self.assertEqual(named, {credentials.dns_name(name) for name in (*(keycloak.WORKLOADS if way == "x509-named" else ()), *(["guarded-gateway"] if known != dns else []))})
+                self.assertEqual(named, {credentials.dns_name(name) for name in (*(keycloak.WORKLOADS if way == "x509-named" else ()), *(gateways if known != dns else ()))})
         done, calls = self.run_script("spire.sh", KNOWN="")
         planner = next(call for call in calls if "entry create -spiffeID spiffe://aib.local/ns/aib/sa/planner " in call)
         self.assertIn("-parentID spiffe://aib.local/node -selector k8s:ns:aib -selector k8s:sa:planner -x509SVIDTTL 300", planner)
@@ -562,6 +608,7 @@ case "$*" in
   *"get job"*) echo Complete ;;
   *"get configmap spire-bundle"*) echo certificate ;;
   *"exec deployment/spire-server"*) ;;
+  *"api fetch x509"*) all="$*"; agent="${all#*deployment/}"; cat "${SVID%svid}x509-${agent%% *}" ;;
   *"exec deployment/"*) all="$*"; agent="${all#*deployment/}"; cat "$SVID-${agent%% *}" ;;
   *"logs job/checks") cat "$LOG" ;;
 esac'''
@@ -634,10 +681,11 @@ esac'''
         job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
         self.assertEqual((job["serviceAccountName"], job["automountServiceAccountToken"]), ("default", False))
 
+    # What is asked for is replaced in one move: sed -i takes the file away for a moment, and then the checks seem to be done.
     STEPS = r'''
 case "$*" in
   *"get configmap steps"*) head -1 "$ASKED"; exit ;;
-  *"patch configmap steps"*) [ ! -e "$ASKED.busy" ] || { rm "$ASKED.busy"; exit 1; }; all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed -i.bak 1d "$ASKED"; exit ;;
+  *"patch configmap steps"*) [ ! -e "$ASKED.busy" ] || { rm "$ASKED.busy"; exit 1; }; all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed 1d "$ASKED" > "$ASKED.left"; mv "$ASKED.left" "$ASKED"; exit ;;
   *"get job checks "*) [ -s "$ASKED" ] || echo Complete; exit ;;
   *"get configmap spire-bundle"*) printf 'old\nnew\n'; exit ;;
   *"patch secret keycloak-tls"*) all="$*"; echo "${all#*-p }" > "$ASKED.file"; exit ;;
@@ -646,7 +694,6 @@ case "$*" in
   *"localauthority"*) exit 1 ;;
   *"exec deployment/keycloak -- bash -c kill 1") echo 1 > "$ASKED.restarts"; exit 137 ;;
   *"exec deployment/keycloak "*) printf 'old\nnew\n'; exit ;;
-  *"api fetch x509"*) all="$*"; agent="${all#*deployment/}"; cat "${SVID%svid}x509-${agent%% *}"; exit ;;
   *"logs deployment/"*) echo "a line of the gateway's"; exit ;;
   *"restartCount"*) cat "$ASKED.restarts" 2>/dev/null || echo 0; exit ;;
   *"containerStatuses[0].ready"*) echo true; exit ;;
@@ -698,6 +745,24 @@ esac'''
                 self.assertEqual(job["serviceAccountName"], "checks")
                 self.assertLessEqual({"agentgateway", "keycloak", "spire", "kubernetes"}, set(dict(args.component)))
         self.assertEqual(self.measured("", "{}", script=("callers.sh", "ajar", self.tmp / "out"))[0].returncode, 2)
+
+    def test_the_gateway_in_front_of_an_mcp_server_is_asked_who_may_call_it(self):
+        for agent in keycloak.WORKLOADS:
+            self.svid(agent, f"spiffe://aib.local/ns/aib/sa/{agent}")
+        for door, name in (("open", "mcp-gateway"), ("tools", "guarded-mcp-gateway"), ("route", "guarded-mcp-gateway")):
+            with self.subTest(door=door):
+                done, calls = self.measured("Complete", "{}", script=("mcp-callers.sh", door, self.tmp / "out", 2), serving="none")
+                self.assertEqual(done.returncode, 2, done.stderr)       # as above: the stub's log is no result
+                self.assertIn("tools ready: records and billing, none", done.stdout)
+                self.assertTrue(any(f"rollout status deployment/{name} " in call for call in calls))
+                job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
+                args = parser().parse_args(job["containers"][0]["args"])
+                self.assertEqual((args.step, args.door, args.agents, args.validation, args.name), ("mcp-callers", door, "http://NAME.aib.svc:8080", "none", "agentgateway"))
+                routes = McpGatewayTests.CONFIG if door == "open" else GuardedMcpGatewayTests.CONFIGS[door]
+                self.assertIn(args.endpoint, [route["policies"]["mcpAuthentication"]["resourceMetadata"]["resource"] for route in routes["binds"][0]["listeners"][0]["routes"]])
+                self.assertEqual(job["serviceAccountName"], "checks")
+                self.assertLessEqual({"agentgateway", "keycloak", "spire", "kubernetes"}, set(dict(args.component)))
+        self.assertEqual(self.measured("", "{}", script=("mcp-callers.sh", "matched", self.tmp / "out"))[0].returncode, 2)
 
     def test_a_key_change_with_tokens_or_with_an_authority_above_says_so(self):
         for script, kind, above in ((("spiffe",), "jwt", False), (("x509-named", "above"), "x509", True)):
@@ -767,6 +832,7 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(self.commands("signin", "SIGN_IN=spiffe"), ["scripts/signin.sh spiffe runs"])
         self.assertEqual(self.commands("keychange", "SIGN_IN=x509-named", "ABOVE=above"), ["scripts/keychange.sh x509-named runs 1 60 above"])
         self.assertEqual(self.commands("callers", "DOOR=known"), ["scripts/callers.sh known runs"])
+        self.assertEqual(self.commands("mcp-callers", "DOOR=route"), ["scripts/mcp-callers.sh route runs"])
 
 
 class IgnoreTests(unittest.TestCase):

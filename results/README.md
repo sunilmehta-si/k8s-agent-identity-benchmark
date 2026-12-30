@@ -16,6 +16,7 @@ Other questions than the eighteen checks:
 | the same run | the eighteen checks with agents that sign in in each of these ways but with a secret | 12, three per way | [report](keycloak-26.8.4/signin/checks.md) |
 | [52246522105](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52246522105), 28 December 2026 | what agents notice when SPIRE 1.16.0 changes the key it signs with: with a JWT-SVID, and with an X509-SVID where SPIRE is its own authority and where one is above it | 9, three per arrangement | [report](keycloak-26.8.4/keychange/keychange.md) |
 | [52475642201](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52475642201), 29 December 2026 | who may call agentgateway v1.8.1: when it asks nobody, takes any workload SPIRE 1.16.0 knows, only the agent whose token it is, or that one for a minute at a time | 12, three per set-up | [report](agentgateway-1.8.1/callers.md) |
+| [52708973082](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52708973082), 30 December 2026 | who may call an MCP server behind the same agentgateway: when it asks nobody, takes any workload SPIRE 1.16.0 knows, or compares the caller with the token by a rule about tools or by one about the request | 12, three per set-up | [report](agentgateway-1.8.1/mcp-callers.md) |
 
 The JSON files beside each report are the run's own, each with the link to it, and the reports are made from them with
 `aib report`. An earlier run with one repeat gave the same outcome on every check and is not committed. The
@@ -36,6 +37,8 @@ was wrong: the tool behind the gateway spoke HTTP/1.0, which ended every connect
 gateway's doing. The tools speak HTTP/1.1 since. [Another run](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52473850982) with one repeat then gave the outcomes of the
 three that are here. The questions for a [gateway](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52473855238) and for one [in front of an MCP server](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52473860438)
 were asked once more with the changed tools, and every outcome was the one committed.
+
+The questions about an MCP server's callers were asked [once of each set-up](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52707633209) before the three repeats, with the same outcome on every check.
 
 What the in-process reference issuer produces is in [examples/reference](../examples/reference/README.md), and is not
 a result.

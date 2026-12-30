@@ -8,6 +8,9 @@ pip install -e ".[test]"
 make test
 ```
 
+`make test` runs the modules at the same time and takes about a minute. `python -m tests test_callers` runs one of them, or as
+many as are named, and prints what each said as soon as it is done.
+
 The package itself uses the standard library alone. PyYAML is for the tests that read the manifests and workflows.
 
 ## Add a check
@@ -52,6 +55,10 @@ It goes in `callers.py`, is asked of every set-up in `DOORS`, and skips the ones
 word in `DOORS` and one in the workflow. `tests/test_callers.py` has the answers expected of each; the stand-in is
 `GuardedGateway` in `tests/fake_gateway.py`, and what it can get wrong are its attributes.
 
+One about an MCP server behind such a gateway goes in `mcp_callers.py`, which has set-ups and a stand-in of its own:
+`deploy/guarded-mcp-gateway.yaml`, and `GuardedMcpGateway` in `tests/fake_mcp_gateway.py`. A call, a list and a stream can be refused
+each in another way there, so a new kind of request needs a line about how its refusal looks.
+
 ## Add a way to sign in
 
 Its name goes into `WAYS` in `credentials.py`, with what a request then carries, and into `sources()` in `workload.py`, which
@@ -76,6 +83,13 @@ and a test holds, and says how many repeats agreed when not all did.
 `aib versions` says which pins in `deploy/versions.env` have a newer release and from when it can be taken: 14 days
 after publication, except to fix a security problem, and then the file says so. Bump in a pull request of its own. For
 Keycloak and agentgateway, read `docs/facts.md` again next to the new source: it is where the expectations come from.
+Run the cluster workflow on the branch, unpack its `comparison` artifact into `out`, and let `aib compare` say which answers changed:
+
+```bash
+python3 -m agent_identity_bench compare results/agentgateway-1.8.1 out/mcp-callers
+```
+
+It compares what both sides have and names what it left out.
 
 ## Before you open a pull request
 
