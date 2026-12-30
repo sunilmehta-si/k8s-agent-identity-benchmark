@@ -578,6 +578,7 @@ class ClaimTests(unittest.TestCase):
         self.assertIn(f"asks {WORDS[len(mcp_callers.CHECKS)]} questions", section)
         self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(mcp_callers.DOORS))
         self.assertLessEqual(set(re.findall(r"`(stream-\w+)`", section)), {item.id for item in mcp_callers.CHECKS})
+        self.assertIn(f"`aib keycloak mcp-callers`: {WORDS[len(mcp_callers.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
         self.assertIn(f"opens a stream {callers.BEFORE_THE_END:.0f} seconds before its certificate ends", section)
         self.assertIn(f"or {callers.WATCHED:.0f} seconds after the certificate did", section.replace("\n", " "))
         self.assertIn(f"{WORDS[len(callers.CHECKS)]} about its callers,\n  and {WORDS[len(mcp_callers.CHECKS)]} about the callers of an MCP server", METHODOLOGY)
