@@ -92,7 +92,8 @@ def comparison(before: list[dict], after: list[dict]) -> str:
 _SIGNS_IN = {"secret": "a client secret", "kubernetes": "a Kubernetes token", "spiffe": "a JWT-SVID", "x509": "an X509-SVID",
              "x509-named": "an X509-SVID that has a DNS name"}
 _AUTHORITY = {"spire": "SPIRE its own authority", "above": "an authority above SPIRE"}
-_DOOR = {"open": "asks nobody", "known": "any workload", "matched": "the token's own agent", "strict": "the same, for a minute at a time"}
+_DOOR = {"open": "asks nobody", "known": "any workload", "matched": "the token's own agent", "strict": "the same, for a minute at a time",
+         "tools": "the token's own agent, by a rule about tools", "route": "the token's own agent, by a rule about the request"}
 _HANDS_ON = {"nothing": "hands on nothing", "same": "hands on the same token", "exchanged": "hands on an exchanged token"}
 
 
