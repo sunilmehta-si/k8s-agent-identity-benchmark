@@ -301,6 +301,12 @@ And who gets through a gateway that asks for a certificate, with `DOOR` as `open
 make callers DOOR=matched
 ```
 
+The same about an MCP server behind such a gateway, with `DOOR` as `open`, `known`, `tools` or `route`:
+
+```bash
+make mcp-callers DOOR=route
+```
+
 The scripts act on the kubectl context `kind-aib` and refuse any other. Images are pinned by digest in
 [deploy/versions.env](deploy/versions.env).
 

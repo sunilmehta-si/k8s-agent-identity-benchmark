@@ -583,6 +583,13 @@ class ClaimTests(unittest.TestCase):
         self.assertIn(f"or {callers.WATCHED:.0f} seconds after the certificate did", section.replace("\n", " "))
         self.assertIn(f"{WORDS[len(callers.CHECKS)]} about its callers,\n  and {WORDS[len(mcp_callers.CHECKS)]} about the callers of an MCP server", METHODOLOGY)
 
+    def test_the_readme_names_every_way_to_set_up_the_gateways(self):
+        for target, asked in (("callers", callers), ("mcp-callers", mcp_callers)):
+            *others, last = (f"`{door}`" for door in asked.DOORS)
+            said = re.search(rf"`DOOR` as ([^:]*):\n\n```bash\nmake {target} DOOR=(\w+)", README)
+            self.assertEqual(said[1], f"{', '.join(others)} or {last}")
+            self.assertIn(said[2], asked.DOORS)
+
     def test_the_questions_about_signing_in_are_the_ones_described(self):
         section = METHODOLOGY.split("## How the agents sign in")[1].split("\n## ")[0]
         self.assertIn(f"asks {WORDS[len(signin.CHECKS)]} questions", section)
