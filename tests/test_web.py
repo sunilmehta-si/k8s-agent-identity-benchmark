@@ -103,6 +103,12 @@ class CertificateTests(unittest.TestCase):
             with self.subTest(why), self.assertRaisesRegex(web.TlsRefused, f"the server ended the handshake: .*({why})"):
                 self.ask(wrong)
 
+    def test_whoever_comes_without_a_certificate_can_know_the_authority_by_its_text(self):
+        said = web.Browser(authority=self.authority.read_text()).request("POST", self.url, form={"a": "b"}).json()
+        self.assertIsNone(said["subject"])
+        with self.assertRaisesRegex(SystemFailure, "the authority to check the server by cannot be read"):
+            web.Browser(authority="no certificate")
+
     def test_a_server_that_is_not_there_or_not_known_refused_nothing(self):
         for url in ("https://localhost:1/x", self.url):
             with self.assertRaises(SystemFailure) as caught:
