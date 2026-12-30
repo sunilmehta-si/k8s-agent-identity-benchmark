@@ -376,14 +376,15 @@ class KeyChangeResultTests(unittest.TestCase):
         self.assertEqual((self.dir / "keychange.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
-class CallerResultTests(unittest.TestCase):
-    """What is said about who may call the gateway is what the committed runs hold."""
+class _AtTheDoor:
+    """What is true of the runs about either gateway that asks who is calling."""
+    ASKED, KIND, SECTION, FACTS = callers, "callers", "## Who may call the gateway", "### Who is calling"
 
     @classmethod
     def setUpClass(cls):
         cls.dir = ROOT / "results/agentgateway-1.8.1"
-        cls.runs = [results.load(path) for path in sorted(cls.dir.glob("callers-*.json"))]
-        cls.section = README.split("## Who may call the gateway")[1].split("\n## ")[0]
+        cls.runs = [results.load(path) for path in sorted(cls.dir.glob(f"{cls.KIND}-*.json"))]
+        cls.section = README.split(f"{cls.SECTION}\n")[1].split("\n## ")[0]
 
     def found(self, check, door):
         return [r["checks"][check] for r in self.runs if r["door"] == door]
@@ -394,7 +395,7 @@ class CallerResultTests(unittest.TestCase):
         return seen.pop()
 
     def test_the_runs_are_three_for_each_door_on_the_releases_named(self):
-        self.assertEqual(Counter(r["door"] for r in self.runs), dict.fromkeys(callers.DOORS, 3))
+        self.assertEqual(Counter(r["door"] for r in self.runs), dict.fromkeys(self.ASKED.DOORS, 3))
         self.assertEqual({(r["evidence"], r["components"]["agentgateway"], r["components"]["keycloak"], r["components"]["spire"]) for r in self.runs},
                          {("measured", "v1.8.1", "26.8.4", "1.16.0")})
         listed = (ROOT / "results/README.md").read_text()
@@ -402,23 +403,31 @@ class CallerResultTests(unittest.TestCase):
             self.assertIn(url, listed)
 
     def test_the_table_written_before_the_runs_was_right(self):
-        table = (ROOT / "docs/facts.md").read_text().split("### Who is calling")[1].split("\n## ")[0]
+        table = re.split("\n##+ ", (ROOT / "docs/facts.md").read_text().split(f"{self.FACTS}\n")[1])[0]
         rows = [[cell.strip() for cell in line.strip("|").split("|")[1:]] for line in table.splitlines() if line.startswith("| ")][1:]
         said = {"yes": "pass", "no": "fail", "no, but within a minute": "fail", "not asked": "skipped"}
-        for item, cells in zip(callers.CHECKS, rows, strict=True):
-            self.assertEqual([said[cell] for cell in cells], [self.outcome(item.id, door) for door in callers.DOORS], item.id)
+        for item, cells in zip(self.ASKED.CHECKS, rows, strict=True):
+            self.assertEqual([said[cell] for cell in cells], [self.outcome(item.id, door) for door in self.ASKED.DOORS], item.id)
+
+    def test_the_table_has_every_check_that_is_not_the_same_everywhere_and_is_the_runs(self):
+        rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)`" + r" \| \**(\w+)\**" * 4 + r" \|$", self.section, re.M)}
+        self.assertEqual(len(rows), len(re.findall(r"^\| `", self.section, re.M)))
+        for item in self.ASKED.CHECKS:
+            cells = tuple(self.outcome(item.id, door) for door in self.ASKED.DOORS)
+            self.assertEqual(rows.get(item.id, ("pass",) * 4), cells, item.id)
+
+    def test_the_report_is_made_from_the_files_beside_it(self):
+        runs = sorted(self.runs, key=lambda r: list(self.ASKED.DOORS).index(r["door"]))
+        self.assertEqual((self.dir / f"{self.KIND}.md").read_text(encoding="utf-8"), report.markdown(runs))
+
+
+class CallerResultTests(_AtTheDoor, unittest.TestCase):
+    """What is said about who may call the gateway is what the committed runs hold."""
 
     def test_the_facts_say_how_long_a_limited_connection_lasted(self):
         ended = sorted(f["seconds"] for f in self.found("connection-ends", "strict"))
         facts = " ".join((ROOT / "docs/facts.md").read_text().split())
         self.assertIn(f"With one of 60 seconds it was over {ended[0]:g} to {ended[-1]:g} seconds after", facts)
-
-    def test_the_table_has_every_check_that_is_not_the_same_everywhere_and_is_the_runs(self):
-        rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)`" + r" \| \**(\w+)\**" * 4 + r" \|$", self.section, re.M)}
-        self.assertEqual(len(rows), len(re.findall(r"^\| `", self.section, re.M)))
-        for item in callers.CHECKS:
-            cells = tuple(self.outcome(item.id, door) for door in callers.DOORS)
-            self.assertEqual(rows.get(item.id, ("pass",) * 4), cells, item.id)
 
     def test_the_claims_below_the_table(self):
         section = " ".join(self.section.split())
@@ -435,10 +444,6 @@ class CallerResultTests(unittest.TestCase):
         for door in ("known", "matched", "strict"):
             for finding in self.found("new-key", door):
                 self.assertIn("none was refused", finding["detail"])
-
-    def test_the_report_is_made_from_the_files_beside_it(self):
-        runs = sorted(self.runs, key=lambda r: list(callers.DOORS).index(r["door"]))
-        self.assertEqual((self.dir / "callers.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
 class GuideTests(unittest.TestCase):
