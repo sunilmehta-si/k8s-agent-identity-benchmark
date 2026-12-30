@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from agent_identity_bench.cli import VALIDATIONS
-from agent_identity_bench.callers import DOORS
+from agent_identity_bench import callers, mcp_callers
 from agent_identity_bench.credentials import SECRET, WAYS
 from agent_identity_bench.mcp_checks import HANDS_ON
 from agent_identity_bench.system import AGENTS, MODES
@@ -108,11 +108,13 @@ class ClusterTests(unittest.TestCase):
         self.assertEqual(reported.split(), ["-".join(filter(None, agents)) for agents in asked])
 
     def test_the_gateway_is_asked_in_every_way_and_reported_in_that_order(self):
-        job = self.JOBS["callers"]
-        self.assertEqual(job["strategy"]["matrix"]["door"], list(DOORS))
-        self.assertTrue(any("scripts/callers.sh" in s.get("run", "") for s in job["steps"]))
-        reported = re.search(r'for door in (.*); do runs\+=\("out/callers/callers-\$door-r"\*\.json\)', self.JOBS["report"]["steps"][-2]["run"])[1]
-        self.assertEqual(reported.split(), list(DOORS))
+        for name, asked in (("callers", callers), ("mcp-callers", mcp_callers)):
+            with self.subTest(name):
+                job = self.JOBS[name]
+                self.assertEqual(job["strategy"]["matrix"]["door"], list(asked.DOORS))
+                self.assertIn(f'scripts/{name}.sh "$DOOR" out/{name} "$REPEAT" "$LIFETIME"', [s.get("run") for s in job["steps"]])
+                reported = re.search(rf'for door in (.*); do runs\+=\("out/{name}/{name}-\$door-r"\*\.json\)', self.JOBS["report"]["steps"][-2]["run"])[1]
+                self.assertEqual(reported.split(), list(asked.DOORS))
 
     def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
         parts = set(self.JOBS) - {"report"}
