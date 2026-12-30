@@ -320,6 +320,30 @@ question does not arise.
 | SPIRE changes its key and the agent is not turned away | not asked | yes | yes | yes |
 | The log names the caller | no | no | no | yes |
 
+### Who is calling an MCP server
+
+Read on 30 December 2026, at the same release. A gateway in front of an MCP server can ask for a certificate in the same way. There
+are two places for the rule that compares the caller with the token, and they do not cover the same.
+
+- **`mcpAuthorization`** has rules about tools, prompts, resources and tasks
+  ([rbac.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/rbac.rs)). They are asked when a tool is
+  called, and for each tool in a list, which leaves out what is not allowed
+  ([handler.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/handler.rs)). They can use
+  `source.spiffeId`, for the request they look at still has what is known about its connection.
+- For `subscriptions/listen` they are asked about each resource somebody subscribes to, and about nothing else
+  ([session.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/session.rs)). Who only wants to hear
+  that the list of tools changed is asked for a valid token and no more.
+- **`authorization`** is about the whole request. On a route with `mcpAuthentication` it runs after the token was checked and before
+  MCP is looked at, and has the claims
+  ([types/local.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/local.rs),
+  [httpproxy.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/httpproxy.rs)).
+- A call without a token gets its 401 and the address of the metadata before either rule is asked, and the metadata is served without
+  one ([types/agent.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/agent.rs)).
+- At the end of `maxConnectionDuration` a connection is not cut. It is asked to end when the answer under way is complete
+  ([drain.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/core/src/drain.rs),
+  [gateway.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/gateway.rs)). A stream is one answer
+  that has no end.
+
 ## MCP
 
 The current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28). It has no sessions: every
