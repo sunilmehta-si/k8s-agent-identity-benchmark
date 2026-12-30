@@ -36,5 +36,8 @@ keys are served over plain HTTP here: whoever can change them on the way can sig
 The gateway in `deploy/gateway.yaml` takes both tokens of an agent from anybody, over plain HTTP, because what that means is one of
 the questions. `deploy/guarded-gateway.yaml` asks who is calling, and still signs in to Keycloak with a secret that is in its pod.
 
+Behind `deploy/guarded-mcp-gateway.yaml` the MCP server is started with `--validation none` and believes whoever reaches it. Nothing
+here keeps a pod from going there past the gateway. A server run like that needs a network policy, or a check of its own.
+
 `agent_identity_bench/certificate.py` reads a certificate and verifies nothing about it. It also makes forgeries, and key files
 that claim a certificate, for the checks to see refused. Neither gets past a TLS library that looks.
