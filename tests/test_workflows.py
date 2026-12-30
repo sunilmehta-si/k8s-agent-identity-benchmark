@@ -113,8 +113,10 @@ class ClusterTests(unittest.TestCase):
                 job = self.JOBS[name]
                 self.assertEqual(job["strategy"]["matrix"]["door"], list(asked.DOORS))
                 self.assertIn(f'scripts/{name}.sh "$DOOR" out/{name} "$REPEAT" "$LIFETIME"', [s.get("run") for s in job["steps"]])
-                reported = re.search(rf'for door in (.*); do runs\+=\("out/{name}/{name}-\$door-r"\*\.json\)', self.JOBS["report"]["steps"][-2]["run"])[1]
-                self.assertEqual(reported.split(), list(asked.DOORS))
+                said = self.JOBS["report"]["steps"][-2]["run"]
+                self.assertIn(name, re.search(r"for asked in (callers.*); do", said)[1].split())
+                reported = re.search(r'for door in (.*); do runs\+=\("out/\$asked/\$asked-\$door-r"\*\.json\)', said)[1]
+                self.assertEqual([door for door in reported.split() if door in asked.DOORS], list(asked.DOORS))
 
     def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
         parts = set(self.JOBS) - {"report"}
