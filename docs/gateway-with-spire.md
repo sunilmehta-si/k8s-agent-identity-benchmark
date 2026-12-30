@@ -100,6 +100,20 @@ Then the same without `--cert` and `--key`, which has to end while the connectio
 one's certificate, which has to be a 403. If the last one gets an answer from the tool, the gateway asks who is calling and does
 not compare. The directory holds the key as well, so delete it afterwards.
 
+In front of an MCP server a call is not enough to try, for the rule in the wrong place refuses that too. Open a stream from the other
+workload's pod, with its own certificate and the agent's token:
+
+```bash
+curl --cert /tmp/svid.0.pem --key /tmp/svid.0.key --cacert /tmp/bundle.0.pem -N -X POST https://guarded-mcp-gateway.aib.svc:3000/mcp \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2026-07-28" -H "Mcp-Method: subscriptions/listen" -d '{"jsonrpc": "2.0", "id": 1,
+    "method": "subscriptions/listen", "params": {"notifications": {"toolsListChanged": true}, "_meta": {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {},
+    "io.modelcontextprotocol/clientInfo": {"name": "curl", "version": "1"}}}}'
+```
+
+A 403 is right. A stream that stays open means that the rule is only asked about tools.
+
 ## What is left
 
 Whoever copies the certificate and its key as well is the agent, until the certificate ends. So the time it is made for is worth

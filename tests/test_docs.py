@@ -1,9 +1,11 @@
+import json
 import re
+import shlex
 import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp_callers, mcp_checks, report, results, server, signin
+from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp, mcp_callers, mcp_checks, report, results, server, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -504,11 +506,23 @@ class GatewayGuideTests(unittest.TestCase):
         self.assertIn("agent planner -x509SVIDTTL 300\n", script)
 
     def test_the_call_to_try_goes_where_the_gateway_is_and_carries_what_it_reads(self):
-        call = re.search(r"^curl .*?\n```", self.TEXT, re.S | re.M)[0]
+        call = re.search(r"^curl .*?\n```", self.TEXT.split("## See whether it is right")[1], re.S | re.M)[0]
         self.assertIn(f"https://{credentials.dns_name('guarded-gateway')}:3000/read", call)
         self.assertIn("port: 3000", self.MANIFEST)
         for header in ("Authorization: Bearer", gateway.ACTOR_HEADER):
             self.assertIn(header.lower(), call.lower())
+
+    def test_the_stream_to_try_is_asked_for_as_the_checks_ask_for_theirs(self):
+        call = re.findall(r"^curl .*?\n```", self.TEXT.split("## See whether it is right")[1], re.S | re.M)[1].removesuffix("\n```")
+        words = shlex.split(call)
+        sent, body = dict(words[n + 1].split(": ", 1) for n, word in enumerate(words) if word == "-H"), json.loads(words[words.index("-d") + 1])
+        ours = mcp.request("subscriptions/listen", {"notifications": {"toolsListChanged": True}})
+        ours["params"]["_meta"][f"{mcp.META}/clientInfo"] = {"name": "curl", "version": "1"}
+        self.assertEqual(body, ours)
+        self.assertEqual(sent, {**mcp.headers(ours), "Authorization": "Bearer $TOKEN", "Content-Type": "application/json"})
+        address = words[words.index("POST") + 1]
+        self.assertIn(f"resource: {address}\n", self.MCP_MANIFEST)
+        self.assertIn(f"https://{credentials.dns_name('guarded-mcp-gateway')}:3000/", address)
 
     def test_a_rule_that_denies_is_warned_of_as_the_source_does(self):
         self.assertIn("Use `require` and not `deny`", self.TEXT)
