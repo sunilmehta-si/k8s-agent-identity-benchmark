@@ -6,8 +6,8 @@ from pathlib import Path
 
 import yaml
 
-from agent_identity_bench.cli import VALIDATIONS
 from agent_identity_bench import callers, mcp_callers
+from agent_identity_bench.cli import VALIDATIONS
 from agent_identity_bench.credentials import SECRET, WAYS
 from agent_identity_bench.mcp_checks import HANDS_ON
 from agent_identity_bench.system import AGENTS, MODES

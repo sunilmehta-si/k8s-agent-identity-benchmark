@@ -36,7 +36,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[test]"
-      - run: python -W error::SyntaxWarning -m unittest discover -s tests -t . -v
+      - run: python -W error::SyntaxWarning -m tests
 
   image:
     # The cluster workflow runs on main only, so without this a Dockerfile change would meet its first build after the merge.

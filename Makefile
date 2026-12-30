@@ -20,7 +20,7 @@ DOOR ?= matched
 .PHONY: test reference cluster withdrawals gateway mcp signin keychange callers mcp-callers versions clean
 
 test:  ## run the unit tests
-	$(PY) -W error::SyntaxWarning -m unittest discover -s tests -t .
+	$(PY) -W error::SyntaxWarning -m tests
 
 reference:  ## run the checks against the in-process reference issuer; no cluster needed
 	$(PY) -m agent_identity_bench run --mode $(MODE) --hops $(HOPS)
