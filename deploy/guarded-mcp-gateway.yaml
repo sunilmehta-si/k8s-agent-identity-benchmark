@@ -1,0 +1,174 @@
+# agentgateway in front of the records tool as an MCP server, handing nothing on as in mcp-gateway.yaml, and now asking who is
+# calling. It has a certificate of SPIRE's itself and takes calls only over TLS from somebody who has one too. There are two
+# places for the rule that compares the caller with the token, and a file for each:
+#
+# known  any workload that SPIRE knows
+# tools  and only the one the token was issued to, by a rule beside those about tools: it is asked about each tool, called or listed
+# route  the same rule for the whole request, asked before MCP is looked at, and a connection being good for a minute only
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: guarded-mcp-gateway, namespace: aib}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: guarded-mcp-gateway
+  namespace: aib
+data:
+  known.yaml: |
+    config: {spiffe: {endpoint: "unix:///run/spire/sockets/agent.sock"}}
+    binds:
+      - port: 3000
+        listeners:
+          - name: default
+            protocol: HTTPS
+            tls: {spiffe: {}}
+            routes:
+              - name: records
+                matches:
+                  - path: {exact: /mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [records]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: https://guarded-mcp-gateway.aib.svc:3000/mcp
+                      scopesSupported: [records.read, records.write]
+                  mcpAuthorization:
+                    rules:
+                      - 'mcp.tool.name == "read"'
+                      - 'mcp.tool.name == "write" && jwt.scope.contains("records.write")'
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+  tools.yaml: |
+    config: {spiffe: {endpoint: "unix:///run/spire/sockets/agent.sock"}}
+    binds:
+      - port: 3000
+        listeners:
+          - name: default
+            protocol: HTTPS
+            tls: {spiffe: {}}
+            routes:
+              - name: records
+                matches:
+                  - path: {exact: /mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [records]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: https://guarded-mcp-gateway.aib.svc:3000/mcp
+                      scopesSupported: [records.read, records.write]
+                  mcpAuthorization:
+                    rules:
+                      - 'mcp.tool.name == "read"'
+                      - 'mcp.tool.name == "write" && jwt.scope.contains("records.write")'
+                      - require: 'source.spiffeId == "spiffe://aib.local/ns/aib/sa/" + jwt.azp'
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+  route.yaml: |
+    config: {spiffe: {endpoint: "unix:///run/spire/sockets/agent.sock"}}
+    frontendPolicies:
+      http: {maxConnectionDuration: 60s}
+    binds:
+      - port: 3000
+        listeners:
+          - name: default
+            protocol: HTTPS
+            tls: {spiffe: {}}
+            routes:
+              - name: records
+                matches:
+                  - path: {exact: /mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [records]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: https://guarded-mcp-gateway.aib.svc:3000/mcp
+                      scopesSupported: [records.read, records.write]
+                  authorization:
+                    rules:
+                      - require: 'source.spiffeId == "spiffe://aib.local/ns/aib/sa/" + jwt.azp'
+                  mcpAuthorization:
+                    rules:
+                      - 'mcp.tool.name == "read"'
+                      - 'mcp.tool.name == "write" && jwt.scope.contains("records.write")'
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guarded-mcp-gateway
+  namespace: aib
+  labels: {app: guarded-mcp-gateway}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: guarded-mcp-gateway}
+  template:
+    metadata:
+      labels: {app: guarded-mcp-gateway}
+    spec:
+      serviceAccountName: guarded-mcp-gateway      # by which SPIRE knows it
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agentgateway
+          image: ${AGENTGATEWAY_IMAGE}
+          args: [-f, "/config/${DOOR}.yaml"]
+          ports:
+            - {name: https, containerPort: 3000}
+            - {name: health, containerPort: 15021}
+          startupProbe:
+            httpGet: {path: /healthz/ready, port: health}
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz/ready, port: health}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: spire, mountPath: /run/spire/sockets, readOnly: true}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: guarded-mcp-gateway}
+        - name: spire
+          hostPath: {path: /run/spire/sockets, type: Directory}  # acr:ignore[ACR-K8S-003] the agent's socket, read-only
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: guarded-mcp-gateway
+  namespace: aib
+spec:
+  selector: {app: guarded-mcp-gateway}
+  ports:
+    - {name: https, port: 3000, targetPort: https}

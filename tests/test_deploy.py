@@ -14,7 +14,7 @@ from unittest import mock
 
 import yaml
 
-from agent_identity_bench import callers, certificate, cluster, credentials, keycloak, mcp, mcp_checks, results, signin, withdrawal
+from agent_identity_bench import callers, certificate, cluster, credentials, keycloak, mcp, mcp_callers, mcp_checks, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
@@ -94,7 +94,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]}, where)
                 self.assertIs(container["securityContext"]["allowPrivilegeEscalation"], False, where)
                 self.assertIn("memory", container["resources"]["limits"], where)
-        self.assertEqual(len(seen), 11, seen)
+        self.assertEqual(len(seen), 12, seen)
 
     def test_no_secret_is_written_in_a_manifest(self):
         for path in MANIFESTS:
@@ -243,6 +243,44 @@ class McpGatewayTests(unittest.TestCase):
 
     def test_only_where_the_server_sees_no_token_does_the_gateway_look_at_the_scope(self):
         self.assertEqual({name for name, route in self.ROUTES.items() if "mcpAuthorization" in route["policies"]}, {"nothing"})
+
+
+class GuardedMcpGatewayTests(unittest.TestCase):
+    CONFIGS = {name.removesuffix(".yaml"): yaml.safe_load(text) for name, text in one("guarded-mcp-gateway.yaml", "ConfigMap", "guarded-mcp-gateway")["data"].items()}
+    RULE = {"require": f'source.spiffeId == "{credentials.subject(credentials.X509, "")}" + jwt.azp'}
+
+    def route(self, door):
+        return self.CONFIGS[door]["binds"][0]["listeners"][0]["routes"][0]
+
+    def test_there_is_a_file_for_every_way_to_ask(self):
+        self.assertEqual({"open", *self.CONFIGS}, set(mcp_callers.DOORS))      # and open is the gateway that asks nobody
+
+    def test_each_wants_a_certificate_as_the_other_gateway_does(self):
+        other = GuardedGatewayTests.CONFIGS["known"]
+        for door, config in self.CONFIGS.items():
+            here, there = (c["binds"][0]["listeners"][0] for c in (config, other))
+            self.assertEqual(({**here, "routes": None}, config["config"]), ({**there, "routes": None}, other["config"]), door)
+
+    def test_it_is_the_one_that_asks_nobody_apart_from_its_address(self):
+        plain, here = McpGatewayTests.ROUTES["nothing"], self.route("known")
+        self.assertEqual(here["backends"], plain["backends"])
+        self.assertEqual(here["policies"]["mcpAuthorization"], plain["policies"]["mcpAuthorization"])
+        checked, other = here["policies"]["mcpAuthentication"], plain["policies"]["mcpAuthentication"]
+        self.assertEqual({**checked, "resourceMetadata": None}, {**other, "resourceMetadata": None})
+        endpoint = f"https://{credentials.dns_name('guarded-mcp-gateway')}:3000"
+        self.assertEqual(checked["resourceMetadata"], {**other["resourceMetadata"], "resource": f"{endpoint}/mcp"})
+        self.assertEqual([match["path"]["exact"] for match in here["matches"]], ["/mcp", mcp.metadata_url(f"{endpoint}/mcp").removeprefix(endpoint)])
+
+    def test_the_rule_is_in_one_place_or_the_other(self):
+        known, tools, route = (self.route(door)["policies"] for door in ("known", "tools", "route"))
+        self.assertEqual(tools, {**known, "mcpAuthorization": {"rules": [*known["mcpAuthorization"]["rules"], self.RULE]}})
+        self.assertEqual(route, {**known, "authorization": {"rules": [self.RULE]}})
+        self.assertEqual({door: config.get("frontendPolicies") for door, config in self.CONFIGS.items()},
+                         {"known": None, "tools": None, "route": {"http": {"maxConnectionDuration": "60s"}}})
+
+    def test_it_exchanges_nothing_and_so_holds_no_secret(self):
+        pod = one("guarded-mcp-gateway.yaml", "Deployment", "guarded-mcp-gateway")["spec"]["template"]["spec"]
+        self.assertEqual({volume["name"] for volume in pod["volumes"]}, {"config", "spire"})
 
 
 class AgentTests(unittest.TestCase):
