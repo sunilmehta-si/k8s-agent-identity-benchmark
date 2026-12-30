@@ -344,6 +344,20 @@ are two places for the rule that compares the caller with the token, and they do
   [gateway.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/gateway.rs)). A stream is one answer
   that has no end.
 
+**What this should mean**, written before the first run. The gateway checks the token, hands nothing on and asks as follows:
+`open`, nobody, as measured on 24 December; `known`, any workload with a certificate of SPIRE's; `tools`, with the rule that compares
+beside the ones about tools; and `route`, with that rule before MCP, and with connections limited to a minute.
+
+| | open | known | tools | route |
+|---|---|---|---|---|
+| The agent lists the tools, calls one and hears of changes | yes | yes | yes | yes |
+| Nobody gets in without a certificate | no | yes | yes | yes |
+| An agent without a token is told where to get one | yes | yes | yes | yes |
+| Another workload cannot call a tool with the agent's token | no | no | yes | yes |
+| Nor find out which tools there are | no | no | yes | yes |
+| Nor open a stream | no | no | no | yes |
+| An open stream ends with the certificate it was opened with | not asked | no | no | no |
+
 ## MCP
 
 The current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28). It has no sessions: every
