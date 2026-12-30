@@ -68,8 +68,8 @@ mcpAuthorization:
 ```
 
 It would fit in `mcpAuthorization` as well, and look right there: another workload can call nothing and is shown an empty list of
-tools. But those rules are about tools, and it can still open a stream with the agent's
-token and be told when something changes. All of it is in
+tools. But those rules are about tools, and it
+[can still open a stream](../README.md#who-may-call-an-mcp-server) with the agent's token and be told when something changes. All of it is in
 [deploy/guarded-mcp-gateway.yaml](../deploy/guarded-mcp-gateway.yaml).
 
 The limit below does not end a stream. A stream is one answer, and a connection is closed after the answer under way.

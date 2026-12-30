@@ -15,6 +15,7 @@ agentgateway v1.8.1 in front of it, with and without asking who is calling.
 - Results for agentgateway v1.8.1 in front of an MCP server, for each of the three things it can hand on.
 - Results for a change of SPIRE's signing key, three repeats for tokens, certificates, and certificates with an authority above.
 - Results for who may call agentgateway v1.8.1, three repeats for each of four ways to set it up.
+- Results for who may call an MCP server behind agentgateway v1.8.1, three repeats for each of four ways to set it up.
 - Eighteen checks for five questions about a request that goes from a user through one or two agents to a tool, in
   three modes (`passthrough`, `exchange`, `delegation`).
 - An in-process reference issuer with nineteen faults, which shows that every check can pass and can fail.
@@ -46,6 +47,7 @@ agentgateway v1.8.1 in front of it, with and without asking who is calling.
 - Manifests for Keycloak 26.8.4, agentgateway v1.8.1 and SPIRE 1.16.0 on kind, pinned by digest, and the workflows.
 - SPIRE's keys over HTTP, by its OIDC discovery provider, and a registration entry for each of the three agents.
 - `docs/spire-with-keycloak.md`: what to set so that agents can sign in with SPIRE's identities, and still can the day after.
-- `docs/gateway-with-spire.md`: what to set so that agentgateway asks who is calling, and compares that with the token.
+- `docs/gateway-with-spire.md`: what to set so that agentgateway asks who is calling, and compares that with the token,
+  and where that rule belongs in front of an MCP server.
 - The test modules run at the same time, `python -m tests`, which counts that none was left out.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.
