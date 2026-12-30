@@ -211,5 +211,11 @@ class CallersReportTests(unittest.TestCase):
         text = report.comparison([self.result("open"), self.result("known")], [self.result("known", "fail")])
         self.assertIn(f"1 configuration on both sides, {len(callers.CHECKS)} checks changed.", text)
         self.assertEqual(text.count("| the gateway takes calls from any workload |"), len(callers.CHECKS))
+        mcp = lambda door, outcome="pass": results.validate({**measured(reference_result()), "kind": "mcp-callers", "door": door,
+                                                             "checks": {item.id: {"outcome": outcome, "detail": "x"} for item in mcp_callers.CHECKS}})
+        text = report.comparison([mcp("tools"), mcp("route")], [mcp("tools"), mcp("route", "fail")])
+        self.assertIn(f"2 configurations on both sides, {len(mcp_callers.CHECKS)} checks changed.", text)
+        self.assertEqual(text.count("| the gateway takes calls from the token's own agent, by a rule about the request |"), len(mcp_callers.CHECKS))
+        self.assertNotIn("by a rule about tools", text)
         text = report.comparison([self.result("open")], [self.result("open", "fail")])
         self.assertIn("| the gateway asks nobody |", text)
