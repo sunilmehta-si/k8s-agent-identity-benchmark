@@ -634,10 +634,11 @@ esac'''
         job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
         self.assertEqual((job["serviceAccountName"], job["automountServiceAccountToken"]), ("default", False))
 
+    # What is asked for is replaced in one move: sed -i takes the file away for a moment, and then the checks seem to be done.
     STEPS = r'''
 case "$*" in
   *"get configmap steps"*) head -1 "$ASKED"; exit ;;
-  *"patch configmap steps"*) [ ! -e "$ASKED.busy" ] || { rm "$ASKED.busy"; exit 1; }; all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed -i.bak 1d "$ASKED"; exit ;;
+  *"patch configmap steps"*) [ ! -e "$ASKED.busy" ] || { rm "$ASKED.busy"; exit 1; }; all="$*"; echo "${all#*-p }" >> "$ASKED.answers"; sed 1d "$ASKED" > "$ASKED.left"; mv "$ASKED.left" "$ASKED"; exit ;;
   *"get job checks "*) [ -s "$ASKED" ] || echo Complete; exit ;;
   *"get configmap spire-bundle"*) printf 'old\nnew\n'; exit ;;
   *"patch secret keycloak-tls"*) all="$*"; echo "${all#*-p }" > "$ASKED.file"; exit ;;
