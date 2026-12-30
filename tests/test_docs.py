@@ -478,14 +478,22 @@ class GuideTests(unittest.TestCase):
 class GatewayGuideTests(unittest.TestCase):
     """What the guide tells people to set is what the measured gateway has."""
     TEXT = (ROOT / "docs/gateway-with-spire.md").read_text()
-    MANIFEST = (ROOT / "deploy/guarded-gateway.yaml").read_text()
+    MANIFEST, MCP_MANIFEST = ((ROOT / f"deploy/{name}.yaml").read_text() for name in ("guarded-gateway", "guarded-mcp-gateway"))
 
     def test_every_setting_is_in_the_manifest_as_it_is_written_here(self):
-        blocks = re.findall(r"```yaml\n(.*?)```", self.TEXT, re.S)
-        self.assertEqual(len(blocks), 3)
-        lines = {line.strip() for line in self.MANIFEST.splitlines()}
-        for block in blocks:
-            self.assertLessEqual({line.strip() for line in block.splitlines()}, lines)
+        before, about_mcp = self.TEXT.split("## In front of an MCP server\n")
+        about_mcp, after = about_mcp.split("\n## ", 1)
+        for text, count, manifest in ((before + after, 3, self.MANIFEST), (about_mcp, 1, self.MCP_MANIFEST)):
+            blocks = re.findall(r"```yaml\n(.*?)```", text, re.S)
+            self.assertEqual(len(blocks), count)
+            for block in blocks:
+                self.assertLessEqual({line.strip() for line in block.splitlines()}, {line.strip() for line in manifest.splitlines()})
+
+    def test_the_rule_for_mcp_is_shown_where_it_covers_everything(self):
+        """That is the set-up `route`; in `tools` the same rule stands under mcpAuthorization."""
+        rules = re.search(r"^authorization:\n(.*?)^mcpAuthorization:\n(.*?)```", self.TEXT.split("## In front of an MCP server\n")[1], re.S | re.M)
+        self.assertIn("source.spiffeId", rules[1])
+        self.assertNotIn("source.spiffeId", rules[2])
 
     def test_the_entries_are_the_ones_the_script_makes(self):
         script = (ROOT / "scripts/spire.sh").read_text()
@@ -504,7 +512,7 @@ class GatewayGuideTests(unittest.TestCase):
 
     def test_a_rule_that_denies_is_warned_of_as_the_source_does(self):
         self.assertIn("Use `require` and not `deny`", self.TEXT)
-        self.assertNotIn("deny", self.MANIFEST)
+        self.assertNotIn("deny", self.MANIFEST + self.MCP_MANIFEST)
 
 
 class ClaimTests(unittest.TestCase):

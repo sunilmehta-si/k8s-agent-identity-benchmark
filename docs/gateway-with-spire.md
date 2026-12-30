@@ -52,6 +52,28 @@ authorization:
 account and the agents share a namespace. Where they do not, it has to be a list. Use `require` and not `deny`: a `deny` rule that
 cannot be evaluated [lets the call through](facts.md#who-is-calling).
 
+## In front of an MCP server
+
+Asking for the certificate is the same. The token is checked by `mcpAuthentication`, which leaves its claims for the rule, so there
+is no `jwtAuth` to add. The rule belongs beside it, in the route's `authorization`:
+
+```yaml
+authorization:
+  rules:
+    - require: 'source.spiffeId == "spiffe://aib.local/ns/aib/sa/" + jwt.azp'
+mcpAuthorization:
+  rules:
+    - 'mcp.tool.name == "read"'
+    - 'mcp.tool.name == "write" && jwt.scope.contains("records.write")'
+```
+
+It would fit in `mcpAuthorization` as well, and look right there: another workload can call nothing and is shown an empty list of
+tools. But those rules are about tools, and it can still open a stream with the agent's
+token and be told when something changes. All of it is in
+[deploy/guarded-mcp-gateway.yaml](../deploy/guarded-mcp-gateway.yaml).
+
+The limit below does not end a stream. A stream is one answer, and a connection is closed after the answer under way.
+
 ## Limit a connection, and log who made it
 
 ```yaml
