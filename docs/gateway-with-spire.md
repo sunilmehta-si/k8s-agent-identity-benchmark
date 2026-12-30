@@ -60,7 +60,8 @@ frontendPolicies:
   accessLog: {add: {caller: source.spiffeId}}
 ```
 
-A certificate is looked at when a connection is opened, and there is no limit on how long one stays open. The access log has the
+A certificate is looked at when a connection is opened, and there is no limit on how long one stays open. With one of
+60 seconds each connection gets [54 to 60](facts.md#who-is-calling), and is closed after the answer to the next call. The access log has the
 caller's address and not its name.
 
 ## See whether it is right

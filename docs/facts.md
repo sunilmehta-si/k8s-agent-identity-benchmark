@@ -293,7 +293,9 @@ the agent, because nothing in that set-up asks who is calling. This is about wha
 - Of the kinds of rules, one that denies is advised against: where its expression cannot be evaluated, it does not deny
   ([authorization.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/authorization.rs)).
 - A certificate is looked at when a connection is opened. How long one may stay open is `maxConnectionDuration`, and by default there
-  is no limit ([frontend.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/frontend.rs)). Resuming
+  is no limit ([frontend.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/frontend.rs)). Each
+  connection gets up to a tenth less than the limit, at random, so that they do not all end at once: 54 to 60 seconds where it says 60
+  ([client/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/client/mod.rs)). Resuming
   an earlier TLS session is switched off for SPIFFE, so that nobody comes back without showing a certificate.
 - The access log has a field for the caller, `src.identity`
   ([log.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/telemetry/log.rs)). It is filled from the
@@ -449,8 +451,8 @@ And [the runs of 29 December](../results/README.md), with a gateway that asks wh
 - As expected, the whole table. A certificate is asked for and any workload's will do, one rule holds the caller to the token, and
   SPIRE's new key needs nothing done at the gateway or the agent.
 - As expected, no limit to an open connection by default: it was good for calls for as long as the check looked, 120 seconds after
-  its certificate had ended. With one of 60 seconds it was over 46.9 to 48 seconds after, having been opened 10 seconds before and
-  a moment earlier than the first call over it.
+  its certificate had ended. With one of 60 seconds it was over 46.9 to 48 seconds after, having been opened 10 seconds before.
+  That there is a spread was found in the source only afterwards: a connection gets up to a tenth less than the limit.
 - Overlooked in the first design of the checks: what stands behind the gateway can end the caller's connection. The tool spoke
   HTTP/1.0, where a connection has one answer, and the first run saw every connection end in time and gave the certificate the
   credit. The check now says who ended it.
