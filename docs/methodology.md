@@ -226,6 +226,27 @@ agent and the gateway have shown one signed with the new key.
 `caller-logged` makes one call and has the gateway's log fetched. The line about that call is the one with the caller's address and
 port in it, and the question is whether it also names the workload.
 
+## Who may call an MCP server
+
+A gateway in front of an MCP server can ask for a certificate too, and there are two places for the rule that compares it with the
+token. `aib keycloak mcp-callers` asks seven questions about a gateway that hands nothing on, which is what it does unless told
+otherwise. What it lets through is then all there is, for the server behind takes what comes. Each set-up has a cluster of its own:
+
+| Set up as | Takes a call from |
+|---|---|
+| `open` | anybody, over plain HTTP; it is the route `nothing` of the [gateway above](#a-gateway-in-front-of-an-mcp-server) |
+| `known` | every workload that has a certificate of SPIRE's |
+| `tools` | the same, and a rule beside those about tools compares the two names |
+| `route` | the same, and that rule is asked about every request before MCP is looked at; a connection is good for a minute |
+
+The agent has one token for the server. In the `stolen-` checks the outsider sends that token with its own certificate, to call a
+tool, to ask which tools there are, and to open a stream. A list without any tools counts as one that told it nothing. A stream
+counts as opened once something came on it, and one that opens and stays silent is no answer either way.
+
+For `stream-ends` the agent opens a stream 10 seconds before its certificate ends, with a token it just got, and listens until the
+stream ends or 120 seconds after the certificate did. The token outlives the certificate, so one of the two ends first and it is
+clear which.
+
 ## Tokens
 
 In `exchange` and `delegation`, the token for a tool is bound to the agent's key
@@ -253,8 +274,8 @@ is being tested.
 
 ## What is not covered
 
-- **agentgateway beyond one agent.** It has eight questions of its own, thirteen in front of an MCP server and ten about its callers. The
-  eighteen checks do not go through it, and the MCP server is only asked about behind one that lets anybody call.
+- **agentgateway beyond one agent.** It has eight questions of its own, thirteen in front of an MCP server and ten about its callers,
+  and seven about the callers of an MCP server behind it. The eighteen checks do not go through it.
 - **A credential that cannot be copied.** The key of an X509-SVID is in the pod, and whoever can read it there has all of it.
   One in a hardware module, or one that never leaves the SPIRE agent, could pass `copied-credential`, which nothing asked
   here can. SPIRE's experimental WIT-SVIDs, which are bound to a key too, were not tried.

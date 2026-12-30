@@ -3,7 +3,7 @@ import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp_checks, report, results, server, signin
+from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp_callers, mcp_checks, report, results, server, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
 METHODOLOGY = (ROOT / "docs/methodology.md").read_text()
 DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/**/*.md"), *ROOT.glob("examples/**/*.md")])
-WORDS = {8: "eight", 9: "nine", 10: "ten", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
+WORDS = {7: "seven", 8: "eight", 9: "nine", 10: "ten", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
 
 
 class ResultTests(unittest.TestCase):
@@ -572,6 +572,15 @@ class ClaimTests(unittest.TestCase):
         section = METHODOLOGY.split("## A gateway in front of an MCP server")[1].split("\n## ")[0]
         self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(mcp_checks.HANDS_ON))
         self.assertIn(f"tried for {mcp_checks.LATE:g} seconds after its expiry", section)
+
+    def test_who_may_call_an_mcp_server_is_asked_as_described(self):
+        section = METHODOLOGY.split("## Who may call an MCP server")[1].split("\n## ")[0]
+        self.assertIn(f"asks {WORDS[len(mcp_callers.CHECKS)]} questions", section)
+        self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(mcp_callers.DOORS))
+        self.assertLessEqual(set(re.findall(r"`(stream-\w+)`", section)), {item.id for item in mcp_callers.CHECKS})
+        self.assertIn(f"opens a stream {callers.BEFORE_THE_END:.0f} seconds before its certificate ends", section)
+        self.assertIn(f"or {callers.WATCHED:.0f} seconds after the certificate did", section.replace("\n", " "))
+        self.assertIn(f"{WORDS[len(callers.CHECKS)]} about its callers,\n  and {WORDS[len(mcp_callers.CHECKS)]} about the callers of an MCP server", METHODOLOGY)
 
     def test_the_questions_about_signing_in_are_the_ones_described(self):
         section = METHODOLOGY.split("## How the agents sign in")[1].split("\n## ")[0]
