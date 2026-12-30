@@ -12,7 +12,7 @@ from datetime import date, datetime, timezone
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, callers, certificate, credentials, gateway, keychange, keycloak, mcp_checks, report, results, signin, versions, withdrawal, workload
+from . import __version__, callers, certificate, credentials, gateway, keychange, keycloak, mcp_callers, mcp_checks, report, results, signin, versions, withdrawal, workload
 from .chain import ChainError, actors, describe
 from .checks import Check, Context, run_all
 from .clock import RealClock
@@ -201,6 +201,14 @@ def _keycloak_callers(args: argparse.Namespace) -> int:
     return _finish(result, args.output)
 
 
+def _keycloak_mcp_callers(args: argparse.Namespace) -> int:
+    pods = _pods(args, way=credentials.X509)
+    ctx = mcp_callers.Door(_behind_a_gateway(args), 1, args.objective, args.every, url=args.endpoint, platform=pods, door=args.door)
+    about = _about(args, ctx)
+    result = results.build_mcp_callers(ctx, mcp_callers.run_all(ctx), components=dict(args.component), **about)
+    return _finish(result, args.output)
+
+
 def _agent(args: argparse.Namespace) -> int:
     secret, key = os.environ.get("AIB_AGENT_SECRET"), os.environ.get("AIB_HANDOVER_KEY")
     if not secret or not key:
@@ -368,7 +376,8 @@ def parser() -> argparse.ArgumentParser:
     workloads = steps.add_parser("signin", help="ask how the agents sign in, and who else could")
     changing = steps.add_parser("keychange", help="ask what the agents notice when SPIRE changes the key it signs with")
     calling = steps.add_parser("callers", help="ask a gateway who may call it, and for how long")
-    for step in (setup, measure, withdraw, through, front, workloads, changing, calling):
+    calling_mcp = steps.add_parser("mcp-callers", help="ask a gateway in front of an MCP server who may call it")
+    for step in (setup, measure, withdraw, through, front, workloads, changing, calling, calling_mcp):
         step.add_argument("--url", required=True, help="Keycloak's address, the same for everything that talks to it")
         step.add_argument("--admin", default="admin", help="administrator; the password is read from AIB_ADMIN_PASSWORD")
         step.add_argument("--secrets", type=Path, required=True, help="the file `aib keycloak secrets` printed")
@@ -381,8 +390,9 @@ def parser() -> argparse.ArgumentParser:
         step.add_argument("--agents", metavar="URL", help="address of the agents' pods, with NAME where an agent's name goes")
         step.add_argument("--tls-url", metavar="URL", help="where Keycloak takes certificates, for agents that sign in with one")
         step.add_argument("--tls-authority", type=Path, metavar="FILE", help="the authority Keycloak's own certificate is from, in PEM")
-    calling.add_argument("--agents", metavar="URL", required=True, help="address of the agents' pods, with NAME where an agent's name goes")
-    for step in (setup, measure, withdraw, through, front, workloads, changing, calling):
+    for step in (calling, calling_mcp):
+        step.add_argument("--agents", metavar="URL", required=True, help="address of the agents' pods, with NAME where an agent's name goes")
+    for step in (setup, measure, withdraw, through, front, workloads, changing, calling, calling_mcp):
         step.add_argument("--lifetime", type=seconds, default=120, help="seconds a token lives (default: %(default)s)")
     setup.add_argument("--downscope", action="store_true", help="have the realm refuse an exchange for more than the subject token has")
     setup.add_argument("--workload-authority", type=Path, metavar="FILE", help="the authority the agents' certificates are from, in PEM")
@@ -393,12 +403,15 @@ def parser() -> argparse.ArgumentParser:
     calling.add_argument("--gateway", required=True, help="the gateway's address, by the name that is in its certificate")
     calling.add_argument("--door", choices=callers.DOORS, required=True, help="whom the gateway was told to ask for")
     calling.set_defaults(func=_keycloak_callers, bearer=True)
-    front.add_argument("--endpoint", required=True, help="the address of the MCP endpoint at the gateway")
+    calling_mcp.add_argument("--door", choices=mcp_callers.DOORS, required=True, help="whom the gateway was told to ask for, and where")
+    calling_mcp.set_defaults(func=_keycloak_mcp_callers, bearer=True)
+    for step in (front, calling_mcp):
+        step.add_argument("--endpoint", required=True, help="the address of the MCP endpoint at the gateway")
     front.add_argument("--hands-on", choices=mcp_checks.HANDS_ON, required=True, help="what the gateway was told to give the server behind it")
     front.set_defaults(func=_keycloak_mcp, bearer=True)
     workloads.set_defaults(func=_keycloak_signin, bearer=False)
     changing.set_defaults(func=_keycloak_keychange, bearer=False)
-    for step in (through, front, workloads, changing, calling):
+    for step in (through, front, workloads, changing, calling, calling_mcp):
         step.add_argument("--records", required=True, help="address of the records tool behind it")
         add_timing_options(step)
     for step in (measure, withdraw):
@@ -406,8 +419,8 @@ def parser() -> argparse.ArgumentParser:
         step.add_argument("--records", required=True, help="address of the records tool")
         step.add_argument("--billing", required=True, help="address of the billing tool")
         step.add_argument("--bearer", action="store_true", help="ask for plain bearer tokens, not ones bound to the agent's key")
-    for step in (measure, withdraw, through, front, workloads, changing, calling):
-        step.add_argument("--validation", choices=(*VALIDATIONS, TRUSTING) if step is front else VALIDATIONS, required=True,
+    for step in (measure, withdraw, through, front, workloads, changing, calling, calling_mcp):
+        step.add_argument("--validation", choices=(*VALIDATIONS, TRUSTING) if step in (front, calling_mcp) else VALIDATIONS, required=True,
                           help="how the tools were started")
         step.add_argument("--name", default="keycloak")
         step.add_argument("--component", type=component, action="append", required=True, metavar="NAME=RELEASE",
