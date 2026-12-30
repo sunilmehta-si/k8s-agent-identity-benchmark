@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, callers, credentials, gateway, keychange, mcp_checks, signin, withdrawal
+from . import __version__, callers, credentials, gateway, keychange, mcp_callers, mcp_checks, signin, withdrawal
 from .checks import CHECKS, OUTCOMES, QUESTIONS, Context, Finding
 from .system import AGENTS, MODES
 
@@ -18,13 +18,15 @@ REFERENCE_NOTE = "A run of the in-process reference issuer. It shows that the ch
 _TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+|-----BEGIN [A-Z ]+-----")
 # What was asked. A file without a kind is from before there were others, and holds the eighteen checks.
 CHECKS_KIND, WITHDRAWALS_KIND, GATEWAY_KIND, MCP_KIND, SIGNIN_KIND, KEYCHANGE_KIND = "checks", "withdrawals", "gateway", "mcp", "signin", "keychange"
-CALLERS_KIND = "callers"
+CALLERS_KIND, MCP_CALLERS_KIND = "callers", "mcp-callers"
 # The kinds that are a list of checks, and which.
 ASKED = {CHECKS_KIND: CHECKS, GATEWAY_KIND: gateway.CHECKS, MCP_KIND: mcp_checks.CHECKS, SIGNIN_KIND: signin.CHECKS, KEYCHANGE_KIND: keychange.CHECKS,
-         CALLERS_KIND: callers.CHECKS}
+         CALLERS_KIND: callers.CHECKS, MCP_CALLERS_KIND: mcp_callers.CHECKS}
 # Those that are about how the agents sign in, and have headings of their own.
 SIGNING_IN = {SIGNIN_KIND: signin.QUESTIONS, KEYCHANGE_KIND: keychange.QUESTIONS}
-HEADINGS = {**SIGNING_IN, CALLERS_KIND: callers.QUESTIONS}
+HEADINGS = {**SIGNING_IN, CALLERS_KIND: callers.QUESTIONS, MCP_CALLERS_KIND: mcp_callers.QUESTIONS}
+# And those about a gateway that can ask who is calling, with the ways to set it up.
+DOORS = {CALLERS_KIND: callers.DOORS, MCP_CALLERS_KIND: mcp_callers.DOORS}
 CACHE = ("on", "off")                               # whether the gateway remembers the tokens it exchanged
 AUTHORITY = ("spire", "above")                      # what the agents' certificates lead up to: SPIRE itself, or one over it
 
@@ -107,6 +109,10 @@ def build_callers(ctx: callers.Callers, findings: dict[str, Finding], **run) -> 
     return build_any(ctx, {"kind": CALLERS_KIND, "door": ctx.door, "checks": as_json(findings)}, **run)
 
 
+def build_mcp_callers(ctx: mcp_callers.Door, findings: dict[str, Finding], **run) -> dict:
+    return build_any(ctx, {"kind": MCP_CALLERS_KIND, "door": ctx.door, "checks": as_json(findings)}, **run)
+
+
 def kind(result: dict) -> str:
     return result.get("kind", CHECKS_KIND)
 
@@ -178,7 +184,8 @@ def validate(result: object, source: str = "result") -> dict:
         _need(kind(result) != GATEWAY_KIND or result.get("cache") in CACHE, source, f"cache must be one of {', '.join(CACHE)}")
         _need(kind(result) != MCP_KIND or result.get("hands_on") in mcp_checks.HANDS_ON, source,
               f"hands_on must be one of {', '.join(mcp_checks.HANDS_ON)}")
-        _need(kind(result) != CALLERS_KIND or result.get("door") in callers.DOORS, source, f"door must be one of {', '.join(callers.DOORS)}")
+        doors = DOORS.get(kind(result), ())
+        _need(not doors or result.get("door") in doors, source, f"door must be one of {', '.join(doors)}")
         _need(kind(result) not in SIGNING_IN or "sign_in" in result, source, "sign_in is missing, and is what this kind is about")
         _need(kind(result) != KEYCHANGE_KIND or result.get("authority") in (AUTHORITY if result["sign_in"] in credentials.CERTIFICATES else (None,)),
               source, f"authority must be one of {', '.join(AUTHORITY)} for certificates, and is for nothing else")
