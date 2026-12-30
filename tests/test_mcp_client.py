@@ -89,5 +89,9 @@ class ClientTests(ServerCase):
             while (end := stream.ended()) is None:
                 pass
             self.assertEqual(end, "nothing came for 0.1 s")
-        with self.assertRaisesRegex(SystemFailure, "answered 401 to subscriptions/listen"):
+        with self.assertRaisesRegex(mcp_client.NotOpened, "answered 401: .* to subscriptions/listen") as refused:
             mcp_client.Stream(self.url, None)
+        self.assertEqual(refused.exception.reply.status, 401)
+        with self.assertRaisesRegex(SystemFailure, "answered 404 to subscriptions/listen") as failed:
+            mcp_client.Stream(self.url + "/not-there", token())
+        self.assertNotIsInstance(failed.exception, mcp_client.NotOpened)

@@ -67,6 +67,14 @@ def tools(answer: web.Response) -> list[str] | Reply:
     raise SystemFailure(f"{answer.where}: answered {answer.status} without a list of tools: {answer.text[:300]}")
 
 
+class NotOpened(SystemFailure):
+    """The answer to subscriptions/listen was a refusal, and `reply` says which."""
+
+    def __init__(self, where: str, reply: Reply) -> None:
+        super().__init__(f"{where}: {reply.reason} to subscriptions/listen")
+        self.reply = reply
+
+
 class Stream:
     """An open subscriptions/listen. A thread reads it, so that asking whether anything still comes does not hang."""
 
@@ -81,7 +89,10 @@ class Stream:
         kind = self._answer.headers.get("Content-Type", "")
         if self._answer.status != 200 or not kind.startswith("text/event-stream"):
             with self._answer:
-                raise SystemFailure(f"{url}: answered {self._answer.status} to subscriptions/listen: {self._answer.read(300)!r}")
+                said = web.Response(self._answer.status, self._answer.headers, self._answer.read(web.LIMIT), url)
+            if refusal := _refusal(said, _message(said)):
+                raise NotOpened(url, refusal)
+            raise SystemFailure(f"{url}: answered {said.status} to subscriptions/listen: {said.text[:300]!r}")
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self) -> None:
