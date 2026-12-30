@@ -14,7 +14,7 @@ on:
       what:
         description: What to measure
         type: choice
-        options: [everything, checks, downscoped, withdrawals, gateway, mcp, signin, keychange, callers]
+        options: [everything, checks, downscoped, withdrawals, gateway, mcp, signin, keychange, callers, mcp-callers]
         default: everything
       repeats:
         description: Runs per configuration, each on its own cluster (JSON list)
@@ -369,8 +369,45 @@ jobs:
           path: out/callers/*.json
           if-no-files-found: warn
 
+  mcp-callers:
+    # Who may call an MCP server through a gateway, for each way that can ask. On a cluster each, because every one of them
+    # waits for a certificate to end, and they can do that at the same time.
+    if: contains(fromJSON('["", "everything", "mcp-callers"]'), inputs.what || '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        door: [open, known, tools, route]
+        repeat: ${{ fromJSON(inputs.repeats || (github.event_name == 'push' && '[1]' || '[1, 2, 3]')) }}
+    env:
+      DOOR: ${{ matrix.door }}
+      REPEAT: ${{ matrix.repeat }}
+      LIFETIME: ${{ inputs.lifetime || '60' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kind
+        run: |
+          scripts/install-kind.sh "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Cluster and image
+        run: scripts/cluster-up.sh
+      - name: Who may call the MCP server
+        run: scripts/mcp-callers.sh "$DOOR" out/mcp-callers "$REPEAT" "$LIFETIME"
+      - name: Diagnostics
+        if: failure()
+        run: scripts/diagnose.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mcp-callers-${{ matrix.door }}-r${{ matrix.repeat }}
+          path: out/mcp-callers/*.json
+          if-no-files-found: warn
+
   report:
-    needs: [checks, downscoped, withdrawals, gateway, mcp, signin, keychange, callers]
+    needs: [checks, downscoped, withdrawals, gateway, mcp, signin, keychange, callers, mcp-callers]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -403,6 +440,11 @@ jobs:
           pattern: callers-*
           merge-multiple: true
           path: out/callers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mcp-callers-*
+          merge-multiple: true
+          path: out/mcp-callers
       - name: Side by side
         run: |
           shopt -s nullglob
@@ -438,12 +480,14 @@ jobs:
             python3 -m agent_identity_bench report "${runs[@]}" -o out/keychange/keychange.md
             cat out/keychange/keychange.md >> "$GITHUB_STEP_SUMMARY"
           fi
-          runs=()
-          for door in open known matched strict; do runs+=("out/callers/callers-$door-r"*.json); done
-          if [ "${#runs[@]}" -gt 0 ]; then
-            python3 -m agent_identity_bench report "${runs[@]}" -o out/callers/callers.md
-            cat out/callers/callers.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for asked in callers mcp-callers; do
+            # Every way there is to set up either gateway: a way that one of them does not have names no file.
+            runs=()
+            for door in open known matched strict tools route; do runs+=("out/$asked/$asked-$door-r"*.json); done
+            [ "${#runs[@]}" -gt 0 ] || continue
+            python3 -m agent_identity_bench report "${runs[@]}" -o "out/$asked/$asked.md"
+            cat "out/$asked/$asked.md" >> "$GITHUB_STEP_SUMMARY"
+          done
           ls out/*.md out/*/*.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

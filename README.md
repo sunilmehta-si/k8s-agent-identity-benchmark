@@ -14,7 +14,8 @@ expires. An agent whose pod is deleted [can sign in with what it last had](#how-
 certificates as SPIRE makes them by default, every workload can sign in to Keycloak as every agent, and
 [within a day nobody can](#when-the-platform-changes-its-key), unless there is an authority above SPIRE's own. A gateway that
 wants a certificate from every caller [still takes one agent's tokens from another](#who-may-call-the-gateway), until it is told to
-compare the two.
+compare the two. In front of an MCP server that rule [has to be about the whole request](#who-may-call-an-mcp-server): beside the
+rules about tools it leaves out the streams.
 
 ## The five questions
 
@@ -272,6 +273,32 @@ token it is given:
 The [report](results/agentgateway-1.8.1/mcp.md) has every answer, and [docs/facts.md](docs/facts.md#in-front-of-an-mcp-server)
 where in the source each comes from.
 
+## Who may call an MCP server
+
+In front of an MCP server the gateway can ask for a certificate as well, and there are two places for the rule that compares it with
+the token: beside the rules about tools, or before MCP is looked at. Seven questions, three repeats for each way to set it up, with a
+gateway that hands nothing on, so that what it lets through is all there is:
+
+| Check | Asks nobody | Any workload | The token's own agent, by a rule about tools | The token's own agent, by a rule about the request |
+|---|---|---|---|---|
+| `no-certificate` | **fail** | pass | pass | pass |
+| `stolen-call` | **fail** | **fail** | pass | pass |
+| `stolen-list` | **fail** | **fail** | pass | pass |
+| `stolen-stream` | **fail** | **fail** | **fail** | pass |
+| `stream-ends` | skipped | **fail** | **fail** | **fail** |
+
+- **A rule about tools does not cover a stream.** With it, another workload that has the agent's token can call nothing and is told
+  of no tools. It can still open a stream and hear when the list of tools changes. That is little to learn, but it is let in, and
+  a test that only calls a tool would not show it.
+- **A rule about the request covers everything**, for it is asked before the gateway knows that this is MCP. The other workload
+  got a 403 each time. An agent without a token was still told where to get one.
+- **An open stream outlives its certificate**, wherever the rule is. One opened 10 seconds before the end still delivered 120
+  seconds after it, when the check stopped looking. The last set-up limits a connection to a minute, and that did not end it
+  either: a stream is one answer, and the gateway closes a connection between two.
+
+[What to set](docs/gateway-with-spire.md#in-front-of-an-mcp-server) is in the guide, and agentgateway does what its source says in
+all of this. The [report](results/agentgateway-1.8.1/mcp-callers.md) has every answer.
+
 ## Run it on a cluster
 
 The [cluster workflow](.github/workflows/cluster.yml) runs every mode, with tools that ask Keycloak about each token
@@ -301,12 +328,18 @@ And who gets through a gateway that asks for a certificate, with `DOOR` as `open
 make callers DOOR=matched
 ```
 
+The same about an MCP server behind such a gateway, with `DOOR` as `open`, `known`, `tools` or `route`:
+
+```bash
+make mcp-callers DOOR=route
+```
+
 The scripts act on the kubectl context `kind-aib` and refuse any other. Images are pinned by digest in
 [deploy/versions.env](deploy/versions.env).
 
 ## Not covered yet
 
-- **agentgateway** with more than one agent, and an MCP server behind one that asks who is calling.
+- **agentgateway** with more than one agent, and its rules about MCP's prompts, resources and tasks.
 - A credential whose key cannot be copied out of the pod, and a platform key that has to be withdrawn at once.
 - Agents that call each other across trust domains.
 - MCP before 2026-07-28, which had sessions, and MCP servers other than the one here.

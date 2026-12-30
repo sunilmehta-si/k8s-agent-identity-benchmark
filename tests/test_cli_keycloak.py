@@ -11,15 +11,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from agent_identity_bench import callers, cli, keychange, keycloak, mcp, results, signin, web
+from agent_identity_bench import callers, cli, keychange, keycloak, mcp, mcp_callers, results, signin, web
 from agent_identity_bench.clock import RealClock
+from agent_identity_bench.cluster import Cluster
 from agent_identity_bench.keycloak import EXCHANGE_GRANT
+from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.system import SystemFailure
-from tests import fake_platform
+from tests import fake_mcp_gateway, fake_platform
 from tests.certificates import ROOT_NAME, TlsServer, root
 from tests.fake_keycloak import FakeKeycloak, Handler
 from tests.fake_gateway import guarded
 from tests.fake_platform import FakePlatform
+from tests.keys import key
 from tests.test_cli import aib
 from tests.test_server import serve
 
@@ -268,6 +271,21 @@ class KeycloakCommandTests(unittest.TestCase):
         result = results.load(out)
         self.assertEqual((result["kind"], result["hands_on"], result["tokens"]), ("mcp", "same", "bearer"))
         self.assertEqual({name for name, f in result["checks"].items() if f["outcome"] != "pass"}, {"stolen-token", "token-kept-back"}, text)
+
+    def test_a_gateway_that_asks_who_calls_an_mcp_server_is_asked_and_its_answers_kept(self):
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 20)[0], 0)
+        system, out = ReferenceSystem("delegation", lifetime=20, keys=key, sender_constrained=False), self.tmp / "mcp-callers.json"
+        address, pods, _ = fake_mcp_gateway.guarded(self, system, "route")
+        with mock.patch.object(cli.workload, "Pods", return_value=pods) as made, mock.patch.object(cli, "_behind_a_gateway", return_value=system) as behind, \
+                mock.patch.multiple(mcp_callers, BEFORE_THE_END=1, WATCHED=1):
+            system.downscoped, system.sign_in = False, "secret"
+            code, text, err = aib("keycloak", "mcp-callers", "--url", self.url, "--secrets", self.secrets, "--records", "http://records.invalid", "--endpoint", address,
+                                  "--door", "route", "--agents", "http://NAME.invalid", "--validation", "none", "--lifetime", 20, "--component", "keycloak=stand-in", "-o", out)
+        self.assertEqual((code, err, made.call_args.args[0], behind.call_count), (0, "", "x509", 1), text)
+        self.assertIsInstance(made.call_args.args[3], Cluster)      # which knows whose certificates the gateway's may be from
+        result = results.load(out)
+        self.assertEqual((result["kind"], result["door"], result["validation"], result["tokens"]), ("mcp-callers", "route", "none", "bearer"))
+        self.assertIn("\nCan another workload use the agent's token?\n  pass        stolen-call:", text)
 
     def test_what_is_missing_is_named_before_anything_is_sent(self):
         with mock.patch.dict(os.environ, {"AIB_ADMIN_PASSWORD": ""}):

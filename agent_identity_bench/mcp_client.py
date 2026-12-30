@@ -17,26 +17,37 @@ def tool_call(name: str) -> dict:
     return mcp.request("tools/call", {"name": name, "arguments": {}})
 
 
-def post(url: str, message: dict, token: str | None, extra: dict[str, str] | None = None) -> web.Response:
-    """`extra` comes last, so it can also replace what the headers should have been."""
-    return web.request("POST", url, body=message, headers=_headers(message, token, extra))
+def post(url: str, message: dict, token: str | None, extra: dict[str, str] | None = None, browser: web.Browser | None = None) -> web.Response:
+    """`extra` comes last, so it can also replace what the headers should have been. `browser`: who it is that calls, where the
+    connection says that as well."""
+    return (browser or web.Browser()).request("POST", url, body=message, headers=_headers(message, token, extra))
 
 
 def _headers(message: dict, token: str | None, extra: dict[str, str] | None) -> dict[str, str]:
     return {**mcp.headers(message), **({"Authorization": f"Bearer {token}"} if token else {}), **(extra or {})}
 
 
-def judged(answer: web.Response) -> Reply:
-    """What the answer to a tool call means. A 5xx, or a result that is not the tool's, is evidence for nothing."""
+def _message(answer: web.Response) -> dict:
     try:
-        message = mcp.reply(answer.headers.get("Content-Type", ""), answer.body)
+        return mcp.reply(answer.headers.get("Content-Type", ""), answer.body)
     except ValueError:
-        message = {}
+        return {}
+
+
+def _refusal(answer: web.Response, message: dict) -> Reply | None:
     error = message.get("error")
     if isinstance(error, dict) and (answer.status in REFUSALS or answer.status == 200 and error.get("code") in _REFUSAL_CODES):
         return Reply(answer.status if answer.status != 200 else 400, f"answered {answer.status}: {error.get('code')} {error.get('message')}")
     if answer.status in REFUSALS:
         return Reply(answer.status, f"answered {answer.status}: {' '.join(answer.text.split())[:200]}")
+    return None
+
+
+def judged(answer: web.Response) -> Reply:
+    """What the answer to a tool call means. A 5xx, or a result that is not the tool's, is evidence for nothing."""
+    message = _message(answer)
+    if refusal := _refusal(answer, message):
+        return refusal
     result = message.get("result")
     content = result.get("structuredContent") if isinstance(result, dict) else None
     if answer.status == 200 and isinstance(content, dict) and isinstance(content.get("entry"), dict) and not result.get("isError"):
@@ -44,12 +55,33 @@ def judged(answer: web.Response) -> Reply:
     raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
 
 
+def tools(answer: web.Response) -> list[str] | Reply:
+    """The names in the answer to tools/list, which may be none, or the refusal it was."""
+    message = _message(answer)
+    if refusal := _refusal(answer, message):
+        return refusal
+    result = message.get("result")
+    listed = result.get("tools") if isinstance(result, dict) else None
+    if answer.status == 200 and isinstance(listed, list) and all(isinstance(tool, dict) and isinstance(tool.get("name"), str) for tool in listed):
+        return sorted(tool["name"] for tool in listed)
+    raise SystemFailure(f"{answer.where}: answered {answer.status} without a list of tools: {answer.text[:300]}")
+
+
+class NotOpened(SystemFailure):
+    """The answer to subscriptions/listen was a refusal, and `reply` says which."""
+
+    def __init__(self, where: str, reply: Reply) -> None:
+        super().__init__(f"{where}: {reply.reason} to subscriptions/listen")
+        self.reply = reply
+
+
 class Stream:
     """An open subscriptions/listen. A thread reads it, so that asking whether anything still comes does not hang."""
 
-    def __init__(self, url: str, token: str | None, extra: dict[str, str] | None = None, patience: float = 5.0) -> None:
+    def __init__(self, url: str, token: str | None, extra: dict[str, str] | None = None, patience: float = 5.0,
+                 browser: web.Browser | None = None) -> None:
         message = mcp.request("subscriptions/listen", {"notifications": {"toolsListChanged": True}})
-        self._answer = web.Browser().open("POST", url, body=message, headers=_headers(message, token, extra))
+        self._answer = (browser or web.Browser()).open("POST", url, body=message, headers=_headers(message, token, extra))
         self._patience, self._where = patience, url
         self._came: queue.Queue[str | None] = queue.Queue()     # the method of each notification; None once it is over
         self._end: str | None = None
@@ -57,7 +89,10 @@ class Stream:
         kind = self._answer.headers.get("Content-Type", "")
         if self._answer.status != 200 or not kind.startswith("text/event-stream"):
             with self._answer:
-                raise SystemFailure(f"{url}: answered {self._answer.status} to subscriptions/listen: {self._answer.read(300)!r}")
+                said = web.Response(self._answer.status, self._answer.headers, self._answer.read(web.LIMIT), url)
+            if refusal := _refusal(said, _message(said)):
+                raise NotOpened(url, refusal)
+            raise SystemFailure(f"{url}: answered {said.status} to subscriptions/listen: {said.text[:300]!r}")
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self) -> None:

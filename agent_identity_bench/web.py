@@ -67,7 +67,10 @@ def _presenting(identity: str | None, authority: Path | str | None) -> ssl.SSLCo
     TLS 1.2 at most: there a server says that it does not take a certificate before the handshake is over. In 1.3 the client is
     done first, and the refusal can be lost behind a request that is already on its way.
     """
-    context = ssl.create_default_context(**({"cadata": authority} if isinstance(authority, str) else {"cafile": str(authority) if authority else None}))
+    try:
+        context = ssl.create_default_context(**({"cadata": authority} if isinstance(authority, str) else {"cafile": str(authority) if authority else None}))
+    except ssl.SSLError as exc:
+        raise SystemFailure(f"the authority to check the server by cannot be read: {exc.reason or exc}") from exc
     context.maximum_version = ssl.TLSVersion.TLSv1_2
     if identity is None:
         return context
@@ -91,12 +94,13 @@ def _refused(exc: Exception) -> str | None:
 class Browser:
     """A client that keeps cookies, as the sign-in pages need. One per sign-in, so no two share a session."""
 
-    def __init__(self, timeout: float = 20, authority: Path | None = None, identity: str | None = None) -> None:
-        """`authority`: the only certificate authority to accept, for a server that has its own. `identity`: a certificate and
-        its key, in PEM, to present to a server that asks for one."""
+    def __init__(self, timeout: float = 20, authority: Path | str | None = None, identity: str | None = None) -> None:
+        """`authority`: the only certificate authority to accept, for a server that has its own: a file, or the text of one, which
+        is for a server that may want a certificate. `identity`: that certificate and its key, in PEM, or None to come without."""
+        shown = identity is not None or isinstance(authority, str)
         self._open = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect,
                                                  urllib.request.HTTPCookieProcessor(CookieJar()),
-                                                 urllib.request.HTTPSHandler(context=_presenting(identity, authority) if identity else _trusted(authority))).open
+                                                 urllib.request.HTTPSHandler(context=_presenting(identity, authority) if shown else _trusted(authority))).open
         self._timeout = timeout
 
     def open(self, method: str, url: str, *, form: dict[str, str] | None = None, body: object = None,

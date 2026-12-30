@@ -293,7 +293,9 @@ the agent, because nothing in that set-up asks who is calling. This is about wha
 - Of the kinds of rules, one that denies is advised against: where its expression cannot be evaluated, it does not deny
   ([authorization.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/authorization.rs)).
 - A certificate is looked at when a connection is opened. How long one may stay open is `maxConnectionDuration`, and by default there
-  is no limit ([frontend.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/frontend.rs)). Resuming
+  is no limit ([frontend.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/frontend.rs)). Each
+  connection gets up to a tenth less than the limit, at random, so that they do not all end at once: 54 to 60 seconds where it says 60
+  ([client/mod.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/client/mod.rs)). Resuming
   an earlier TLS session is switched off for SPIFFE, so that nobody comes back without showing a certificate.
 - The access log has a field for the caller, `src.identity`
   ([log.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/telemetry/log.rs)). It is filled from the
@@ -317,6 +319,44 @@ question does not arise.
 | An open connection ends with the certificate | not asked | no | no | no, but within a minute |
 | SPIRE changes its key and the agent is not turned away | not asked | yes | yes | yes |
 | The log names the caller | no | no | no | yes |
+
+### Who is calling an MCP server
+
+Read on 30 December 2026, at the same release. A gateway in front of an MCP server can ask for a certificate in the same way. There
+are two places for the rule that compares the caller with the token, and they do not cover the same.
+
+- **`mcpAuthorization`** has rules about tools, prompts, resources and tasks
+  ([rbac.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/rbac.rs)). They are asked when a tool is
+  called, and for each tool in a list, which leaves out what is not allowed
+  ([handler.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/handler.rs)). They can use
+  `source.spiffeId`, for the request they look at still has what is known about its connection.
+- For `subscriptions/listen` they are asked about each resource somebody subscribes to, and about nothing else
+  ([session.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/session.rs)). Who only wants to hear
+  that the list of tools changed is asked for a valid token and no more.
+- **`authorization`** is about the whole request. On a route with `mcpAuthentication` it runs after the token was checked and before
+  MCP is looked at, and has the claims
+  ([types/local.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/local.rs),
+  [httpproxy.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/httpproxy.rs)).
+- A call without a token gets its 401 and the address of the metadata before either rule is asked, and the metadata is served without
+  one ([types/agent.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/types/agent.rs)).
+- At the end of `maxConnectionDuration` a connection is not cut. It is asked to end when the answer under way is complete
+  ([drain.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/core/src/drain.rs),
+  [gateway.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/proxy/gateway.rs)). A stream is one answer
+  that has no end.
+
+**What this should mean**, written before the first run. The gateway checks the token, hands nothing on and asks as follows:
+`open`, nobody, as measured on 24 December; `known`, any workload with a certificate of SPIRE's; `tools`, with the rule that compares
+beside the ones about tools; and `route`, with that rule before MCP, and with connections limited to a minute.
+
+| | open | known | tools | route |
+|---|---|---|---|---|
+| The agent lists the tools, calls one and hears of changes | yes | yes | yes | yes |
+| Nobody gets in without a certificate | no | yes | yes | yes |
+| An agent without a token is told where to get one | yes | yes | yes | yes |
+| Another workload cannot call a tool with the agent's token | no | no | yes | yes |
+| Nor find out which tools there are | no | no | yes | yes |
+| Nor open a stream | no | no | no | yes |
+| An open stream ends with the certificate it was opened with | not asked | no | no | no |
 
 ## MCP
 
@@ -449,8 +489,15 @@ And [the runs of 29 December](../results/README.md), with a gateway that asks wh
 - As expected, the whole table. A certificate is asked for and any workload's will do, one rule holds the caller to the token, and
   SPIRE's new key needs nothing done at the gateway or the agent.
 - As expected, no limit to an open connection by default: it was good for calls for as long as the check looked, 120 seconds after
-  its certificate had ended. With one of 60 seconds it was over 46.9 to 48 seconds after, having been opened 10 seconds before and
-  a moment earlier than the first call over it.
+  its certificate had ended. With one of 60 seconds it was over 46.9 to 48 seconds after, having been opened 10 seconds before.
+  That there is a spread was found in the source only afterwards: a connection gets up to a tenth less than the limit.
 - Overlooked in the first design of the checks: what stands behind the gateway can end the caller's connection. The tool spoke
   HTTP/1.0, where a connection has one answer, and the first run saw every connection end in time and gave the certificate the
   credit. The check now says who ended it.
+
+And [the runs of 30 December](../results/README.md), with such a gateway in front of an MCP server:
+
+- As expected, the whole table, in the first run and in each repeat. The rule beside those about tools refuses another workload's call
+  as an unknown tool and shows it an empty list, and lets it open a stream. Before MCP the same rule answers all three with a 403.
+- As expected, a stream goes on after the certificate it was opened with, and is not ended by a limit of a minute to its
+  connection: it still delivered 130 seconds after it was opened.

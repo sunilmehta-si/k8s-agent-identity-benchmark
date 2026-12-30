@@ -2,7 +2,7 @@ import copy
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import callers, credentials, keychange, report, results, signin, withdrawal
+from agent_identity_bench import callers, credentials, keychange, mcp_callers, report, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.results import REFERENCE_NOTE, ResultError, load
@@ -200,9 +200,22 @@ class CallersReportTests(unittest.TestCase):
         self.assertIn("| Check | asks nobody | any workload | the token's own agent | the same, for a minute at a time |", text)
         self.assertEqual([line[3:] for line in text.splitlines() if line.endswith("?")], list(callers.QUESTIONS.values()))
 
+    def test_the_two_places_for_a_rule_have_a_column_each(self):
+        checks = {item.id: {"outcome": "pass", "detail": "x"} for item in mcp_callers.CHECKS}
+        text = report.markdown([results.validate({**measured(reference_result()), "kind": "mcp-callers", "door": door, "checks": checks}) for door in mcp_callers.DOORS])
+        self.assertIn("| Check | asks nobody | any workload | the token's own agent, by a rule about tools | the token's own agent, by a rule about the request |", text)
+        self.assertEqual([line[3:] for line in text.splitlines() if line.endswith("?")], list(mcp_callers.QUESTIONS.values()))
+        self.assertEqual(set(report._DOOR), {*callers.DOORS, *mcp_callers.DOORS})
+
     def test_only_the_same_way_to_ask_is_compared_with_itself(self):
         text = report.comparison([self.result("open"), self.result("known")], [self.result("known", "fail")])
         self.assertIn(f"1 configuration on both sides, {len(callers.CHECKS)} checks changed.", text)
         self.assertEqual(text.count("| the gateway takes calls from any workload |"), len(callers.CHECKS))
+        mcp = lambda door, outcome="pass": results.validate({**measured(reference_result()), "kind": "mcp-callers", "door": door,
+                                                             "checks": {item.id: {"outcome": outcome, "detail": "x"} for item in mcp_callers.CHECKS}})
+        text = report.comparison([mcp("tools"), mcp("route")], [mcp("tools"), mcp("route", "fail")])
+        self.assertIn(f"2 configurations on both sides, {len(mcp_callers.CHECKS)} checks changed.", text)
+        self.assertEqual(text.count("| the gateway takes calls from the token's own agent, by a rule about the request |"), len(mcp_callers.CHECKS))
+        self.assertNotIn("by a rule about tools", text)
         text = report.comparison([self.result("open")], [self.result("open", "fail")])
         self.assertIn("| the gateway asks nobody |", text)

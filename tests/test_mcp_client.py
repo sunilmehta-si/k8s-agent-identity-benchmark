@@ -36,6 +36,15 @@ class JudgementTests(unittest.TestCase):
         self.assertTrue(mcp_client.judged(answer(200, mcp.event(response(result=accepted)), "text/event-stream")).accepted)
 
 
+    def test_a_list_without_tools_is_a_list_and_one_that_is_none_is_no_answer(self):
+        for listed in ([], [{"name": "write"}, {"name": "read"}]):
+            self.assertEqual(mcp_client.tools(answer(200, response(result={"tools": listed}))), sorted(tool["name"] for tool in listed))
+        self.assertEqual(mcp_client.tools(answer(403, b"authorization failed")).reason, "answered 403: authorization failed")
+        for body in (response(result={}), response(result={"tools": ["read"]}), b"<html>"):
+            with self.subTest(body=body), self.assertRaisesRegex(SystemFailure, "without a list of tools"):
+                mcp_client.tools(answer(200, body))
+
+
 class ClientTests(ServerCase):
     def call(self, name, bearer, **extra):
         return mcp_client.judged(mcp_client.post(self.url, mcp_client.tool_call(name), bearer, extra))
@@ -44,6 +53,10 @@ class ClientTests(ServerCase):
         self.assertEqual(self.call("read", token()).entry["subject"], "alice")
         self.assertEqual([self.call("write", token()).status, self.call("read", None).status], [403, 401])
         self.assertIn("-32020", self.call("read", token(), **{mcp.NAME: "write"}).reason)
+
+    def test_the_tools_are_listed_by_name(self):
+        said = mcp_client.post(self.url, mcp.request("tools/list", {}), token())
+        self.assertEqual(mcp_client.tools(said), ["read", "write"])
 
     def test_a_stream_is_followed_to_its_end(self):
         bearer = token()
@@ -54,6 +67,20 @@ class ClientTests(ServerCase):
             self.assertEqual(stream.ended(), "the server ended the stream")
             self.assertEqual(stream.ended(), "the server ended the stream")
 
+    def test_a_call_and_a_stream_are_made_by_the_client_they_are_given(self):
+        """It is the one with the certificate, where one is asked for."""
+        class Counting(web.Browser):
+            opened = 0
+
+            def open(self, *args, **options):
+                self.opened += 1
+                return super().open(*args, **options)
+        browser = Counting()
+        self.assertTrue(mcp_client.judged(mcp_client.post(self.url, mcp_client.tool_call("read"), token(), browser=browser)).accepted)
+        with mcp_client.Stream(self.url, token(), browser=browser) as stream:
+            self.assertIsNone(stream.ended())
+        self.assertEqual(browser.opened, 2)
+
     def test_silence_is_an_end_too_and_a_refusal_is_no_stream(self):
         bearer = token()
         with mcp_client.Stream(self.url, bearer, patience=0.1) as stream:
@@ -62,5 +89,9 @@ class ClientTests(ServerCase):
             while (end := stream.ended()) is None:
                 pass
             self.assertEqual(end, "nothing came for 0.1 s")
-        with self.assertRaisesRegex(SystemFailure, "answered 401 to subscriptions/listen"):
+        with self.assertRaisesRegex(mcp_client.NotOpened, "answered 401: .* to subscriptions/listen") as refused:
             mcp_client.Stream(self.url, None)
+        self.assertEqual(refused.exception.reply.status, 401)
+        with self.assertRaisesRegex(SystemFailure, "answered 404 to subscriptions/listen") as failed:
+            mcp_client.Stream(self.url + "/not-there", token())
+        self.assertNotIsInstance(failed.exception, mcp_client.NotOpened)
