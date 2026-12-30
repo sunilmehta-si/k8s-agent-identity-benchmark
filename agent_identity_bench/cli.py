@@ -192,9 +192,14 @@ def _keycloak_keychange(args: argparse.Namespace) -> int:
     return _finish(result, args.output)
 
 
+def _callers_pods(args: argparse.Namespace) -> workload.Pods:
+    """The agents sign in with their secrets here. What their platform gives them is for the gateway, and whose certificates to
+    take is read from the cluster."""
+    return _pods(args, Cluster(credentials.NAMESPACE, f"{args.url.rstrip('/')}/realms/{keycloak.REALM}"), credentials.X509)
+
+
 def _keycloak_callers(args: argparse.Namespace) -> int:
-    """The agents sign in with their secrets here. What their platform gives them is for the gateway."""
-    pods = _pods(args, Cluster(credentials.NAMESPACE, f"{args.url.rstrip('/')}/realms/{keycloak.REALM}"), credentials.X509)
+    pods = _callers_pods(args)
     ctx = callers.Callers(_behind_a_gateway(args), 1, args.objective, args.every, gateway=args.gateway.rstrip("/"), platform=pods, door=args.door)
     about = _about(args, ctx)
     result = results.build_callers(ctx, callers.run_all(ctx), components=dict(args.component), **about)
@@ -202,7 +207,7 @@ def _keycloak_callers(args: argparse.Namespace) -> int:
 
 
 def _keycloak_mcp_callers(args: argparse.Namespace) -> int:
-    pods = _pods(args, way=credentials.X509)
+    pods = _callers_pods(args)
     ctx = mcp_callers.Door(_behind_a_gateway(args), 1, args.objective, args.every, url=args.endpoint, platform=pods, door=args.door)
     about = _about(args, ctx)
     result = results.build_mcp_callers(ctx, mcp_callers.run_all(ctx), components=dict(args.component), **about)

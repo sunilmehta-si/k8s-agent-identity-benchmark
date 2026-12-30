@@ -13,6 +13,7 @@ from unittest import mock
 
 from agent_identity_bench import callers, cli, keychange, keycloak, mcp, mcp_callers, results, signin, web
 from agent_identity_bench.clock import RealClock
+from agent_identity_bench.cluster import Cluster
 from agent_identity_bench.keycloak import EXCHANGE_GRANT
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.system import SystemFailure
@@ -281,6 +282,7 @@ class KeycloakCommandTests(unittest.TestCase):
             code, text, err = aib("keycloak", "mcp-callers", "--url", self.url, "--secrets", self.secrets, "--records", "http://records.invalid", "--endpoint", address,
                                   "--door", "route", "--agents", "http://NAME.invalid", "--validation", "none", "--lifetime", 20, "--component", "keycloak=stand-in", "-o", out)
         self.assertEqual((code, err, made.call_args.args[0], behind.call_count), (0, "", "x509", 1), text)
+        self.assertIsInstance(made.call_args.args[3], Cluster)      # which knows whose certificates the gateway's may be from
         result = results.load(out)
         self.assertEqual((result["kind"], result["door"], result["validation"], result["tokens"]), ("mcp-callers", "route", "none", "bearer"))
         self.assertIn("\nCan another workload use the agent's token?\n  pass        stolen-call:", text)
