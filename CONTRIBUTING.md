@@ -52,6 +52,10 @@ It goes in `callers.py`, is asked of every set-up in `DOORS`, and skips the ones
 word in `DOORS` and one in the workflow. `tests/test_callers.py` has the answers expected of each; the stand-in is
 `GuardedGateway` in `tests/fake_gateway.py`, and what it can get wrong are its attributes.
 
+One about an MCP server behind such a gateway goes in `mcp_callers.py`, which has set-ups and a stand-in of its own:
+`deploy/guarded-mcp-gateway.yaml`, and `GuardedMcpGateway` in `tests/fake_mcp_gateway.py`. A call, a list and a stream can be refused
+each in another way there, so a new kind of request needs a line about how its refusal looks.
+
 ## Add a way to sign in
 
 Its name goes into `WAYS` in `credentials.py`, with what a request then carries, and into `sources()` in `workload.py`, which
