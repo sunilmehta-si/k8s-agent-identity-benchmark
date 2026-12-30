@@ -272,6 +272,32 @@ token it is given:
 The [report](results/agentgateway-1.8.1/mcp.md) has every answer, and [docs/facts.md](docs/facts.md#in-front-of-an-mcp-server)
 where in the source each comes from.
 
+## Who may call an MCP server
+
+In front of an MCP server the gateway can ask for a certificate as well, and there are two places for the rule that compares it with
+the token: beside the rules about tools, or before MCP is looked at. Seven questions, three repeats for each way to set it up, with a
+gateway that hands nothing on, so that what it lets through is all there is:
+
+| Check | Asks nobody | Any workload | The token's own agent, by a rule about tools | The token's own agent, by a rule about the request |
+|---|---|---|---|---|
+| `no-certificate` | **fail** | pass | pass | pass |
+| `stolen-call` | **fail** | **fail** | pass | pass |
+| `stolen-list` | **fail** | **fail** | pass | pass |
+| `stolen-stream` | **fail** | **fail** | **fail** | pass |
+| `stream-ends` | skipped | **fail** | **fail** | **fail** |
+
+- **A rule about tools does not cover a stream.** With it, another workload that has the agent's token can call nothing and is told
+  of no tools. It can still open a stream and hear when the list of tools changes. That is little to learn, but it is let in, and
+  a test that only calls a tool would not show it.
+- **A rule about the request covers everything**, for it is asked before the gateway knows that this is MCP. The other workload
+  got a 403 each time. An agent without a token was still told where to get one.
+- **An open stream outlives its certificate**, wherever the rule is. One opened 10 seconds before the end still delivered 120
+  seconds after it, when the check stopped looking. The last set-up limits a connection to a minute, and that did not end it
+  either: a stream is one answer, and the gateway closes a connection between two.
+
+[What to set](docs/gateway-with-spire.md#in-front-of-an-mcp-server) is in the guide, and agentgateway does what its source says in
+all of this. The [report](results/agentgateway-1.8.1/mcp-callers.md) has every answer.
+
 ## Run it on a cluster
 
 The [cluster workflow](.github/workflows/cluster.yml) runs every mode, with tools that ask Keycloak about each token

@@ -446,6 +446,26 @@ class CallerResultTests(_AtTheDoor, unittest.TestCase):
                 self.assertIn("none was refused", finding["detail"])
 
 
+class McpCallerResultTests(_AtTheDoor, unittest.TestCase):
+    """What is said about who may call an MCP server is what the committed runs hold."""
+    ASKED, KIND, SECTION, FACTS = mcp_callers, "mcp-callers", "## Who may call an MCP server", "### Who is calling an MCP server"
+
+    def test_the_claims_below_the_table(self):
+        section = " ".join(self.section.split())
+        self.assertIn(f"{WORDS[len(mcp_callers.CHECKS)].capitalize()} questions", section)
+        self.assertIn(f"One opened {callers.BEFORE_THE_END:.0f} seconds before the end still delivered {callers.WATCHED:.0f} seconds after it", section)
+        for door in ("known", "tools", "route"):
+            for finding in self.found("stream-ends", door):
+                self.assertTrue(finding["detail"].endswith(f"still delivered {callers.WATCHED:.0f} s after it"), finding["detail"])
+        for finding in self.found("stolen-list", "tools"):
+            self.assertTrue(finding["detail"].endswith("and was told of none"), finding["detail"])
+        for finding in self.found("stolen-stream", "tools"):
+            self.assertTrue(finding["detail"].endswith("and heard of a change"), finding["detail"])
+        for check in ("stolen-call", "stolen-list", "stolen-stream"):
+            for finding in self.found(check, "route"):
+                self.assertIn("answered 403", finding["detail"])
+
+
 class GuideTests(unittest.TestCase):
     """What the guide tells people to set is what the runs had set."""
     TEXT = (ROOT / "docs/spire-with-keycloak.md").read_text()
