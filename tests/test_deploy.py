@@ -278,6 +278,10 @@ class GuardedMcpGatewayTests(unittest.TestCase):
         self.assertEqual({door: config.get("frontendPolicies") for door, config in self.CONFIGS.items()},
                          {"known": None, "tools": None, "route": {"http": {"maxConnectionDuration": "60s"}}})
 
+    def test_spire_knows_it_by_its_account_and_puts_its_address_in_the_certificate(self):
+        pod = one("guarded-mcp-gateway.yaml", "Deployment", "guarded-mcp-gateway")["spec"]["template"]["spec"]
+        self.assertIn(f'workload "$NS" {pod["serviceAccountName"]} -x509SVIDTTL 300 -dns "guarded-mcp-gateway.$NS.svc"\n', (SCRIPTS / "spire.sh").read_text())
+
     def test_it_exchanges_nothing_and_so_holds_no_secret(self):
         pod = one("guarded-mcp-gateway.yaml", "Deployment", "guarded-mcp-gateway")["spec"]["template"]["spec"]
         self.assertEqual({volume["name"] for volume in pod["volumes"]}, {"config", "spire"})
@@ -537,14 +541,15 @@ esac""")
   *"entry show"*) echo "Found 0 or 1 entries"; [ -z "$KNOWN" ] || printf 'Entry ID         : e-1\\nSPIFFE ID        : x\\n%s' "${KNOWN#1}" ;;
 esac""")
         dns = "1DNS name         : x\n"
-        # Of the six entries three are agents', and only those can have a DNS name or lose it. The gateway's always has one.
-        for way, known, created, deleted in (("spiffe", "", 6, 0), ("spiffe", "1", 1, 1), ("x509", "1", 1, 1), ("x509-named", "", 6, 0), ("x509-named", "1", 4, 4), ("x509", dns, 5, 5)):
+        gateways = {"guarded-gateway", "guarded-mcp-gateway"}
+        # Of the seven entries three are agents', and only those can have a DNS name or lose it. The gateways' always have one.
+        for way, known, created, deleted in (("spiffe", "", 7, 0), ("spiffe", "1", 2, 2), ("x509", "1", 2, 2), ("x509-named", "", 7, 0), ("x509-named", "1", 5, 5), ("x509", dns, 5, 5)):
             with self.subTest(way=way, known=known):
                 done, calls = self.run_script("spire.sh", way, KNOWN=known)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual([sum(f"entry {what}" in call for call in calls) for what in ("create", "delete -entryID e-1")], [created, deleted])
                 named = {call.rpartition(" -dns ")[2] for call in calls if " -dns " in call}
-                self.assertEqual(named, {credentials.dns_name(name) for name in (*(keycloak.WORKLOADS if way == "x509-named" else ()), *(["guarded-gateway"] if known != dns else []))})
+                self.assertEqual(named, {credentials.dns_name(name) for name in (*(keycloak.WORKLOADS if way == "x509-named" else ()), *(gateways if known != dns else ()))})
         done, calls = self.run_script("spire.sh", KNOWN="")
         planner = next(call for call in calls if "entry create -spiffeID spiffe://aib.local/ns/aib/sa/planner " in call)
         self.assertIn("-parentID spiffe://aib.local/node -selector k8s:ns:aib -selector k8s:sa:planner -x509SVIDTTL 300", planner)
