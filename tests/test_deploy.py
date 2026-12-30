@@ -385,7 +385,7 @@ class ScriptTests(unittest.TestCase):
 
     def test_no_script_acts_on_another_cluster(self):
         self.command("kubectl", 'if [ "$1 $2" = "config current-context" ]; then echo production; else exit 97; fi')
-        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "mcp.sh", "spire.sh", "agents-up.sh", "signin.sh", "keychange.sh", "callers.sh", "diagnose.sh"):
+        for name in ("keycloak-up.sh", "tools-up.sh", "run.sh", "withdraw.sh", "gateway.sh", "mcp.sh", "spire.sh", "agents-up.sh", "signin.sh", "keychange.sh", "callers.sh", "mcp-callers.sh", "diagnose.sh"):
             with self.subTest(script=name):
                 done, calls = self.run_script(name, "delegation", 1, "introspection", self.tmp)
                 self.assertEqual((done.returncode, calls), (1, ["kubectl config current-context"]), done.stderr)
@@ -605,6 +605,7 @@ case "$*" in
   *"get job"*) echo Complete ;;
   *"get configmap spire-bundle"*) echo certificate ;;
   *"exec deployment/spire-server"*) ;;
+  *"api fetch x509"*) all="$*"; agent="${all#*deployment/}"; cat "${SVID%svid}x509-${agent%% *}" ;;
   *"exec deployment/"*) all="$*"; agent="${all#*deployment/}"; cat "$SVID-${agent%% *}" ;;
   *"logs job/checks") cat "$LOG" ;;
 esac'''
@@ -690,7 +691,6 @@ case "$*" in
   *"localauthority"*) exit 1 ;;
   *"exec deployment/keycloak -- bash -c kill 1") echo 1 > "$ASKED.restarts"; exit 137 ;;
   *"exec deployment/keycloak "*) printf 'old\nnew\n'; exit ;;
-  *"api fetch x509"*) all="$*"; agent="${all#*deployment/}"; cat "${SVID%svid}x509-${agent%% *}"; exit ;;
   *"logs deployment/"*) echo "a line of the gateway's"; exit ;;
   *"restartCount"*) cat "$ASKED.restarts" 2>/dev/null || echo 0; exit ;;
   *"containerStatuses[0].ready"*) echo true; exit ;;
@@ -742,6 +742,24 @@ esac'''
                 self.assertEqual(job["serviceAccountName"], "checks")
                 self.assertLessEqual({"agentgateway", "keycloak", "spire", "kubernetes"}, set(dict(args.component)))
         self.assertEqual(self.measured("", "{}", script=("callers.sh", "ajar", self.tmp / "out"))[0].returncode, 2)
+
+    def test_the_gateway_in_front_of_an_mcp_server_is_asked_who_may_call_it(self):
+        for agent in keycloak.WORKLOADS:
+            self.svid(agent, f"spiffe://aib.local/ns/aib/sa/{agent}")
+        for door, name in (("open", "mcp-gateway"), ("tools", "guarded-mcp-gateway"), ("route", "guarded-mcp-gateway")):
+            with self.subTest(door=door):
+                done, calls = self.measured("Complete", "{}", script=("mcp-callers.sh", door, self.tmp / "out", 2), serving="none")
+                self.assertEqual(done.returncode, 2, done.stderr)       # as above: the stub's log is no result
+                self.assertIn("tools ready: records and billing, none", done.stdout)
+                self.assertTrue(any(f"rollout status deployment/{name} " in call for call in calls))
+                job = yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]
+                args = parser().parse_args(job["containers"][0]["args"])
+                self.assertEqual((args.step, args.door, args.agents, args.validation, args.name), ("mcp-callers", door, "http://NAME.aib.svc:8080", "none", "agentgateway"))
+                routes = McpGatewayTests.CONFIG if door == "open" else GuardedMcpGatewayTests.CONFIGS[door]
+                self.assertIn(args.endpoint, [route["policies"]["mcpAuthentication"]["resourceMetadata"]["resource"] for route in routes["binds"][0]["listeners"][0]["routes"]])
+                self.assertEqual(job["serviceAccountName"], "checks")
+                self.assertLessEqual({"agentgateway", "keycloak", "spire", "kubernetes"}, set(dict(args.component)))
+        self.assertEqual(self.measured("", "{}", script=("mcp-callers.sh", "matched", self.tmp / "out"))[0].returncode, 2)
 
     def test_a_key_change_with_tokens_or_with_an_authority_above_says_so(self):
         for script, kind, above in ((("spiffe",), "jwt", False), (("x509-named", "above"), "x509", True)):
