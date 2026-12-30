@@ -14,7 +14,8 @@ expires. An agent whose pod is deleted [can sign in with what it last had](#how-
 certificates as SPIRE makes them by default, every workload can sign in to Keycloak as every agent, and
 [within a day nobody can](#when-the-platform-changes-its-key), unless there is an authority above SPIRE's own. A gateway that
 wants a certificate from every caller [still takes one agent's tokens from another](#who-may-call-the-gateway), until it is told to
-compare the two.
+compare the two. In front of an MCP server that rule [has to be about the whole request](#who-may-call-an-mcp-server): beside the
+rules about tools it leaves out the streams.
 
 ## The five questions
 
@@ -338,7 +339,7 @@ The scripts act on the kubectl context `kind-aib` and refuse any other. Images a
 
 ## Not covered yet
 
-- **agentgateway** with more than one agent, and an MCP server behind one that asks who is calling.
+- **agentgateway** with more than one agent, and its rules about MCP's prompts, resources and tasks.
 - A credential whose key cannot be copied out of the pod, and a platform key that has to be withdrawn at once.
 - Agents that call each other across trust domains.
 - MCP before 2026-07-28, which had sessions, and MCP servers other than the one here.

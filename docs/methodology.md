@@ -276,6 +276,7 @@ is being tested.
 
 - **agentgateway beyond one agent.** It has eight questions of its own, thirteen in front of an MCP server and ten about its callers,
   and seven about the callers of an MCP server behind it. The eighteen checks do not go through it.
+  The MCP server here has tools and no prompts, resources or tasks, so the rules a gateway can have about those were not tried.
 - **A credential that cannot be copied.** The key of an X509-SVID is in the pod, and whoever can read it there has all of it.
   One in a hardware module, or one that never leaves the SPIRE agent, could pass `copied-credential`, which nothing asked
   here can. SPIRE's experimental WIT-SVIDs, which are bound to a key too, were not tried.
