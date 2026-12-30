@@ -54,6 +54,20 @@ class ClientTests(ServerCase):
             self.assertEqual(stream.ended(), "the server ended the stream")
             self.assertEqual(stream.ended(), "the server ended the stream")
 
+    def test_a_call_and_a_stream_are_made_by_the_client_they_are_given(self):
+        """It is the one with the certificate, where one is asked for."""
+        class Counting(web.Browser):
+            opened = 0
+
+            def open(self, *args, **options):
+                self.opened += 1
+                return super().open(*args, **options)
+        browser = Counting()
+        self.assertTrue(mcp_client.judged(mcp_client.post(self.url, mcp_client.tool_call("read"), token(), browser=browser)).accepted)
+        with mcp_client.Stream(self.url, token(), browser=browser) as stream:
+            self.assertIsNone(stream.ended())
+        self.assertEqual(browser.opened, 2)
+
     def test_silence_is_an_end_too_and_a_refusal_is_no_stream(self):
         bearer = token()
         with mcp_client.Stream(self.url, bearer, patience=0.1) as stream:

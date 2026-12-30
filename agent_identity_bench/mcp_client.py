@@ -17,9 +17,10 @@ def tool_call(name: str) -> dict:
     return mcp.request("tools/call", {"name": name, "arguments": {}})
 
 
-def post(url: str, message: dict, token: str | None, extra: dict[str, str] | None = None) -> web.Response:
-    """`extra` comes last, so it can also replace what the headers should have been."""
-    return web.request("POST", url, body=message, headers=_headers(message, token, extra))
+def post(url: str, message: dict, token: str | None, extra: dict[str, str] | None = None, browser: web.Browser | None = None) -> web.Response:
+    """`extra` comes last, so it can also replace what the headers should have been. `browser`: who it is that calls, where the
+    connection says that as well."""
+    return (browser or web.Browser()).request("POST", url, body=message, headers=_headers(message, token, extra))
 
 
 def _headers(message: dict, token: str | None, extra: dict[str, str] | None) -> dict[str, str]:
@@ -47,9 +48,10 @@ def judged(answer: web.Response) -> Reply:
 class Stream:
     """An open subscriptions/listen. A thread reads it, so that asking whether anything still comes does not hang."""
 
-    def __init__(self, url: str, token: str | None, extra: dict[str, str] | None = None, patience: float = 5.0) -> None:
+    def __init__(self, url: str, token: str | None, extra: dict[str, str] | None = None, patience: float = 5.0,
+                 browser: web.Browser | None = None) -> None:
         message = mcp.request("subscriptions/listen", {"notifications": {"toolsListChanged": True}})
-        self._answer = web.Browser().open("POST", url, body=message, headers=_headers(message, token, extra))
+        self._answer = (browser or web.Browser()).open("POST", url, body=message, headers=_headers(message, token, extra))
         self._patience, self._where = patience, url
         self._came: queue.Queue[str | None] = queue.Queue()     # the method of each notification; None once it is over
         self._end: str | None = None
