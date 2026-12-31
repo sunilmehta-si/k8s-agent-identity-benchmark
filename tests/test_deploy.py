@@ -703,6 +703,19 @@ esac'''
                                  ("mcp", hands_on, validation, f"http://mcp-gateway.aib.svc:3000/{hands_on}/mcp"))
         self.assertEqual(self.measured("Complete", "{}", script=("mcp.sh", "all", self.tmp / "out"))[0].returncode, 2)
 
+    def test_a_run_about_the_rules_asks_the_route_that_has_them(self):
+        for rules in mcp_rules.RULES:
+            validation = "introspection" if rules == "owner" else "none"
+            with self.subTest(rules=rules):
+                done, calls = self.measured("Complete", "{}", script=("mcp-rules.sh", rules, self.tmp / "out", 2), serving=validation)
+                self.assertEqual(done.returncode, 2, done.stderr)       # as above: the stub's log is no result
+                self.assertIn(f"tools ready: records and billing, {validation}", done.stdout)
+                self.assertTrue(any("rollout status deployment/mcp-rules-gateway" in call for call in calls))
+                args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+                self.assertEqual((args.step, args.rules, args.validation), ("mcp-rules", rules, validation))
+                self.assertEqual(args.endpoint, RuledMcpGatewayTests.ROUTES[rules]["policies"]["mcpAuthentication"]["resourceMetadata"]["resource"])
+        self.assertEqual(self.measured("Complete", "{}", script=("mcp-rules.sh", "none", self.tmp / "out"))[0].returncode, 2)
+
     def test_the_sign_in_questions_run_with_an_account_and_nothing_else_does(self):
         for name in keycloak.WORKLOADS:
             self.svid(name, f"spiffe://aib.local/ns/aib/sa/{name}")
