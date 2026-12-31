@@ -1,6 +1,6 @@
 """The tool as an MCP server, beside its plain endpoints: the same judgement on the same tokens, spoken in MCP.
 
-POST /mcp   tools/list, tools/call for `read` and `write`, server/discover, and subscriptions/listen
+POST /mcp   tools/list, tools/call for `read` and `write`, prompts/list, prompts/get, server/discover, and subscriptions/listen
 GET  /.well-known/oauth-protected-resource/mcp   which issuer's tokens it takes (RFC 9728)
 
 An open stream says every `tick` seconds that the list of tools changed. It did not; it is there so that whoever listens
@@ -19,7 +19,13 @@ from .tool import ACTIONS, OPEN_ACTION, Reply, Tool, scope_for
 PATH = "/mcp"
 TOOLS = [{"name": action, "description": f"{action} a record; what comes back is what the tool logged about the call",
           "inputSchema": {"type": "object", "additionalProperties": False}} for action in ACTIONS]
+# A prompt and a resource for each action too, for whoever may do that: what the token allows is asked in the same words.
+PROMPTS = {"summary": "read", "correction": "write"}
 _FRESH = {"ttlMs": 0, "cacheScope": "private"}      # nothing may be kept: the next caller may be someone else
+
+# What can be asked for by name, what each name needs, and what is there for any token made for this server.
+_FOR = {"tools/call": ("tool", {action: action for action in ACTIONS}), "prompts/get": ("prompt", PROMPTS)}
+_OPEN = ("tools/list", "prompts/list", "server/discover", "subscriptions/listen")
 
 
 class McpToolServer(ToolServer):
@@ -70,12 +76,15 @@ class _McpHandler(_Handler):
             self._answer(503, {"reason": str(failure)})
 
     def _serve(self, method: str, params: dict, identifier: object) -> None:
-        action, tool = OPEN_ACTION, self.server.tool
-        if method == "tools/call":
-            action = params["name"]
-            if action not in ACTIONS:
-                raise mcp.Unacceptable(400, mcp.INVALID_PARAMS, f"unknown tool: {action}")
-        elif method not in ("tools/list", "server/discover", "subscriptions/listen"):
+        tool, name = self.server.tool, params.get(mcp.NAMED.get(method, ""))
+        if method in _FOR:
+            what, needs = _FOR[method]
+            if name not in needs:                   # a name, for it is the same as the header
+                raise mcp.Unacceptable(400, mcp.INVALID_PARAMS, f"unknown {what}: {name}")
+            action = needs[name]
+        elif method in _OPEN:
+            action = OPEN_ACTION
+        else:
             raise mcp.Unacceptable(404, mcp.METHOD_NOT_FOUND, f"no such method: {method}")
         token = self._token()
         if token is None and not tool.trusting:
@@ -87,7 +96,9 @@ class _McpHandler(_Handler):
             return self._stream(token or "", params, identifier)
         answers = {"tools/call": {"content": [{"type": "text", "text": reply.reason}], "structuredContent": {"entry": reply.entry}},
                    "tools/list": {"tools": TOOLS, **_FRESH},
-                   "server/discover": {"supportedVersions": [mcp.VERSION], "capabilities": {"tools": {"listChanged": True}}, **_FRESH}}
+                   "prompts/get": {"messages": [{"role": "user", "content": {"type": "text", "text": f"Write a {name} of the records."}}]},
+                   "prompts/list": {"prompts": [{"name": each, "description": f"for who may {needs}"} for each, needs in PROMPTS.items()], **_FRESH},
+                   "server/discover": {"supportedVersions": [mcp.VERSION], "capabilities": {"tools": {"listChanged": True}, "prompts": {}}, **_FRESH}}
         self._result(identifier, answers[method])
 
     def _token(self) -> str | None:

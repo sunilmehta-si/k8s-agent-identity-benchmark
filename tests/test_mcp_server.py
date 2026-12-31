@@ -80,6 +80,17 @@ class McpServerTests(ServerCase):
             result = self.post(mcp.request(method), bearer=token(scope=None)).json()["result"]
             self.assertEqual((bool(result[field]), result["cacheScope"], result["ttlMs"]), (True, "private", 0))
 
+    def result(self, method, bearer=None, tasks=False, **params):
+        answer = self.post(mcp.request(method, params, tasks=tasks), bearer=bearer or token()).json()
+        return answer.get("result") or answer["error"]["message"]
+
+    def test_there_is_a_prompt_for_readers_and_one_for_writers(self):
+        self.assertEqual([prompt["name"] for prompt in self.result("prompts/list")["prompts"]], ["summary", "correction"])
+        self.assertIn("summary", self.result("prompts/get", name="summary")["messages"][0]["content"]["text"])
+        self.assertEqual(self.result("prompts/get", name="correction"), "needs records.write, has records.read")
+        self.assertIn("messages", self.result("prompts/get", token(scope="records.write"), name="correction"))
+        self.assertEqual(self.result("prompts/get", name="other"), "unknown prompt: other")
+
     def test_a_page_of_another_site_cannot_call_whatever_token_it_has(self):
         self.assertEqual(self.call("read", token(), Origin="http://evil.invalid").status, 403)
         self.assertEqual(self.call("read", token(), Origin=self.tool.base_url).status, 200)
