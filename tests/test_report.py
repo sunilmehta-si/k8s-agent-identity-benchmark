@@ -227,5 +227,8 @@ class CallersReportTests(unittest.TestCase):
         self.assertIn(f"2 configurations on both sides, {len(mcp_callers.CHECKS)} checks changed.", text)
         self.assertEqual(text.count("| the gateway takes calls from the token's own agent, by a rule about the request |"), len(mcp_callers.CHECKS))
         self.assertNotIn("by a rule about tools", text)
+        text = report.comparison([self.ruled("tools"), self.ruled("kinds")], [self.ruled("tools"), self.ruled("kinds", "fail")])
+        self.assertIn(f"2 configurations on both sides, {len(mcp_rules.CHECKS)} checks changed.", text)
+        self.assertEqual(text.count("| the gateway's rules: a rule for everything |"), len(mcp_rules.CHECKS))
         text = report.comparison([self.result("open")], [self.result("open", "fail")])
         self.assertIn("| the gateway asks nobody |", text)

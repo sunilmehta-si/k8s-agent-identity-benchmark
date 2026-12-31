@@ -70,7 +70,7 @@ def comparison(before: list[dict], after: list[dict]) -> str:
     The realm and the way the agents sign in are left out of what makes a configuration here: what those change is a thing to
     compare.
     """
-    old, new = ({tuple(r.get(key) for key in (*_CONFIGURATION, "cache", "hands_on", "door", *(["sign_in", "authority"] if kind(r) in SIGNING_IN else []))): group for group in _group(side).values() for r in group[:1]}
+    old, new = ({tuple(r.get(key) for key in (*_CONFIGURATION, "cache", "hands_on", "door", "rules", *(["sign_in", "authority"] if kind(r) in SIGNING_IN else []))): group for group in _group(side).values() for r in group[:1]}
                 for side in (before, after))
     if len(kinds := {kind(r) for r in before + after}) > 1 or not kinds <= set(ASKED):
         raise ResultError(f"only runs of the same checks can be compared, not {' and '.join(sorted(kinds))}")
@@ -104,6 +104,8 @@ def _where(result: dict) -> str:
         return ", ".join(_signing_in(result))
     if "door" in result:
         return f"the gateway takes calls from {_DOOR[result['door']]}" if result["door"] != "open" else "the gateway asks nobody"
+    if "rules" in result:
+        return f"the gateway's rules: {_RULES[result['rules']]}"
     setting = f"cache {result['cache']}" if "cache" in result else _HANDS_ON[result["hands_on"]] if "hands_on" in result else result["validation"]
     return f"{result['mode']}, {result['hops']} agent{'s' if result['hops'] > 1 else ''}, {setting}"
 
