@@ -581,6 +581,32 @@ class GatewayGuideTests(unittest.TestCase):
         self.assertNotIn("deny", self.MANIFEST + self.MCP_MANIFEST)
 
 
+class McpRulesGuideTests(unittest.TestCase):
+    """What the guide tells people to write is what the measured gateway has."""
+    TEXT = (ROOT / "docs/mcp-rules.md").read_text()
+    MANIFEST = (ROOT / "deploy/mcp-rules-gateway.yaml").read_text()
+
+    def test_every_list_of_rules_is_one_that_was_measured(self):
+        squeezed = lambda text: "\n".join(line.strip() for line in text.splitlines())
+        blocks = re.findall(r"```yaml\n(.*?)```", self.TEXT, re.S)
+        self.assertEqual(len(blocks), 4)
+        routes = dict(re.findall(r"^ +- name: (tools|deny|kinds|owner)\n(.*?)(?=^ +- name: (?:tools|deny|kinds|owner)\n|^---)", self.MANIFEST, re.S | re.M))
+        for block, rules in zip(blocks, mcp_rules.RULES, strict=True):
+            after = "" if rules == "owner" else "\nbackends:"      # the whole list: what comes next is no rule
+            self.assertIn(squeezed(block) + after, squeezed(routes[rules]), rules)
+
+    def test_the_request_to_try_is_the_one_the_checks_make(self):
+        call = re.search(r"^curl .*?\n```", self.TEXT, re.S | re.M)[0].removesuffix("\n```")
+        words = shlex.split(call)
+        sent, body = dict(words[n + 1].split(": ", 1) for n, word in enumerate(words) if word == "-H"), json.loads(words[words.index("-d") + 1])
+        ours = mcp.request("prompts/get", {"name": mcp_rules.WRITERS["prompt"][1]})
+        ours["params"]["_meta"][f"{mcp.META}/clientInfo"] = {"name": "curl", "version": "1"}
+        self.assertEqual(body, ours)
+        self.assertEqual(sent, {**mcp.headers(ours), "Authorization": "Bearer $TOKEN", "Content-Type": "application/json"})
+        self.assertIn(f"resource: {words[words.index('POST') + 1]}\n", self.MANIFEST)
+        self.assertIn(f"Ask for `{mcp_rules.READERS['prompt'][1]}` as well", self.TEXT)
+
+
 class ClaimTests(unittest.TestCase):
     def test_the_questions_and_checks_are_the_ones_that_run(self):
         rows = dict(re.findall(r"^\| ([^|]*\?) \| ([^|]*) \|$", README, re.M))

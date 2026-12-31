@@ -52,5 +52,6 @@ agentgateway v1.8.1 in front of it, with and without asking who is calling.
 - `docs/spire-with-keycloak.md`: what to set so that agents can sign in with SPIRE's identities, and still can the day after.
 - `docs/gateway-with-spire.md`: what to set so that agentgateway asks who is calling, and compares that with the token,
   and where that rule belongs in front of an MCP server.
+- `docs/mcp-rules.md`: what to write in agentgateway's rules for an MCP server that has prompts, resources and tasks.
 - The test modules run at the same time, `python -m tests`, which counts that none was left out.
 - What the design rests on, read from the upstream sources and linked, in `docs/facts.md`.

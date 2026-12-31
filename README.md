@@ -325,7 +325,8 @@ the same with the token handed on to the server:
 - **No rule can say whose a task is.** The gateway knows its ID and keeps no record of who started it. With a rule for everything,
   another user with the same agent and the ID got the result, and could cancel the task. Once the server saw the token it refused both.
 
-agentgateway does what its source says in all of this. The [report](results/agentgateway-1.8.1/mcp-rules.md) has every answer.
+[What to write](docs/mcp-rules.md) is in a guide of its own, and agentgateway does what its source says in all of this. The
+[report](results/agentgateway-1.8.1/mcp-rules.md) has every answer.
 
 ## Run it on a cluster
 
