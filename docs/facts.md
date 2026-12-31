@@ -371,6 +371,9 @@ tasks. `mcpAuthorization` is one list of rules for all of them.
 - Where there is a rule that allows, what none of them allows is refused. Where there are only rules that deny, everything else is let
   through. An expression that cannot be evaluated counts as not met, so a rule about `mcp.tool` says nothing about a resource
   ([authorization.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/authorization.rs)).
+- A task's ID goes through the gateway as the server made it, where there is one server
+  ([handler.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/handler.rs)). The gateway keeps no record of who started which task, so a
+  rule can compare the ID with the token and nothing else.
 
 ## MCP
 
@@ -391,6 +394,14 @@ request stands alone and carries its own token.
   ([subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)). What happens to
   it when the token it was opened with expires or is withdrawn is not mentioned.
 - Nothing here binds a token to a key. Whoever copies one can use it.
+- A server may show each caller a different list of [prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts)
+  and [resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources), by what their token allows.
+- A call that takes a while can go on as a task, in an extension of its own
+  ([SEP-2663](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2663-tasks-extension.md)). A client says with
+  each request that it knows tasks, the server decides, and the result is fetched later with `tasks/get` and the task's ID.
+- The server has to check on each of those requests that the caller may have the task, and to make IDs nobody can guess (same document,
+  under security). It says as well that a server is not always able to tell whose task it is, and that the ID is then all that
+  protects it.
 
 ## SPIRE
 
