@@ -98,6 +98,29 @@ class McpServerTests(ServerCase):
         self.assertEqual(self.result("resources/read", uri="records://drafts"), "needs records.write, has records.read")
         self.assertEqual(self.result("resources/read", uri="file:///etc/passwd"), "unknown resource: file:///etc/passwd")
 
+    def test_a_call_goes_on_as_a_task_only_for_a_client_that_knows_tasks(self):
+        self.assertEqual(self.result("tools/call", name="read")["resultType"], "complete")
+        task = self.result("tools/call", tasks=True, name="read")
+        self.assertEqual((task["resultType"], task["status"]), ("task", "working"))
+        self.tool.clock.sleep(2)
+        got = self.result("tasks/get", taskId=task["taskId"])
+        self.assertEqual((got["resultType"], got["status"], got["result"]["structuredContent"]["entry"]["subject"]), ("complete", "completed", "alice"))
+        self.assertEqual(self.result("tools/call", tasks=True, name="write"), "needs records.write, has records.read")
+
+    def test_a_task_is_that_of_the_user_and_the_client_who_started_it(self):
+        name = self.result("tools/call", token(azp="planner"), tasks=True, name="read")["taskId"]
+        for other in (token(azp="planner", sub="bob"), token(azp="outsider")):
+            for method in ("tasks/get", "tasks/cancel"):
+                self.assertEqual(self.result(method, other, taskId=name), f"unknown task: {name}")
+        self.assertEqual(self.result("tasks/cancel", token(azp="planner", jti="next"), taskId=name), {"resultType": "complete"})
+        self.assertEqual(self.result("tasks/get", token(azp="planner"), taskId=name)["status"], "cancelled")
+        self.assertEqual(self.post(mcp.request("tasks/get", {"taskId": name})).status, 401)
+
+    def test_a_server_that_is_told_nothing_cannot_tell_whose_task_it_is(self):
+        self.start(trusting=True)
+        ask = lambda method, tasks=False, **params: self.post(mcp.request(method, params, tasks=tasks)).json()["result"]
+        self.assertEqual(ask("tasks/get", taskId=ask("tools/call", True, name="read")["taskId"])["status"], "working")
+
     def test_a_page_of_another_site_cannot_call_whatever_token_it_has(self):
         self.assertEqual(self.call("read", token(), Origin="http://evil.invalid").status, 403)
         self.assertEqual(self.call("read", token(), Origin=self.tool.base_url).status, 200)

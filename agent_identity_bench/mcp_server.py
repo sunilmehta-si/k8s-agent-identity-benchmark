@@ -1,11 +1,14 @@
 """The tool as an MCP server, beside its plain endpoints: the same judgement on the same tokens, spoken in MCP.
 
 POST /mcp   tools/list, prompts/list, resources/list, and tools/call, prompts/get, resources/read for what is in them;
-            server/discover, and subscriptions/listen
+            tasks/get and tasks/cancel; server/discover, and subscriptions/listen
 GET  /.well-known/oauth-protected-resource/mcp   which issuer's tokens it takes (RFC 9728)
 
 An open stream says every `tick` seconds that the list of tools changed, or the resources it is about. They did not; it is there so
 that whoever listens knows whether the stream is still theirs, and it ends when the token it was opened with no longer stands.
+
+A call goes on as a task if the client knows tasks, and is answered at once if it does not. A task belongs to the user and the client
+that the token names. Where there is no token to ask, because a gateway kept it, every task is everybody's.
 """
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ import json
 import time
 
 from . import mcp
+from .mcp_tasks import Tasks
 from .server import ToolServer, _Handler
 from .system import SystemFailure
 from .tool import ACTIONS, OPEN_ACTION, Reply, Tool, scope_for
@@ -23,13 +27,13 @@ TOOLS = [{"name": action, "description": f"{action} a record; what comes back is
 # A prompt and a resource for each action too, for whoever may do that: what the token allows is asked in the same words.
 PROMPTS = {"summary": "read", "correction": "write"}
 RESOURCES = {"records://today": "read", "records://drafts": "write"}
-CAPABILITIES = {"tools": {"listChanged": True}, "prompts": {}, "resources": {"subscribe": True}}
+CAPABILITIES = {"tools": {"listChanged": True}, "prompts": {}, "resources": {"subscribe": True}, "extensions": {mcp.TASKS: {}}}
 _FRESH = {"ttlMs": 0, "cacheScope": "private"}      # nothing may be kept: the next caller may be someone else
 
 # What can be asked for by name, what each name needs, and what is there for any token made for this server.
 _FOR = {"tools/call": ("tool", {action: action for action in ACTIONS}), "prompts/get": ("prompt", PROMPTS),
         "resources/read": ("resource", RESOURCES)}
-_OPEN = ("tools/list", "prompts/list", "resources/list", "server/discover", "subscriptions/listen")
+_OPEN = ("tools/list", "prompts/list", "resources/list", "tasks/get", "tasks/cancel", "server/discover", "subscriptions/listen")
 
 
 def _watched(params: dict) -> list[str]:
@@ -41,7 +45,7 @@ def _watched(params: dict) -> list[str]:
 
 class McpToolServer(ToolServer):
     def __init__(self, address: tuple[str, int], tool: Tool, tick: float = 1.0) -> None:
-        self.tick = tick
+        self.tick, self.tasks = tick, Tasks(tool.clock, takes=2)
         super().__init__(address, tool, _McpHandler)
 
     @property
@@ -109,6 +113,15 @@ class _McpHandler(_Handler):
             return self._challenge(reply, action, identifier)
         if method == "subscriptions/listen":
             return self._stream(token or "", params, identifier)
+        owner = (reply.entry["subject"], reply.entry["client"])     # nobody and nothing, where no token says
+        if method == "tasks/get":
+            if (task := self.server.tasks.get(name, owner)) is None:
+                raise mcp.Unacceptable(400, mcp.INVALID_PARAMS, f"unknown task: {name}")
+            return self._result(identifier, task)
+        if method == "tasks/cancel":
+            if not self.server.tasks.cancel(name, owner):
+                raise mcp.Unacceptable(400, mcp.INVALID_PARAMS, f"unknown task: {name}")
+            return self._result(identifier, {})
         answers = {"tools/call": {"content": [{"type": "text", "text": reply.reason}], "structuredContent": {"entry": reply.entry}},
                    "tools/list": {"tools": TOOLS, **_FRESH},
                    "prompts/get": {"messages": [{"role": "user", "content": {"type": "text", "text": f"Write a {name} of the records."}}]},
@@ -117,6 +130,9 @@ class _McpHandler(_Handler):
                    "resources/list": {"resources": [{"uri": uri, "name": uri.rpartition("/")[2], "description": f"for who may {needs}"}
                                                     for uri, needs in RESOURCES.items()], **_FRESH},
                    "server/discover": {"supportedVersions": [mcp.VERSION], "capabilities": CAPABILITIES, **_FRESH}}
+        if method == "tools/call" and mcp.knows_tasks(params):
+            done = {"resultType": "complete", **answers[method]}
+            return self._result(identifier, {"resultType": "task", **self.server.tasks.start(owner, done)})
         self._result(identifier, answers[method])
 
     def _token(self) -> str | None:
