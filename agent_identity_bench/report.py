@@ -23,7 +23,7 @@ def _group(results: list[dict]) -> dict[tuple, list[dict]]:
             raise ResultError(f"these runs are not comparable: {key} is {' and '.join(sorted(map(str, values)))}")
     groups: dict[tuple, list[dict]] = {}
     for result in results:
-        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("sign_in"), result.get("cache"), result.get("hands_on"), result.get("authority"), result.get("door"),
+        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("sign_in"), result.get("cache"), result.get("hands_on"), result.get("authority"), result.get("door"), result.get("rules"),
                                                                     tuple(result.get("faults", []))), []).append(result)
     for group in groups.values():
         if len({tuple(r["components"].items()) for r in group}) > 1:
@@ -94,6 +94,7 @@ _SIGNS_IN = {"secret": "a client secret", "kubernetes": "a Kubernetes token", "s
 _AUTHORITY = {"spire": "SPIRE its own authority", "above": "an authority above SPIRE"}
 _DOOR = {"open": "asks nobody", "known": "any workload", "matched": "the token's own agent", "strict": "the same, for a minute at a time",
          "tools": "the token's own agent, by a rule about tools", "route": "the token's own agent, by a rule about the request"}
+_RULES = {"tools": "allows each tool", "deny": "denies one tool", "kinds": "a rule for everything", "owner": "the same, and hands the token on"}
 _HANDS_ON = {"nothing": "hands on nothing", "same": "hands on the same token", "exchanged": "hands on an exchanged token"}
 
 
@@ -121,6 +122,8 @@ def _title(result: dict) -> list[str]:
         parts.append(_HANDS_ON[result["hands_on"]])
     if "door" in result:
         parts.append(_DOOR[result["door"]])
+    if "rules" in result:
+        parts.append(_RULES[result["rules"]])
     if "cache" in result:
         parts.append(f"cache {result['cache']}")
     if "realm" in result:

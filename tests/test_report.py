@@ -2,7 +2,7 @@ import copy
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import callers, credentials, keychange, mcp_callers, report, results, signin, withdrawal
+from agent_identity_bench import callers, credentials, keychange, mcp_callers, mcp_rules, report, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.reference import ReferenceSystem
 from agent_identity_bench.results import REFERENCE_NOTE, ResultError, load
@@ -206,6 +206,16 @@ class CallersReportTests(unittest.TestCase):
         self.assertIn("| Check | asks nobody | any workload | the token's own agent, by a rule about tools | the token's own agent, by a rule about the request |", text)
         self.assertEqual([line[3:] for line in text.splitlines() if line.endswith("?")], list(mcp_callers.QUESTIONS.values()))
         self.assertEqual(set(report._DOOR), {*callers.DOORS, *mcp_callers.DOORS})
+
+    def ruled(self, rules, outcome="pass"):
+        return results.validate({**measured(reference_result()), "kind": "mcp-rules", "rules": rules, "validation": "introspection" if rules == "owner" else "none",
+                                 "checks": {item.id: {"outcome": outcome, "detail": "x"} for item in mcp_rules.CHECKS}})
+
+    def test_every_set_of_rules_has_a_column_and_the_questions_their_headings(self):
+        text = report.markdown([self.ruled(rules) for rules in mcp_rules.RULES])
+        self.assertIn("| Check | allows each tool | denies one tool | a rule for everything | the same, and hands the token on |", text)
+        self.assertEqual([line[3:] for line in text.splitlines() if line.endswith("?")], list(mcp_rules.QUESTIONS.values()))
+        self.assertEqual(set(report._RULES), set(mcp_rules.RULES))
 
     def test_only_the_same_way_to_ask_is_compared_with_itself(self):
         text = report.comparison([self.result("open"), self.result("known")], [self.result("known", "fail")])
