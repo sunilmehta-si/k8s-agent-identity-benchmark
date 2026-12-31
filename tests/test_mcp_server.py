@@ -75,7 +75,7 @@ class McpServerTests(ServerCase):
         self.assertEqual(self.tool.log, [])
 
     def test_the_list_and_the_discovery_need_a_token_and_may_not_be_kept(self):
-        for method, field in (("tools/list", "tools"), ("server/discover", "supportedVersions")):
+        for method, field in (("tools/list", "tools"), ("prompts/list", "prompts"), ("resources/list", "resources"), ("server/discover", "supportedVersions")):
             self.assertEqual(self.post(mcp.request(method)).status, 401)
             result = self.post(mcp.request(method), bearer=token(scope=None)).json()["result"]
             self.assertEqual((bool(result[field]), result["cacheScope"], result["ttlMs"]), (True, "private", 0))
@@ -90,6 +90,13 @@ class McpServerTests(ServerCase):
         self.assertEqual(self.result("prompts/get", name="correction"), "needs records.write, has records.read")
         self.assertIn("messages", self.result("prompts/get", token(scope="records.write"), name="correction"))
         self.assertEqual(self.result("prompts/get", name="other"), "unknown prompt: other")
+
+    def test_there_is_a_resource_for_readers_and_one_for_writers(self):
+        self.assertEqual([resource["uri"] for resource in self.result("resources/list")["resources"]], ["records://today", "records://drafts"])
+        for uri, scope in (("records://today", "records.read"), ("records://drafts", "records.write")):
+            self.assertEqual(self.result("resources/read", token(scope=scope), uri=uri)["contents"][0]["uri"], uri)
+        self.assertEqual(self.result("resources/read", uri="records://drafts"), "needs records.write, has records.read")
+        self.assertEqual(self.result("resources/read", uri="file:///etc/passwd"), "unknown resource: file:///etc/passwd")
 
     def test_a_page_of_another_site_cannot_call_whatever_token_it_has(self):
         self.assertEqual(self.call("read", token(), Origin="http://evil.invalid").status, 403)
