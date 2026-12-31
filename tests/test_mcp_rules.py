@@ -10,7 +10,7 @@ from tests.test_checks import having
 
 ALL = {item.id for item in CHECKS}
 # What docs/facts.md expects of agentgateway, and the stand-in therefore does: what fails.
-EXPECTED = {"tools": {"prompt-given", "resource-read"}, "deny": set(), "kinds": set(), "owner": set()}
+EXPECTED = {"tools": {"prompt-given", "resource-read"}, "deny": {"prompt-refused", "resource-refused", "watch-refused", "lists-fit"}, "kinds": set(), "owner": set()}
 
 
 class McpRuleTests(unittest.TestCase):
@@ -35,6 +35,20 @@ class McpRuleTests(unittest.TestCase):
     def test_what_was_refused_is_told_in_the_gateways_words(self):
         self.assertEqual(self.one("prompt-given", self.ctx("tools")).detail, "planner asked for the prompt summary: refused (answered 200: -32602 unknown prompt: summary)")
         self.assertEqual(self.one("resource-read", self.ctx("kinds")).detail, "planner asked for records://today: given")
+
+    def test_a_gateway_that_forgets_a_list_or_a_stream_is_found(self):
+        for name, forgets, says in (("lists-fit", "filters", "tools: read, write; prompts: correction, summary; resources: records://drafts, records://today"),
+                                    ("watch-refused", "hears", "opened a stream about records://drafts, and heard of a change")):
+            ctx = self.ctx("kinds", **{forgets: False})
+            finding = self.one(name, ctx)
+            self.assertEqual((finding.outcome, finding.detail.endswith(says)), ("fail", True), finding)
+            self.assertEqual(self.one("resource-refused", ctx).outcome, "pass")
+
+    def test_a_server_that_looks_for_itself_refuses_what_the_gateway_forgot(self):
+        """Handed the token, it knows what the agent may have. A list is the same for everybody there."""
+        findings = mcp_rules.run_all(self.ctx("owner", allows=lambda kind, name, writes: True))
+        self.assertEqual(having(findings, "fail"), {"lists-fit"}, findings)
+        self.assertIn("needs records.write", findings["prompt-refused"].detail)
 
     def test_an_agent_that_is_turned_away_makes_every_check_unsupported(self):
         findings = mcp_rules.run_all(self.ctx("kinds", allows=lambda kind, name, writes: False))

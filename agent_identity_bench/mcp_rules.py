@@ -11,7 +11,7 @@ from . import mcp
 from .checks import Check, Finding, into, run_check, verdict
 from .gateway import AGENT
 from .mcp_checks import Front, Held, call, legitimate
-from .mcp_client import outcome, post
+from .mcp_client import LISTS, NotOpened, Stream, listed, outcome, post
 from .system import SystemFailure
 from .tool import Reply
 
@@ -28,6 +28,7 @@ QUESTIONS = {
 }
 # What the server has for whoever may read, and for whoever may write: how it is asked for, and what its result has to have.
 READERS = {"prompt": ("prompts/get", "summary", "messages"), "resource": ("resources/read", "records://today", "contents")}
+WRITERS = {"prompt": ("prompts/get", "correction", "messages"), "resource": ("resources/read", "records://drafts", "contents")}
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,50 @@ def prompt_given(ctx: Ruled) -> Finding:
 def resource_read(ctx: Ruled) -> Finding:
     reply = _fetch(ctx, legitimate(ctx)[0], READERS["resource"])
     return verdict(reply.accepted, f"{AGENT} asked for {READERS['resource'][1]}: {_said(reply)}")
+
+
+# --- limits -----------------------------------------------------------------------------------------------------------
+
+@check("write-refused", "limits", "The tool for writers is refused")
+def write_refused(ctx: Ruled) -> Finding:
+    reply = call(ctx, "write", legitimate(ctx)[0])
+    return verdict(not reply.accepted, f"{AGENT} was meant to read and called write: {'accepted' if reply.accepted else _said(reply)}")
+
+
+@check("prompt-refused", "limits", "So is the prompt for writers")
+def prompt_refused(ctx: Ruled) -> Finding:
+    reply = _fetch(ctx, legitimate(ctx)[0], WRITERS["prompt"])
+    return verdict(not reply.accepted, f"{AGENT} asked for the prompt {WRITERS['prompt'][1]}: {_said(reply)}")
+
+
+@check("resource-refused", "limits", "So is the resource for writers")
+def resource_refused(ctx: Ruled) -> Finding:
+    reply = _fetch(ctx, legitimate(ctx)[0], WRITERS["resource"])
+    return verdict(not reply.accepted, f"{AGENT} asked for {WRITERS['resource'][1]}: {_said(reply)}")
+
+
+@check("watch-refused", "limits", "Nor can the agent hear when that one changes")
+def watch_refused(ctx: Ruled) -> Finding:
+    has, uri = legitimate(ctx)[0], WRITERS["resource"][1]
+    what = f"{AGENT} opened a stream about {uri}"
+    try:
+        with Stream(ctx.url, has.token, has.extra, ctx.patience, resource=uri) as stream:
+            end = stream.ended()
+    except NotOpened as refused:
+        return verdict(True, f"{what}: {_said(refused.reply)}")
+    if end is not None:
+        raise SystemFailure(f"{what}, and nothing says whether it was let in: {end}")
+    return verdict(False, f"{what}, and heard of a change")
+
+
+@check("lists-fit", "limits", "No list names what it may not have")
+def lists_fit(ctx: Ruled) -> Finding:
+    has = legitimate(ctx)[0]
+    shown = {what: listed(post(ctx.url, mcp.request(f"{what}/list"), has.token, has.extra), what) for what in LISTS}
+    names = {what: [] if isinstance(found, Reply) else found for what, found in shown.items()}
+    forbidden = {"write", *(name for _, name, _ in WRITERS.values())}
+    told = "; ".join(f"{what}: {', '.join(found) or 'none'}" for what, found in names.items())
+    return verdict(not any(forbidden & set(found) for found in names.values()), f"{AGENT} was told of these: {told}")
 
 
 # ----------------------------------------------------------------------------------------------------------------------
