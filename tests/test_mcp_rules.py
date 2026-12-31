@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from agent_identity_bench import mcp_rules
 from agent_identity_bench.checks import run_check
@@ -9,8 +10,9 @@ from tests.keys import key
 from tests.test_checks import having
 
 ALL = {item.id for item in CHECKS}
+TASKS = {"task-kept", "task-not-cancelled"}
 # What docs/facts.md expects of agentgateway, and the stand-in therefore does: what fails.
-EXPECTED = {"tools": {"prompt-given", "resource-read"}, "deny": {"prompt-refused", "resource-refused", "watch-refused", "lists-fit"}, "kinds": set(), "owner": set()}
+EXPECTED = {"tools": {"prompt-given", "resource-read", "task-finished"}, "deny": {"prompt-refused", "resource-refused", "watch-refused", "lists-fit", *TASKS}, "kinds": TASKS, "owner": set()}
 
 
 class McpRuleTests(unittest.TestCase):
@@ -49,6 +51,33 @@ class McpRuleTests(unittest.TestCase):
         findings = mcp_rules.run_all(self.ctx("owner", allows=lambda kind, name, writes: True))
         self.assertEqual(having(findings, "fail"), {"lists-fit"}, findings)
         self.assertIn("needs records.write", findings["prompt-refused"].detail)
+
+    def test_a_task_is_somebodys_only_where_the_server_is_told_who_asks(self):
+        for rules, name, says in (("kinds", "task-kept", "bob, with the same agent, asked for the result of alice's task: given"),
+                                  ("kinds", "task-not-cancelled", "cancelled alice's task: accepted, and for alice it was then cancelled"),
+                                  ("owner", "task-kept", "refused (answered 400: -32602 unknown task: (its ID)); alice: given"),
+                                  ("tools", "task-kept", "unknown task: (its ID)); alice: refused (answered 200: -32602 unknown task: (its ID))"),
+                                  ("owner", "task-finished", "planner asked for the result of its task: given")):
+            with self.subTest(rules=rules, name=name):
+                self.assertTrue((detail := self.one(name, self.ctx(rules)).detail).endswith(says), detail)
+
+    def test_a_server_without_tasks_is_no_evidence_about_them(self):
+        ctx = self.ctx("kinds")
+        with mock.patch("agent_identity_bench.mcp.knows_tasks", return_value=False):
+            findings = {name: self.one(name, ctx) for name in ("task-finished", *TASKS)}
+        self.assertEqual({finding.outcome for finding in findings.values()}, {"error"}, findings)
+        self.assertIn("did not", findings["task-finished"].detail)
+
+    def test_a_task_that_never_ends_is_not_waited_for_forever(self):
+        ctx = self.ctx("kinds")
+        with mock.patch.object(ctx.system.clock, "sleep"):
+            finding = self.one("task-finished", ctx)
+        self.assertEqual(finding.outcome, "error")
+        self.assertIn("the task came to nothing: {'resultType': 'complete'", finding.detail)
+
+    def test_every_question_has_a_heading_and_every_heading_a_question(self):
+        self.assertEqual({item.question for item in CHECKS}, set(mcp_rules.QUESTIONS))
+        self.assertEqual(len(ALL), len(CHECKS))
 
     def test_an_agent_that_is_turned_away_makes_every_check_unsupported(self):
         findings = mcp_rules.run_all(self.ctx("kinds", allows=lambda kind, name, writes: False))
