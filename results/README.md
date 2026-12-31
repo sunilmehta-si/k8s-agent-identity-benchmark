@@ -40,6 +40,11 @@ three that are here. The questions for a [gateway](https://github.com/sunilmehta
 were asked once more with the changed tools, and every outcome was the one committed.
 
 The questions about an MCP server's callers were asked [once of each set-up](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52707633209) before the three repeats, with the same outcome on every check.
+So were those about [a gateway's rules](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52917491667).
+
+Until 31 December the checks took the message that says a stream is open for one that came through it. The questions for a gateway
+[in front of an MCP server](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52917540857) and [about its callers](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52917544411) were asked once more without that mistake, and
+every outcome was the one committed.
 
 What the in-process reference issuer produces is in [examples/reference](../examples/reference/README.md), and is not
 a result.
