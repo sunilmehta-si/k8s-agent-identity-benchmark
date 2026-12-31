@@ -376,9 +376,10 @@ class KeyChangeResultTests(unittest.TestCase):
         self.assertEqual((self.dir / "keychange.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
-class _AtTheDoor:
-    """What is true of the runs about either gateway that asks who is calling."""
+class _FourWays:
+    """What is true of the runs about a gateway that is set up in four ways. FIELD is where a result says which, and WAYS has them all."""
     ASKED, KIND, SECTION, FACTS = callers, "callers", "## Who may call the gateway", "### Who is calling"
+    FIELD, WAYS, COMPONENTS = "door", callers.DOORS, {"agentgateway": "v1.8.1", "keycloak": "26.8.4", "spire": "1.16.0"}
 
     @classmethod
     def setUpClass(cls):
@@ -386,18 +387,18 @@ class _AtTheDoor:
         cls.runs = [results.load(path) for path in sorted(cls.dir.glob(f"{cls.KIND}-*.json"))]
         cls.section = README.split(f"{cls.SECTION}\n")[1].split("\n## ")[0]
 
-    def found(self, check, door):
-        return [r["checks"][check] for r in self.runs if r["door"] == door]
+    def found(self, check, way):
+        return [r["checks"][check] for r in self.runs if r[self.FIELD] == way]
 
-    def outcome(self, check, door):
-        seen = {f["outcome"] for f in self.found(check, door)}
+    def outcome(self, check, way):
+        seen = {f["outcome"] for f in self.found(check, way)}
         self.assertEqual(len(seen), 1, f"the repeats of {check} do not agree")
         return seen.pop()
 
-    def test_the_runs_are_three_for_each_door_on_the_releases_named(self):
-        self.assertEqual(Counter(r["door"] for r in self.runs), dict.fromkeys(self.ASKED.DOORS, 3))
-        self.assertEqual({(r["evidence"], r["components"]["agentgateway"], r["components"]["keycloak"], r["components"]["spire"]) for r in self.runs},
-                         {("measured", "v1.8.1", "26.8.4", "1.16.0")})
+    def test_the_runs_are_three_for_each_way_on_the_releases_named(self):
+        self.assertEqual(Counter(r[self.FIELD] for r in self.runs), dict.fromkeys(self.WAYS, 3))
+        for run in self.runs:
+            self.assertEqual((run["evidence"], {name: run["components"].get(name) for name in self.COMPONENTS}), ("measured", self.COMPONENTS))
         listed = (ROOT / "results/README.md").read_text()
         for url in {r["run_url"] for r in self.runs}:
             self.assertIn(url, listed)
@@ -407,21 +408,21 @@ class _AtTheDoor:
         rows = [[cell.strip() for cell in line.strip("|").split("|")[1:]] for line in table.splitlines() if line.startswith("| ")][1:]
         said = {"yes": "pass", "no": "fail", "no, but within a minute": "fail", "not asked": "skipped"}
         for item, cells in zip(self.ASKED.CHECKS, rows, strict=True):
-            self.assertEqual([said[cell] for cell in cells], [self.outcome(item.id, door) for door in self.ASKED.DOORS], item.id)
+            self.assertEqual([said[cell] for cell in cells], [self.outcome(item.id, way) for way in self.WAYS], item.id)
 
     def test_the_table_has_every_check_that_is_not_the_same_everywhere_and_is_the_runs(self):
         rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)`" + r" \| \**(\w+)\**" * 4 + r" \|$", self.section, re.M)}
         self.assertEqual(len(rows), len(re.findall(r"^\| `", self.section, re.M)))
         for item in self.ASKED.CHECKS:
-            cells = tuple(self.outcome(item.id, door) for door in self.ASKED.DOORS)
+            cells = tuple(self.outcome(item.id, way) for way in self.WAYS)
             self.assertEqual(rows.get(item.id, ("pass",) * 4), cells, item.id)
 
     def test_the_report_is_made_from_the_files_beside_it(self):
-        runs = sorted(self.runs, key=lambda r: list(self.ASKED.DOORS).index(r["door"]))
+        runs = sorted(self.runs, key=lambda r: list(self.WAYS).index(r[self.FIELD]))
         self.assertEqual((self.dir / f"{self.KIND}.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
-class CallerResultTests(_AtTheDoor, unittest.TestCase):
+class CallerResultTests(_FourWays, unittest.TestCase):
     """What is said about who may call the gateway is what the committed runs hold."""
 
     def test_the_facts_say_how_long_a_limited_connection_lasted(self):
@@ -446,9 +447,10 @@ class CallerResultTests(_AtTheDoor, unittest.TestCase):
                 self.assertIn("none was refused", finding["detail"])
 
 
-class McpCallerResultTests(_AtTheDoor, unittest.TestCase):
+class McpCallerResultTests(_FourWays, unittest.TestCase):
     """What is said about who may call an MCP server is what the committed runs hold."""
     ASKED, KIND, SECTION, FACTS = mcp_callers, "mcp-callers", "## Who may call an MCP server", "### Who is calling an MCP server"
+    WAYS = mcp_callers.DOORS
 
     def test_the_claims_below_the_table(self):
         section = " ".join(self.section.split())
