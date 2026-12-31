@@ -1,7 +1,9 @@
 """An MCP client that sends what it is told to, also what no honest client would, and reads the answer as yes, no or neither."""
 from __future__ import annotations
 
+import os
 import queue
+import socket
 import threading
 
 from . import mcp, web
@@ -126,6 +128,12 @@ class Stream:
             self._end = f"nothing came for {self._patience:g} s"
 
     def close(self) -> None:
+        """The thread may be waiting for the next message, and closing would wait for it. So the connection is ended first."""
+        try:
+            with socket.socket(fileno=os.dup(self._answer.fileno())) as same:
+                same.shutdown(socket.SHUT_RDWR)
+        except (OSError, ValueError, AttributeError):       # it is over already
+            pass
         self._answer.close()
 
     def __enter__(self) -> Stream:

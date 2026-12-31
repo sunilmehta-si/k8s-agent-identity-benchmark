@@ -88,6 +88,15 @@ class ClientTests(ServerCase):
             self.assertTrue(stream._came.empty())
             self.assertEqual(stream.ended(), "nothing came for 0.1 s")
 
+    def test_a_stream_that_is_silent_is_closed_at_once(self):
+        self.server.tick = 30
+        stream = mcp_client.Stream(self.url, token(), patience=0.1)
+        self.assertEqual(stream.ended(), "nothing came for 0.1 s")
+        before = time.monotonic()
+        stream.close()
+        stream.close()
+        self.assertLess(time.monotonic() - before, 5)
+
     def test_silence_is_an_end_too_and_a_refusal_is_no_stream(self):
         bearer = token()
         with mcp_client.Stream(self.url, bearer, patience=0.1) as stream:
