@@ -15,7 +15,7 @@ certificates as SPIRE makes them by default, every workload can sign in to Keycl
 [within a day nobody can](#when-the-platform-changes-its-key), unless there is an authority above SPIRE's own. A gateway that
 wants a certificate from every caller [still takes one agent's tokens from another](#who-may-call-the-gateway), until it is told to
 compare the two. In front of an MCP server that rule [has to be about the whole request](#who-may-call-an-mcp-server): beside the
-rules about tools it leaves out the streams.
+rules about tools it leaves out the streams. And a rule that denies a tool [leaves prompts and resources open](#what-a-gateways-rules-reach).
 
 ## The five questions
 
@@ -299,6 +299,34 @@ gateway that hands nothing on, so that what it lets through is all there is:
 [What to set](docs/gateway-with-spire.md#in-front-of-an-mcp-server) is in the guide, and agentgateway does what its source says in
 all of this. The [report](results/agentgateway-1.8.1/mcp-callers.md) has every answer.
 
+## What a gateway's rules reach
+
+An MCP server can offer more than tools: prompts, resources, and calls that go on as tasks. A gateway in front of it decides about all of
+them with one list of rules. Eleven questions, three repeats for each of four such lists, asked by an agent that may read and not write.
+The first list has a rule for each tool, the second only denies the tool for writers, the third has a rule for everything, and the last is
+the same with the token handed on to the server:
+
+| Check | Allows each tool | Denies one tool | A rule for everything | The same, and hands the token on |
+|---|---|---|---|---|
+| `prompt-given` | **fail** | pass | pass | pass |
+| `resource-read` | **fail** | pass | pass | pass |
+| `task-finished` | **fail** | pass | pass | pass |
+| `prompt-refused` | pass | **fail** | pass | pass |
+| `resource-refused` | pass | **fail** | pass | pass |
+| `watch-refused` | pass | **fail** | pass | pass |
+| `lists-fit` | pass | **fail** | pass | pass |
+| `task-kept` | pass | **fail** | **fail** | pass |
+| `task-not-cancelled` | pass | **fail** | **fail** | pass |
+
+- **Rules that allow shut out what they do not mention.** With a rule for each tool and nothing else, the agent got no prompt, no
+  resource, and no result of its own task. That is the safe way to be wrong, and it is noticed at once.
+- **A rule that denies leaves the rest open.** The tool for writers was refused as meant. The prompt and the resource for writers were
+  handed to an agent that may only read, and a test that tries the tool would not show it.
+- **No rule can say whose a task is.** The gateway knows its ID and keeps no record of who started it. With a rule for everything,
+  another user with the same agent and the ID got the result, and could cancel the task. Once the server saw the token it refused both.
+
+agentgateway does what its source says in all of this. The [report](results/agentgateway-1.8.1/mcp-rules.md) has every answer.
+
 ## Run it on a cluster
 
 The [cluster workflow](.github/workflows/cluster.yml) runs every mode, with tools that ask Keycloak about each token
@@ -345,7 +373,7 @@ The scripts act on the kubectl context `kind-aib` and refuse any other. Images a
 
 ## Not covered yet
 
-- **agentgateway** with more than one agent, and its rules about MCP's prompts, resources and tasks.
+- **agentgateway** with more than one agent.
 - A credential whose key cannot be copied out of the pod, and a platform key that has to be withdrawn at once.
 - Agents that call each other across trust domains.
 - MCP before 2026-07-28, which had sessions, and MCP servers other than the one here.

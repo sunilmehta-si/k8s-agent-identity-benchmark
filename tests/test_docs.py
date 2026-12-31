@@ -468,6 +468,30 @@ class McpCallerResultTests(_FourWays, unittest.TestCase):
                 self.assertIn("answered 403", finding["detail"])
 
 
+class McpRulesResultTests(_FourWays, unittest.TestCase):
+    """What is said about what a gateway's rules reach is what the committed runs hold."""
+    ASKED, KIND, SECTION, FACTS = mcp_rules, "mcp-rules", "## What a gateway's rules reach", "### What a rule about an MCP server reaches"
+    FIELD, WAYS, COMPONENTS = "rules", mcp_rules.RULES, {"agentgateway": "v1.8.1", "keycloak": "26.8.4"}
+
+    def test_the_claims_below_the_table(self):
+        self.assertIn(f"{WORDS[len(mcp_rules.CHECKS)].capitalize()} questions, three repeats", self.section)
+        for rules in mcp_rules.RULES:
+            self.assertEqual({self.outcome(check, rules) for check in ("tool-called", "write-refused")}, {"pass"})
+        for check in ("task-kept", "task-not-cancelled"):
+            for finding in self.found(check, "owner"):              # by the server, which says so in other words than the gateway
+                self.assertIn("unknown task: (its ID)", finding["detail"])
+        for finding in self.found("task-not-cancelled", "kinds"):
+            self.assertTrue(finding["detail"].endswith("accepted, and for alice it was then cancelled"), finding["detail"])
+
+    def test_what_the_gateway_refuses_it_refuses_in_the_same_words(self):
+        for rules, checks in (("tools", ("write-refused", "prompt-refused", "resource-refused", "watch-refused", "task-kept", "task-not-cancelled")),
+                              ("deny", ("write-refused",)), ("kinds", ("write-refused", "prompt-refused", "resource-refused", "watch-refused")),
+                              ("owner", ("write-refused", "prompt-refused", "resource-refused", "watch-refused"))):
+            for check in checks:
+                for finding in self.found(check, rules):
+                    self.assertIn("refused (answered 400: -32602 unknown resource)", finding["detail"], (rules, check))
+
+
 class GuideTests(unittest.TestCase):
     """What the guide tells people to set is what the runs had set."""
     TEXT = (ROOT / "docs/spire-with-keycloak.md").read_text()
