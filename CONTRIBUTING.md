@@ -59,6 +59,14 @@ One about an MCP server behind such a gateway goes in `mcp_callers.py`, which ha
 `deploy/guarded-mcp-gateway.yaml`, and `GuardedMcpGateway` in `tests/fake_mcp_gateway.py`. A call, a list and a stream can be refused
 each in another way there, so a new kind of request needs a line about how its refusal looks.
 
+## Add a question about a gateway's rules
+
+It goes in `mcp_rules.py` and is asked of every set in `RULES`, which is a route in `deploy/mcp-rules-gateway.yaml` and a function in
+`tests/fake_mcp_gateway.py` that answers as the route's rules do. What the MCP server offers is in `mcp_server.py`, once for whoever
+may read and once for whoever may write; anything new there needs a rule in the routes `kinds` and `owner`, and a test says so.
+`tests/test_mcp_rules.py` has the answers expected of each set. A task's ID stays out of what a check says, for it is another one in
+every run.
+
 ## Add a way to sign in
 
 Its name goes into `WAYS` in `credentials.py`, with what a request then carries, and into `sources()` in `workload.py`, which
