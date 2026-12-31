@@ -72,15 +72,23 @@ def judged(answer: web.Response) -> Reply:
     return Reply(200, "accepted", entry)
 
 
-def tools(answer: web.Response) -> list[str] | Reply:
-    """The names in the answer to tools/list, which may be none, or the refusal it was."""
-    result = outcome(answer)
+# What there are lists of, and what each thing in one goes by.
+LISTS = {"tools": "name", "prompts": "name", "resources": "uri"}
+
+
+def listed(answer: web.Response, what: str) -> list[str] | Reply:
+    """The names in the answer to a request for a list, which may be none, or the refusal it was."""
+    result, called = outcome(answer), LISTS[what]
     if isinstance(result, Reply):
         return result
-    listed = result.get("tools")
-    if isinstance(listed, list) and all(isinstance(tool, dict) and isinstance(tool.get("name"), str) for tool in listed):
-        return sorted(tool["name"] for tool in listed)
-    raise SystemFailure(f"{answer.where}: answered {answer.status} without a list of tools: {answer.text[:300]}")
+    found = result.get(what)
+    if isinstance(found, list) and all(isinstance(each, dict) and isinstance(each.get(called), str) for each in found):
+        return sorted(each[called] for each in found)
+    raise SystemFailure(f"{answer.where}: answered {answer.status} without a list of {what}: {answer.text[:300]}")
+
+
+def tools(answer: web.Response) -> list[str] | Reply:
+    return listed(answer, "tools")
 
 
 class NotOpened(SystemFailure):

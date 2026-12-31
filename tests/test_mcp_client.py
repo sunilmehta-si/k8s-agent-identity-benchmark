@@ -58,6 +58,10 @@ class ClientTests(ServerCase):
         said = mcp_client.post(self.url, mcp.request("tools/list", {}), token())
         self.assertEqual(mcp_client.tools(said), ["read", "write"])
 
+    def test_every_list_is_read_by_what_its_things_go_by(self):
+        found = {what: mcp_client.listed(mcp_client.post(self.url, mcp.request(f"{what}/list"), token()), what) for what in mcp_client.LISTS}
+        self.assertEqual(found, {"tools": ["read", "write"], "prompts": ["correction", "summary"], "resources": ["records://drafts", "records://today"]})
+
     def test_a_stream_is_followed_to_its_end(self):
         bearer = token()
         with mcp_client.Stream(self.url, bearer) as stream:
