@@ -46,26 +46,39 @@ def _refusal(answer: web.Response, message: dict) -> Reply | None:
     return None
 
 
-def judged(answer: web.Response) -> Reply:
-    """What the answer to a tool call means. A 5xx, or a result that is not the tool's, is evidence for nothing."""
+def outcome(answer: web.Response) -> dict | Reply:
+    """The result of a request, or the refusal it was. A 5xx, and anything else that is neither, is evidence for nothing."""
     message = _message(answer)
     if refusal := _refusal(answer, message):
         return refusal
-    result = message.get("result")
-    content = result.get("structuredContent") if isinstance(result, dict) else None
-    if answer.status == 200 and isinstance(content, dict) and isinstance(content.get("entry"), dict) and not result.get("isError"):
-        return Reply(200, "accepted", content["entry"])
+    if answer.status == 200 and isinstance(message.get("result"), dict):
+        return message["result"]
     raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
+
+
+def _entry(result: dict) -> dict | None:
+    """What the tool logged about a call, if this is what one came to."""
+    content = result.get("structuredContent")
+    return content["entry"] if isinstance(content, dict) and isinstance(content.get("entry"), dict) and not result.get("isError") else None
+
+
+def judged(answer: web.Response) -> Reply:
+    """What the answer to a tool call means. A result that is not the tool's is as good as none."""
+    result = outcome(answer)
+    if isinstance(result, Reply):
+        return result
+    if (entry := _entry(result)) is None:
+        raise SystemFailure(f"{answer.where}: answered {answer.status}: {answer.text[:300]}")
+    return Reply(200, "accepted", entry)
 
 
 def tools(answer: web.Response) -> list[str] | Reply:
     """The names in the answer to tools/list, which may be none, or the refusal it was."""
-    message = _message(answer)
-    if refusal := _refusal(answer, message):
-        return refusal
-    result = message.get("result")
-    listed = result.get("tools") if isinstance(result, dict) else None
-    if answer.status == 200 and isinstance(listed, list) and all(isinstance(tool, dict) and isinstance(tool.get("name"), str) for tool in listed):
+    result = outcome(answer)
+    if isinstance(result, Reply):
+        return result
+    listed = result.get("tools")
+    if isinstance(listed, list) and all(isinstance(tool, dict) and isinstance(tool.get("name"), str) for tool in listed):
         return sorted(tool["name"] for tool in listed)
     raise SystemFailure(f"{answer.where}: answered {answer.status} without a list of tools: {answer.text[:300]}")
 

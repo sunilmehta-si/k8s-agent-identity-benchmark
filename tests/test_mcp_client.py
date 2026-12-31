@@ -40,8 +40,8 @@ class JudgementTests(unittest.TestCase):
         for listed in ([], [{"name": "write"}, {"name": "read"}]):
             self.assertEqual(mcp_client.tools(answer(200, response(result={"tools": listed}))), sorted(tool["name"] for tool in listed))
         self.assertEqual(mcp_client.tools(answer(403, b"authorization failed")).reason, "answered 403: authorization failed")
-        for body in (response(result={}), response(result={"tools": ["read"]}), b"<html>"):
-            with self.subTest(body=body), self.assertRaisesRegex(SystemFailure, "without a list of tools"):
+        for body, says in ((response(result={}), "without a list of tools"), (response(result={"tools": ["read"]}), "without a list of tools"), (b"<html>", "answered 200: <html>")):
+            with self.subTest(body=body), self.assertRaisesRegex(SystemFailure, says):
                 mcp_client.tools(answer(200, body))
 
 
