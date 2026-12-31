@@ -548,3 +548,12 @@ And [the runs of 30 December](../results/README.md), with such a gateway in fron
   as an unknown tool and shows it an empty list, and lets it open a stream. Before MCP the same rule answers all three with a 403.
 - As expected, a stream goes on after the certificate it was opened with, and is not ended by a limit of a minute to its
   connection: it still delivered 130 seconds after it was opened.
+
+And [the runs of 31 December](../results/README.md), with four sets of rules for an MCP server that has more than tools:
+
+- As expected, the whole table, in the first run and in each repeat.
+- What a rule refuses is an `unknown resource` in every case, a tool, a prompt and a task too, with no word about which it was. That is
+  [on purpose](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/mod.rs). Where the token was handed on it was the
+  server that refused another user the task, and it said so in its own words.
+- Overlooked in the earlier checks: a stream begins with a message that says it is open, and the checks took any message for a change.
+  Asked again without counting it, the questions of 24 and 30 December had the same answers.

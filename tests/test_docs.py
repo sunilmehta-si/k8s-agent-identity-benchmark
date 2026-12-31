@@ -484,6 +484,7 @@ class McpRulesResultTests(_FourWays, unittest.TestCase):
             self.assertTrue(finding["detail"].endswith("accepted, and for alice it was then cancelled"), finding["detail"])
 
     def test_what_the_gateway_refuses_it_refuses_in_the_same_words(self):
+        self.assertIn("What a rule refuses is an `unknown resource` in every case", (ROOT / "docs/facts.md").read_text())
         for rules, checks in (("tools", ("write-refused", "prompt-refused", "resource-refused", "watch-refused", "task-kept", "task-not-cancelled")),
                               ("deny", ("write-refused",)), ("kinds", ("write-refused", "prompt-refused", "resource-refused", "watch-refused")),
                               ("owner", ("write-refused", "prompt-refused", "resource-refused", "watch-refused"))):
