@@ -358,6 +358,20 @@ beside the ones about tools; and `route`, with that rule before MCP, and with co
 | Nor open a stream | no | no | no | yes |
 | An open stream ends with the certificate it was opened with | not asked | no | no | no |
 
+### What a rule about an MCP server reaches
+
+Read on 31 December 2026, at the same release. An MCP server can offer more than tools: prompts, resources, and calls that go on as
+tasks. `mcpAuthorization` is one list of rules for all of them.
+
+- A rule sees one thing at a time, as `mcp.tool`, `mcp.prompt`, `mcp.resource` or `mcp.task`, each with a `name` and a `target`. The name
+  of a resource is its URI, and the name of a task is its ID ([rbac.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/rbac.rs)).
+- The rules are asked when a prompt is fetched, a resource read or subscribed to, and a task looked up, answered or cancelled
+  ([session.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/session.rs)), and about each prompt and resource in a list
+  ([handler.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/handler.rs)). What is refused is reported as unknown, whatever it is.
+- Where there is a rule that allows, what none of them allows is refused. Where there are only rules that deny, everything else is let
+  through. An expression that cannot be evaluated counts as not met, so a rule about `mcp.tool` says nothing about a resource
+  ([authorization.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/authorization.rs)).
+
 ## MCP
 
 The current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28). It has no sessions: every
