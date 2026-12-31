@@ -9,6 +9,7 @@ from .system import SystemFailure
 from .tool import Reply
 
 REFUSALS = (400, 401, 403)
+ACKNOWLEDGED = "notifications/subscriptions/acknowledged"
 # A server may also refuse with an error in an answer that is a 200 as far as HTTP is concerned.
 _REFUSAL_CODES = (mcp.INVALID_REQUEST, mcp.INVALID_PARAMS, mcp.HEADER_MISMATCH)
 
@@ -98,6 +99,8 @@ class Stream:
     def _read(self) -> None:
         try:
             for message in mcp.events(self._answer):
+                if isinstance(message, dict) and message.get("method") == ACKNOWLEDGED:
+                    continue                        # it says that there is a stream, and not that anything comes through it
                 if isinstance(message, dict) and "method" in message:
                     self._came.put(message["method"])
                 elif isinstance(message, dict) and ("result" in message or "error" in message):
