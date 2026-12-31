@@ -884,6 +884,7 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(self.commands("keychange", "SIGN_IN=x509-named", "ABOVE=above"), ["scripts/keychange.sh x509-named runs 1 60 above"])
         self.assertEqual(self.commands("callers", "DOOR=known"), ["scripts/callers.sh known runs"])
         self.assertEqual(self.commands("mcp-callers", "DOOR=route"), ["scripts/mcp-callers.sh route runs"])
+        self.assertEqual(self.commands("mcp-rules", "RULES=deny"), ["scripts/mcp-rules.sh deny runs"])
 
 
 class IgnoreTests(unittest.TestCase):
