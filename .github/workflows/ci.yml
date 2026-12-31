@@ -84,6 +84,7 @@ jobs:
             GATEWAY_CACHE_ENTRIES="$entries" validate gateway.yaml
           done
           validate mcp-gateway.yaml
+          validate mcp-rules-gateway.yaml
           for door in known matched strict; do validate guarded-gateway.yaml "$door"; done
           for door in known tools route; do validate guarded-mcp-gateway.yaml "$door"; done
 

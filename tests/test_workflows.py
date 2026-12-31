@@ -142,7 +142,7 @@ class CiTests(unittest.TestCase):
     def test_the_gateway_step_cuts_out_the_configuration_the_cluster_uses(self):
         step = next(s["run"] for job, s in steps("ci.yml") if job == "gateway-config" and "run" in s)
         line = next(part.strip() for part in step.splitlines() if part.strip().startswith("sed"))
-        for name in ("gateway", "mcp-gateway", "guarded-gateway", "guarded-mcp-gateway"):
+        for name in ("gateway", "mcp-gateway", "mcp-rules-gateway", "guarded-gateway", "guarded-mcp-gateway"):
             files = {file.removesuffix(".yaml"): text for file, text in one(f"{name}.yaml", "ConfigMap", name)["data"].items()}
             self.assertIn(f"validate {name}.yaml" if "config" in files else f'for door in {" ".join(files)}; do validate {name}.yaml "$door"; done', step)
             for file, text in files.items():
