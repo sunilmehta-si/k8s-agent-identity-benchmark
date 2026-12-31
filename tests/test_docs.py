@@ -644,6 +644,12 @@ class ClaimTests(unittest.TestCase):
             self.assertEqual(said[1], f"{', '.join(others)} or {last}")
             self.assertIn(said[2], asked.DOORS)
 
+    def test_the_readme_names_every_set_of_rules(self):
+        *others, last = (f"`{rules}`" for rules in mcp_rules.RULES)
+        said = re.search(r"`RULES` as ([^:]*):\n\n```bash\nmake mcp-rules RULES=(\w+)", README)
+        self.assertEqual(said[1], f"{', '.join(others)} or {last}")
+        self.assertIn(said[2], mcp_rules.RULES)
+
     def test_the_questions_about_signing_in_are_the_ones_described(self):
         section = METHODOLOGY.split("## How the agents sign in")[1].split("\n## ")[0]
         self.assertIn(f"asks {WORDS[len(signin.CHECKS)]} questions", section)

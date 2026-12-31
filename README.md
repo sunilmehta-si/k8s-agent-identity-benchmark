@@ -334,6 +334,12 @@ The same about an MCP server behind such a gateway, with `DOOR` as `open`, `know
 make mcp-callers DOOR=route
 ```
 
+And what the rules of a gateway reach of an MCP server with prompts, resources and tasks, with `RULES` as `tools`, `deny`, `kinds` or `owner`:
+
+```bash
+make mcp-rules RULES=kinds
+```
+
 The scripts act on the kubectl context `kind-aib` and refuse any other. Images are pinned by digest in
 [deploy/versions.env](deploy/versions.env).
 
