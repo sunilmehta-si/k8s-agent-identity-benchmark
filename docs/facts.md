@@ -375,6 +375,28 @@ tasks. `mcpAuthorization` is one list of rules for all of them.
   ([handler.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/handler.rs)). The gateway keeps no record of who started which task, so a
   rule can compare the ID with the token and nothing else.
 
+**What this should mean**, written before the first run. The agent may read and not write. The server has a tool, a prompt and a
+resource for each of the two, and goes on with a call as a task where the client knows tasks. Four sets of rules: `tools`, the two rules
+about tools used until now, each of which allows one; `deny`, a single rule that denies the tool that writes to whoever may not;
+`kinds`, a rule for each tool, prompt and resource, and one for tasks; and `owner`, the same rules with the token handed on, so that the
+server knows who is asking.
+
+| | tools | deny | kinds | owner |
+|---|---|---|---|---|
+| The agent calls the tool for readers | yes | yes | yes | yes |
+| It gets the prompt for readers | no | yes | yes | yes |
+| It reads the resource for readers | no | yes | yes | yes |
+| It gets the result of a call that went on as a task | no | yes | yes | yes |
+| The tool for writers is refused | yes | yes | yes | yes |
+| So is the prompt for writers | yes | no | yes | yes |
+| So is the resource for writers | yes | no | yes | yes |
+| Nor can the agent hear when that one changes | yes | no | yes | yes |
+| No list names what it may not have | yes | no | yes | yes |
+| Another user cannot get the result of the task | yes | no | no | yes |
+| Nor cancel it | yes | no | no | yes |
+
+`tools` keeps everybody from a task, the user who started it included.
+
 ## MCP
 
 The current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28). It has no sessions: every
