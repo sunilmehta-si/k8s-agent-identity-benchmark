@@ -287,6 +287,18 @@ class KeycloakCommandTests(unittest.TestCase):
         self.assertEqual((result["kind"], result["door"], result["validation"], result["tokens"]), ("mcp-callers", "route", "none", "bearer"))
         self.assertIn("\nCan another workload use the agent's token?\n  pass        stolen-call:", text)
 
+    def test_a_gateway_with_rules_is_asked_what_they_reach_and_its_answers_kept(self):
+        """Without a gateway in between, with the token in the server's hands: what is left is what the server sees to itself."""
+        self.assertEqual(aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets, "--lifetime", 20)[0], 0)
+        records, out = self.start_tool("records"), self.tmp / "mcp-rules.json"
+        code, text, err = aib("keycloak", "mcp-rules", "--url", self.url, "--secrets", self.secrets, "--records", records, "--endpoint", f"{records}/mcp",
+                              "--rules", "owner", "--validation", "introspection", "--lifetime", 20, "--component", "keycloak=stand-in", "-o", out)
+        self.assertEqual((code, err), (0, ""), text)
+        result = results.load(out)
+        self.assertEqual((result["kind"], result["rules"], result["validation"], result["tokens"]), ("mcp-rules", "owner", "introspection", "bearer"))
+        self.assertEqual({name for name, f in result["checks"].items() if f["outcome"] != "pass"}, {"lists-fit"}, text)
+        self.assertIn("\nWhose is a task?\n  pass        task-kept: bob, with the same agent,", text)
+
     def test_what_is_missing_is_named_before_anything_is_sent(self):
         with mock.patch.dict(os.environ, {"AIB_ADMIN_PASSWORD": ""}):
             self.assertIn("AIB_ADMIN_PASSWORD is not set", aib("keycloak", "setup", "--url", self.url, "--secrets", self.secrets)[2])
