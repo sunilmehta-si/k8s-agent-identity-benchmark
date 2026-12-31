@@ -1,0 +1,174 @@
+# agentgateway in front of the records tool as an MCP server, four times over: one route for each set of rules about what the
+# server offers. All four check the caller's token themselves, and take it for the last word on what the caller may do.
+#
+# tools  a rule for each tool, that allows it to whoever may use it. Whatever is not a tool is allowed by none of them
+# deny   one rule, that denies the tool that writes. Whatever is not that tool is let through
+# kinds  a rule for each tool, prompt and resource, and one for tasks, which have no name that could be known beforehand
+# owner  the same rules, and the token is handed on, so that the server can tell whose task it is asked about
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mcp-rules-gateway
+  namespace: aib
+data:
+  config.yaml: |
+    config: {}
+    binds:
+      - port: 3000
+        listeners:
+          - name: default
+            protocol: HTTP
+            routes:
+              - name: tools
+                matches:
+                  - path: {exact: /tools/mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/tools/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [records]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: http://mcp-rules-gateway.aib.svc:3000/tools/mcp
+                      scopesSupported: [records.read, records.write]
+                  mcpAuthorization:
+                    rules:
+                      - 'mcp.tool.name == "read"'
+                      - 'mcp.tool.name == "write" && jwt.scope.contains("records.write")'
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+              - name: deny
+                matches:
+                  - path: {exact: /deny/mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/deny/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [records]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: http://mcp-rules-gateway.aib.svc:3000/deny/mcp
+                      scopesSupported: [records.read, records.write]
+                  mcpAuthorization:
+                    rules:
+                      - deny: 'mcp.tool.name == "write" && !jwt.scope.contains("records.write")'
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+              - name: kinds
+                matches:
+                  - path: {exact: /kinds/mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/kinds/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [records]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: http://mcp-rules-gateway.aib.svc:3000/kinds/mcp
+                      scopesSupported: [records.read, records.write]
+                  mcpAuthorization:
+                    rules:
+                      - 'mcp.tool.name == "read"'
+                      - 'mcp.tool.name == "write" && jwt.scope.contains("records.write")'
+                      - 'mcp.prompt.name == "summary"'
+                      - 'mcp.prompt.name == "correction" && jwt.scope.contains("records.write")'
+                      - 'mcp.resource.name == "records://today"'
+                      - 'mcp.resource.name == "records://drafts" && jwt.scope.contains("records.write")'
+                      - 'mcp.task.target == "records"'
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+              - name: owner
+                matches:
+                  - path: {exact: /owner/mcp}
+                  - path: {exact: /.well-known/oauth-protected-resource/owner/mcp}
+                policies:
+                  mcpAuthentication:
+                    mode: strict
+                    issuer: http://keycloak.aib.svc:8080/realms/aib
+                    audiences: [records]
+                    jwks: {url: "http://keycloak.aib.svc:8080/realms/aib/protocol/openid-connect/certs"}
+                    resourceMetadata:
+                      resource: http://mcp-rules-gateway.aib.svc:3000/owner/mcp
+                      scopesSupported: [records.read, records.write]
+                  mcpAuthorization:
+                    rules:
+                      - 'mcp.tool.name == "read"'
+                      - 'mcp.tool.name == "write" && jwt.scope.contains("records.write")'
+                      - 'mcp.prompt.name == "summary"'
+                      - 'mcp.prompt.name == "correction" && jwt.scope.contains("records.write")'
+                      - 'mcp.resource.name == "records://today"'
+                      - 'mcp.resource.name == "records://drafts" && jwt.scope.contains("records.write")'
+                      - 'mcp.task.target == "records"'
+                backends:
+                  - mcp:
+                      targets:
+                        - name: records
+                          mcp: {host: "http://records.aib.svc:8080/mcp"}
+                          policies:
+                            backendAuth: {passthrough: {}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-rules-gateway
+  namespace: aib
+  labels: {app: mcp-rules-gateway}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mcp-rules-gateway}
+  template:
+    metadata:
+      labels: {app: mcp-rules-gateway}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: agentgateway
+          image: ${AGENTGATEWAY_IMAGE}
+          args: [-f, /config/config.yaml]
+          ports:
+            - {name: http, containerPort: 3000}
+            - {name: health, containerPort: 15021}
+          startupProbe:
+            httpGet: {path: /healthz/ready, port: health}
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz/ready, port: health}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: mcp-rules-gateway}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-rules-gateway
+  namespace: aib
+spec:
+  selector: {app: mcp-rules-gateway}
+  ports:
+    - {name: http, port: 3000, targetPort: http}

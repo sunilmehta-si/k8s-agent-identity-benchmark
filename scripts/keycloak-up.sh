@@ -28,7 +28,7 @@ for name in ("records", "billing", "planner", "researcher", "outsider", "handove
 (private / "admin-password").write_text(secrets.token_urlsafe(24))
 PY
 # Everything that has a secret of the last realm or remembers its keys goes with it.
-kubectl -n "$NS" delete deployment keycloak records billing gateway mcp-gateway guarded-gateway guarded-mcp-gateway planner researcher outsider \
+kubectl -n "$NS" delete deployment keycloak records billing gateway mcp-gateway mcp-rules-gateway guarded-gateway guarded-mcp-gateway planner researcher outsider \
   --ignore-not-found --wait=true >/dev/null
 kubectl -n "$NS" create secret generic aib --from-file="$private" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
