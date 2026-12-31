@@ -103,8 +103,10 @@ class Stream:
     """An open subscriptions/listen. A thread reads it, so that asking whether anything still comes does not hang."""
 
     def __init__(self, url: str, token: str | None, extra: dict[str, str] | None = None, patience: float = 5.0,
-                 browser: web.Browser | None = None) -> None:
-        message = mcp.request("subscriptions/listen", {"notifications": {"toolsListChanged": True}})
+                 browser: web.Browser | None = None, resource: str | None = None) -> None:
+        """About changes to the list of tools, or to `resource` and nothing else."""
+        about = {"resourceSubscriptions": [resource]} if resource else {"toolsListChanged": True}
+        message = mcp.request("subscriptions/listen", {"notifications": about})
         self._answer = (browser or web.Browser()).open("POST", url, body=message, headers=_headers(message, token, extra))
         self._patience, self._where = patience, url
         self._came: queue.Queue[str | None] = queue.Queue()     # the method of each notification; None once it is over

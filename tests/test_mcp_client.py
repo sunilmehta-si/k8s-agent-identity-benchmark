@@ -85,6 +85,12 @@ class ClientTests(ServerCase):
             self.assertIsNone(stream.ended())
         self.assertEqual(browser.opened, 2)
 
+    def test_a_stream_can_be_about_one_resource(self):
+        with mcp_client.Stream(self.url, token(), resource="records://today") as stream:
+            self.assertIsNone(stream.ended())
+        with self.assertRaisesRegex(mcp_client.NotOpened, "needs records.write"):
+            mcp_client.Stream(self.url, token(), resource="records://drafts")
+
     def test_a_stream_that_was_only_opened_has_told_nobody_anything(self):
         self.server.tick = 0.5
         with mcp_client.Stream(self.url, token(), patience=0.1) as stream:
