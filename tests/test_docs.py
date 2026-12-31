@@ -5,7 +5,7 @@ import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp, mcp_callers, mcp_checks, report, results, server, signin
+from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp, mcp_callers, mcp_checks, mcp_rules, report, results, server, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
 METHODOLOGY = (ROOT / "docs/methodology.md").read_text()
 DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/**/*.md"), *ROOT.glob("examples/**/*.md")])
-WORDS = {7: "seven", 8: "eight", 9: "nine", 10: "ten", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
+WORDS = {7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
 
 
 class ResultTests(unittest.TestCase):
@@ -629,6 +629,13 @@ class ClaimTests(unittest.TestCase):
         self.assertIn(f"opens a stream {callers.BEFORE_THE_END:.0f} seconds before its certificate ends", section)
         self.assertIn(f"or {callers.WATCHED:.0f} seconds after the certificate did", section.replace("\n", " "))
         self.assertIn(f"{WORDS[len(callers.CHECKS)]} about its callers,\n  and {WORDS[len(mcp_callers.CHECKS)]} about the callers of an MCP server", METHODOLOGY)
+
+    def test_the_rules_are_asked_about_as_described(self):
+        section = METHODOLOGY.split("## What the rules of a gateway reach")[1].split("\n## ")[0]
+        self.assertIn(f"asks {WORDS[len(mcp_rules.CHECKS)]} questions", section)
+        self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(mcp_rules.RULES))
+        self.assertLessEqual(set(re.findall(r"`(\w+-\w+)`", section)), {item.id for item in mcp_rules.CHECKS})
+        self.assertIn(f"{WORDS[len(mcp_rules.CHECKS)].capitalize()} more are about its rules", METHODOLOGY)
 
     def test_the_readme_names_every_way_to_set_up_the_gateways(self):
         for target, asked in (("callers", callers), ("mcp-callers", mcp_callers)):
