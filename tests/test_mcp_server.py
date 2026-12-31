@@ -132,6 +132,16 @@ class StreamTests(ServerCase):
         self.assertEqual((rest[-1]["id"], rest[-1]["result"]["_meta"]), (9, {mcp.SUBSCRIPTION: 9}))
         self.assertEqual(len(self.tool.log), 1)
 
+    def test_a_resource_is_watched_by_whoever_may_read_it(self):
+        for scope, uri in (("records.read", "records://today"), ("records.write", "records://drafts")):
+            stream = self.listen(token(scope=scope), resourceSubscriptions=[uri])
+            self.assertEqual(next(stream)["params"]["notifications"], {"resourceSubscriptions": [uri]})
+            change = next(stream)
+            self.assertEqual((change["method"], change["params"]["uri"]), ("notifications/resources/updated", uri))
+        for uris, status in ((["records://drafts"], 403), (["records://drafts", "records://today"], 403), (["records://today", "records://other"], 400)):
+            with self.subTest(uris=uris):
+                self.assertEqual(self.post(mcp.request("subscriptions/listen", {"notifications": {"resourceSubscriptions": uris}}), bearer=token()).status, status)
+
     def test_what_was_not_asked_for_is_not_sent(self):
         bearer = token()
         stream = self.listen(bearer)

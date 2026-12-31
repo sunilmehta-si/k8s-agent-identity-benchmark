@@ -4,8 +4,8 @@ POST /mcp   tools/list, prompts/list, resources/list, and tools/call, prompts/ge
             server/discover, and subscriptions/listen
 GET  /.well-known/oauth-protected-resource/mcp   which issuer's tokens it takes (RFC 9728)
 
-An open stream says every `tick` seconds that the list of tools changed. It did not; it is there so that whoever listens
-knows whether the stream is still theirs, and it ends when the token it was opened with no longer stands.
+An open stream says every `tick` seconds that the list of tools changed, or the resources it is about. They did not; it is there so
+that whoever listens knows whether the stream is still theirs, and it ends when the token it was opened with no longer stands.
 """
 from __future__ import annotations
 
@@ -23,13 +23,20 @@ TOOLS = [{"name": action, "description": f"{action} a record; what comes back is
 # A prompt and a resource for each action too, for whoever may do that: what the token allows is asked in the same words.
 PROMPTS = {"summary": "read", "correction": "write"}
 RESOURCES = {"records://today": "read", "records://drafts": "write"}
-CAPABILITIES = {"tools": {"listChanged": True}, "prompts": {}, "resources": {}}
+CAPABILITIES = {"tools": {"listChanged": True}, "prompts": {}, "resources": {"subscribe": True}}
 _FRESH = {"ttlMs": 0, "cacheScope": "private"}      # nothing may be kept: the next caller may be someone else
 
 # What can be asked for by name, what each name needs, and what is there for any token made for this server.
 _FOR = {"tools/call": ("tool", {action: action for action in ACTIONS}), "prompts/get": ("prompt", PROMPTS),
         "resources/read": ("resource", RESOURCES)}
 _OPEN = ("tools/list", "prompts/list", "resources/list", "server/discover", "subscriptions/listen")
+
+
+def _watched(params: dict) -> list[str]:
+    """The resources a subscriptions/listen is about, if any."""
+    wanted = params.get("notifications")
+    listed = wanted.get("resourceSubscriptions") if isinstance(wanted, dict) else None
+    return [uri for uri in listed if isinstance(uri, str)] if isinstance(listed, list) else []
 
 
 class McpToolServer(ToolServer):
@@ -88,6 +95,10 @@ class _McpHandler(_Handler):
             action = needs[name]
         elif method in _OPEN:
             action = OPEN_ACTION
+            for uri in _watched(params):            # to hear of a resource takes what reading it does
+                if uri not in RESOURCES:
+                    raise mcp.Unacceptable(400, mcp.INVALID_PARAMS, f"unknown resource: {uri}")
+                action = "write" if "write" in (action, RESOURCES[uri]) else "read"
         else:
             raise mcp.Unacceptable(404, mcp.METHOD_NOT_FOUND, f"no such method: {method}")
         token = self._token()
@@ -132,7 +143,11 @@ class _McpHandler(_Handler):
     def _stream(self, token: str, params: dict, identifier: object) -> None:
         wanted = params.get("notifications")
         agreed = {"toolsListChanged": True} if isinstance(wanted, dict) and wanted.get("toolsListChanged") is True else {}
+        if watched := _watched(params):
+            agreed["resourceSubscriptions"] = watched
         about = {"_meta": {mcp.SUBSCRIPTION: identifier}}
+        changes = [{"method": "notifications/tools/list_changed", "params": about}] if "toolsListChanged" in agreed else []
+        changes += [{"method": "notifications/resources/updated", "params": {**about, "uri": uri}} for uri in watched]
         self.close_connection = True                # the end of the connection is the end of the stream
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -143,8 +158,8 @@ class _McpHandler(_Handler):
             self._send(method="notifications/subscriptions/acknowledged", params={**about, "notifications": agreed})
             time.sleep(self.server.tick)
             while self._stands(token):
-                if agreed:
-                    self._send(method="notifications/tools/list_changed", params=about)
+                for change in changes:
+                    self._send(**change)
                 time.sleep(self.server.tick)
             self._send(id=identifier, result={"resultType": "complete", **about})
         except (OSError, SystemFailure):            # whoever listened has gone, or the issuer: an end without a farewell
