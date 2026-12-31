@@ -635,6 +635,7 @@ class ClaimTests(unittest.TestCase):
         self.assertIn(f"asks {WORDS[len(mcp_rules.CHECKS)]} questions", section)
         self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(mcp_rules.RULES))
         self.assertLessEqual(set(re.findall(r"`(\w+-\w+)`", section)), {item.id for item in mcp_rules.CHECKS})
+        self.assertIn(f"`aib keycloak mcp-rules`: {WORDS[len(mcp_rules.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
         self.assertIn(f"{WORDS[len(mcp_rules.CHECKS)].capitalize()} more are about its rules", METHODOLOGY)
 
     def test_the_readme_names_every_way_to_set_up_the_gateways(self):

@@ -38,6 +38,9 @@ agentgateway v1.8.1 in front of it, with and without asking who is calling.
   certificate, only the agent whose token it is, or that one for a minute at a time.
 - `aib keycloak mcp-callers`: seven questions for a gateway in front of an MCP server that asks who is calling, set up to ask nobody,
   to take any workload with a certificate, or to compare it with the token by a rule about tools or one about the request.
+- `aib keycloak mcp-rules`: eleven questions about what a gateway's rules reach of an MCP server, for a rule for each tool, one that
+  denies a tool, a rule for everything the server offers, and the same with the token handed on.
+- The MCP server has prompts, resources that can be watched, and calls that go on as tasks, each belonging to who started it.
 - The tools speak HTTP/1.1 and keep a connection open, so that what ends a caller's connection to a gateway is the gateway.
 - `aib inspect` says which authority a certificate leads up to, and whether that one will have another name with its next key.
 - `aib agent`: an agent as a workload, in a pod with a service account of its own, and `--sign-in` to run the eighteen
