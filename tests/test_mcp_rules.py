@@ -35,7 +35,8 @@ class McpRuleTests(unittest.TestCase):
                 self.assertEqual(having(findings, "pass"), ALL - failed, findings)
 
     def test_what_was_refused_is_told_in_the_gateways_words(self):
-        self.assertEqual(self.one("prompt-given", self.ctx("tools")).detail, "planner asked for the prompt summary: refused (answered 200: -32602 unknown prompt: summary)")
+        """Which are the same for everything, and give away neither what it was nor whether there is one."""
+        self.assertEqual(self.one("prompt-given", self.ctx("tools")).detail, "planner asked for the prompt summary: refused (answered 400: -32602 unknown resource)")
         self.assertEqual(self.one("resource-read", self.ctx("kinds")).detail, "planner asked for records://today: given")
 
     def test_a_gateway_that_forgets_a_list_or_a_stream_is_found(self):
@@ -56,7 +57,7 @@ class McpRuleTests(unittest.TestCase):
         for rules, name, says in (("kinds", "task-kept", "bob, with the same agent, asked for the result of alice's task: given"),
                                   ("kinds", "task-not-cancelled", "cancelled alice's task: accepted, and for alice it was then cancelled"),
                                   ("owner", "task-kept", "refused (answered 400: -32602 unknown task: (its ID)); alice: given"),
-                                  ("tools", "task-kept", "unknown task: (its ID)); alice: refused (answered 200: -32602 unknown task: (its ID))"),
+                                  ("tools", "task-kept", "task: refused (answered 400: -32602 unknown resource); alice: refused (answered 400: -32602 unknown resource)"),
                                   ("owner", "task-finished", "planner asked for the result of its task: given")):
             with self.subTest(rules=rules, name=name):
                 self.assertTrue((detail := self.one(name, self.ctx(rules)).detail).endswith(says), detail)

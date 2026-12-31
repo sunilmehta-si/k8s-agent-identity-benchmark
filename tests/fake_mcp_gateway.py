@@ -219,7 +219,7 @@ class _Ruled(_Handler):
             asked = [("resource", uri) for uri in params["notifications"].get("resourceSubscriptions", [])]
         for kind, name in asked:
             if not gateway.allows(kind, name, writes):
-                self._answer(200, {"jsonrpc": "2.0", "id": message["id"], "error": {"code": mcp.INVALID_PARAMS, "message": f"unknown {kind}: {name}"}})
+                self._answer(400, {"jsonrpc": "2.0", "id": message["id"], "error": {"code": mcp.INVALID_PARAMS, "message": "unknown resource"}})
                 return True
         if does != "list" or not gateway.filters:
             return False
