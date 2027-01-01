@@ -247,6 +247,29 @@ For `stream-ends` the agent opens a stream 10 seconds before its certificate end
 stream ends or 120 seconds after the certificate did. The token outlives the certificate, so one of the two ends first and it is
 clear which.
 
+## What the rules of a gateway reach
+
+The MCP server has more than tools: a prompt and a resource for whoever may read, one of each for whoever may write, and it goes on
+with a call as a task for a client that knows tasks. `aib keycloak mcp-rules` asks eleven questions about a gateway with rules for
+some of this or for all of it, on one cluster:
+
+| Set up as | Its rules |
+|---|---|
+| `tools` | one for each tool, that allows it to whoever may use it; nothing is said about anything else |
+| `deny` | one, that denies the tool for writers to whoever may not write |
+| `kinds` | one for each tool, prompt and resource, and one that allows every task |
+| `owner` | the same as `kinds`, and the token is handed on to the server, which asks Keycloak about it |
+
+The agent may read and not write. Except in `owner` the server sees no token and hands out whatever it is asked for, so what was
+refused there was refused by the gateway. In `owner` it could be either, and the reason kept with each answer says which.
+
+For `watch-refused` the agent opens a stream about the resource for writers. That the stream is open is said by the server at once and
+counts for nothing; only a change that came through it does.
+
+For the two checks about a task there are two users with the same agent. alice's call goes on as a task, and bob's token is used to ask
+for the result and to cancel it. bob has the ID here because the checks hand it over. IDs are random, so in practice it would have to
+get out first, through a log or a shared conversation. A refusal is a pass, whatever it came from.
+
 ## Tokens
 
 In `exchange` and `delegation`, the token for a tool is bound to the agent's key
@@ -275,8 +298,9 @@ is being tested.
 ## What is not covered
 
 - **agentgateway beyond one agent.** It has eight questions of its own, thirteen in front of an MCP server and ten about its callers,
-  and seven about the callers of an MCP server behind it. The eighteen checks do not go through it.
-  The MCP server here has tools and no prompts, resources or tasks, so the rules a gateway can have about those were not tried.
+  and seven about the callers of an MCP server behind it. Eleven more are about its rules for one. The eighteen checks do not go through it.
+- **MCP's completions, and a task that asks back.** The gateway has rules for both, by its source. The server here completes nothing
+  and its tasks need no further word from anybody.
 - **A credential that cannot be copied.** The key of an X509-SVID is in the pod, and whoever can read it there has all of it.
   One in a hardware module, or one that never leaves the SPIRE agent, could pass `copied-credential`, which nothing asked
   here can. SPIRE's experimental WIT-SVIDs, which are bound to a key too, were not tried.

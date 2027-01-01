@@ -18,9 +18,10 @@ VERSION = "2026-07-28"
 PROTOCOL, METHOD, NAME = "MCP-Protocol-Version", "Mcp-Method", "Mcp-Name"
 META = "io.modelcontextprotocol"
 SUBSCRIPTION = f"{META}/subscriptionId"
+TASKS = f"{META}/tasks"                             # the extension for calls that go on after they were answered (SEP-2663)
 ACCEPT = "application/json, text/event-stream"
 # The methods whose Mcp-Name has to be sent, and the parameter it repeats.
-NAMED = {"tools/call": "name", "prompts/get": "name", "resources/read": "uri"}
+NAMED = {"tools/call": "name", "prompts/get": "name", "resources/read": "uri", "tasks/get": "taskId", "tasks/cancel": "taskId"}
 WELL_KNOWN = "/.well-known/oauth-protected-resource"
 _OPEN, _CLOSE = "=?base64?", "?="
 
@@ -43,10 +44,19 @@ def decode_value(value: str) -> str | None:
         return None
 
 
-def request(method: str, params: Mapping[str, object] | None = None, identifier: int = 1) -> dict:
+def request(method: str, params: Mapping[str, object] | None = None, identifier: int = 1, tasks: bool = False) -> dict:
+    """`tasks`: whether the client says that it could do with a task instead of a result."""
     meta = {f"{META}/protocolVersion": VERSION, f"{META}/clientInfo": {"name": "aib", "version": __version__},
-            f"{META}/clientCapabilities": {}}
+            f"{META}/clientCapabilities": {"extensions": {TASKS: {}}} if tasks else {}}
     return {"jsonrpc": "2.0", "id": identifier, "method": method, "params": {**(params or {}), "_meta": meta}}
+
+
+def knows_tasks(params: Mapping[str, object]) -> bool:
+    """Whether the client of this request said so. A server must not answer anybody else with a task."""
+    found: object = params.get("_meta")
+    for name in (f"{META}/clientCapabilities", "extensions", TASKS):
+        found = found.get(name) if isinstance(found, dict) else None
+    return isinstance(found, dict)
 
 
 def headers(message: dict) -> dict[str, str]:

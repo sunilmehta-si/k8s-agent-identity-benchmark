@@ -23,7 +23,7 @@ def _group(results: list[dict]) -> dict[tuple, list[dict]]:
             raise ResultError(f"these runs are not comparable: {key} is {' and '.join(sorted(map(str, values)))}")
     groups: dict[tuple, list[dict]] = {}
     for result in results:
-        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("sign_in"), result.get("cache"), result.get("hands_on"), result.get("authority"), result.get("door"),
+        groups.setdefault(tuple(result[key] for key in _CONFIGURATION) + (result.get("realm"), result.get("sign_in"), result.get("cache"), result.get("hands_on"), result.get("authority"), result.get("door"), result.get("rules"),
                                                                     tuple(result.get("faults", []))), []).append(result)
     for group in groups.values():
         if len({tuple(r["components"].items()) for r in group}) > 1:
@@ -70,7 +70,7 @@ def comparison(before: list[dict], after: list[dict]) -> str:
     The realm and the way the agents sign in are left out of what makes a configuration here: what those change is a thing to
     compare.
     """
-    old, new = ({tuple(r.get(key) for key in (*_CONFIGURATION, "cache", "hands_on", "door", *(["sign_in", "authority"] if kind(r) in SIGNING_IN else []))): group for group in _group(side).values() for r in group[:1]}
+    old, new = ({tuple(r.get(key) for key in (*_CONFIGURATION, "cache", "hands_on", "door", "rules", *(["sign_in", "authority"] if kind(r) in SIGNING_IN else []))): group for group in _group(side).values() for r in group[:1]}
                 for side in (before, after))
     if len(kinds := {kind(r) for r in before + after}) > 1 or not kinds <= set(ASKED):
         raise ResultError(f"only runs of the same checks can be compared, not {' and '.join(sorted(kinds))}")
@@ -94,6 +94,7 @@ _SIGNS_IN = {"secret": "a client secret", "kubernetes": "a Kubernetes token", "s
 _AUTHORITY = {"spire": "SPIRE its own authority", "above": "an authority above SPIRE"}
 _DOOR = {"open": "asks nobody", "known": "any workload", "matched": "the token's own agent", "strict": "the same, for a minute at a time",
          "tools": "the token's own agent, by a rule about tools", "route": "the token's own agent, by a rule about the request"}
+_RULES = {"tools": "allows each tool", "deny": "denies one tool", "kinds": "a rule for everything", "owner": "the same, and hands the token on"}
 _HANDS_ON = {"nothing": "hands on nothing", "same": "hands on the same token", "exchanged": "hands on an exchanged token"}
 
 
@@ -103,6 +104,8 @@ def _where(result: dict) -> str:
         return ", ".join(_signing_in(result))
     if "door" in result:
         return f"the gateway takes calls from {_DOOR[result['door']]}" if result["door"] != "open" else "the gateway asks nobody"
+    if "rules" in result:
+        return f"the gateway's rules: {_RULES[result['rules']]}"
     setting = f"cache {result['cache']}" if "cache" in result else _HANDS_ON[result["hands_on"]] if "hands_on" in result else result["validation"]
     return f"{result['mode']}, {result['hops']} agent{'s' if result['hops'] > 1 else ''}, {setting}"
 
@@ -121,6 +124,8 @@ def _title(result: dict) -> list[str]:
         parts.append(_HANDS_ON[result["hands_on"]])
     if "door" in result:
         parts.append(_DOOR[result["door"]])
+    if "rules" in result:
+        parts.append(_RULES[result["rules"]])
     if "cache" in result:
         parts.append(f"cache {result['cache']}")
     if "realm" in result:

@@ -5,7 +5,7 @@ import unittest
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp, mcp_callers, mcp_checks, report, results, server, signin
+from agent_identity_bench import __version__, callers, credentials, gateway, keychange, keycloak, mcp, mcp_callers, mcp_checks, mcp_rules, report, results, server, signin
 from agent_identity_bench.checks import CHECKS, OUTCOMES, QUESTIONS, Context, run_all
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import FAULTS, ReferenceSystem
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text()
 METHODOLOGY = (ROOT / "docs/methodology.md").read_text()
 DOCS = sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md"), *ROOT.glob("results/**/*.md"), *ROOT.glob("examples/**/*.md")])
-WORDS = {7: "seven", 8: "eight", 9: "nine", 10: "ten", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
+WORDS = {7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven", 13: "thirteen", 14: "fourteen", 18: "eighteen", 19: "nineteen"}
 
 
 class ResultTests(unittest.TestCase):
@@ -376,9 +376,10 @@ class KeyChangeResultTests(unittest.TestCase):
         self.assertEqual((self.dir / "keychange.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
-class _AtTheDoor:
-    """What is true of the runs about either gateway that asks who is calling."""
+class _FourWays:
+    """What is true of the runs about a gateway that is set up in four ways. FIELD is where a result says which, and WAYS has them all."""
     ASKED, KIND, SECTION, FACTS = callers, "callers", "## Who may call the gateway", "### Who is calling"
+    FIELD, WAYS, COMPONENTS = "door", callers.DOORS, {"agentgateway": "v1.8.1", "keycloak": "26.8.4", "spire": "1.16.0"}
 
     @classmethod
     def setUpClass(cls):
@@ -386,18 +387,18 @@ class _AtTheDoor:
         cls.runs = [results.load(path) for path in sorted(cls.dir.glob(f"{cls.KIND}-*.json"))]
         cls.section = README.split(f"{cls.SECTION}\n")[1].split("\n## ")[0]
 
-    def found(self, check, door):
-        return [r["checks"][check] for r in self.runs if r["door"] == door]
+    def found(self, check, way):
+        return [r["checks"][check] for r in self.runs if r[self.FIELD] == way]
 
-    def outcome(self, check, door):
-        seen = {f["outcome"] for f in self.found(check, door)}
+    def outcome(self, check, way):
+        seen = {f["outcome"] for f in self.found(check, way)}
         self.assertEqual(len(seen), 1, f"the repeats of {check} do not agree")
         return seen.pop()
 
-    def test_the_runs_are_three_for_each_door_on_the_releases_named(self):
-        self.assertEqual(Counter(r["door"] for r in self.runs), dict.fromkeys(self.ASKED.DOORS, 3))
-        self.assertEqual({(r["evidence"], r["components"]["agentgateway"], r["components"]["keycloak"], r["components"]["spire"]) for r in self.runs},
-                         {("measured", "v1.8.1", "26.8.4", "1.16.0")})
+    def test_the_runs_are_three_for_each_way_on_the_releases_named(self):
+        self.assertEqual(Counter(r[self.FIELD] for r in self.runs), dict.fromkeys(self.WAYS, 3))
+        for run in self.runs:
+            self.assertEqual((run["evidence"], {name: run["components"].get(name) for name in self.COMPONENTS}), ("measured", self.COMPONENTS))
         listed = (ROOT / "results/README.md").read_text()
         for url in {r["run_url"] for r in self.runs}:
             self.assertIn(url, listed)
@@ -407,21 +408,21 @@ class _AtTheDoor:
         rows = [[cell.strip() for cell in line.strip("|").split("|")[1:]] for line in table.splitlines() if line.startswith("| ")][1:]
         said = {"yes": "pass", "no": "fail", "no, but within a minute": "fail", "not asked": "skipped"}
         for item, cells in zip(self.ASKED.CHECKS, rows, strict=True):
-            self.assertEqual([said[cell] for cell in cells], [self.outcome(item.id, door) for door in self.ASKED.DOORS], item.id)
+            self.assertEqual([said[cell] for cell in cells], [self.outcome(item.id, way) for way in self.WAYS], item.id)
 
     def test_the_table_has_every_check_that_is_not_the_same_everywhere_and_is_the_runs(self):
         rows = {name: tuple(cells) for name, *cells in re.findall(r"^\| `([\w-]+)`" + r" \| \**(\w+)\**" * 4 + r" \|$", self.section, re.M)}
         self.assertEqual(len(rows), len(re.findall(r"^\| `", self.section, re.M)))
         for item in self.ASKED.CHECKS:
-            cells = tuple(self.outcome(item.id, door) for door in self.ASKED.DOORS)
+            cells = tuple(self.outcome(item.id, way) for way in self.WAYS)
             self.assertEqual(rows.get(item.id, ("pass",) * 4), cells, item.id)
 
     def test_the_report_is_made_from_the_files_beside_it(self):
-        runs = sorted(self.runs, key=lambda r: list(self.ASKED.DOORS).index(r["door"]))
+        runs = sorted(self.runs, key=lambda r: list(self.WAYS).index(r[self.FIELD]))
         self.assertEqual((self.dir / f"{self.KIND}.md").read_text(encoding="utf-8"), report.markdown(runs))
 
 
-class CallerResultTests(_AtTheDoor, unittest.TestCase):
+class CallerResultTests(_FourWays, unittest.TestCase):
     """What is said about who may call the gateway is what the committed runs hold."""
 
     def test_the_facts_say_how_long_a_limited_connection_lasted(self):
@@ -446,9 +447,10 @@ class CallerResultTests(_AtTheDoor, unittest.TestCase):
                 self.assertIn("none was refused", finding["detail"])
 
 
-class McpCallerResultTests(_AtTheDoor, unittest.TestCase):
+class McpCallerResultTests(_FourWays, unittest.TestCase):
     """What is said about who may call an MCP server is what the committed runs hold."""
     ASKED, KIND, SECTION, FACTS = mcp_callers, "mcp-callers", "## Who may call an MCP server", "### Who is calling an MCP server"
+    WAYS = mcp_callers.DOORS
 
     def test_the_claims_below_the_table(self):
         section = " ".join(self.section.split())
@@ -464,6 +466,31 @@ class McpCallerResultTests(_AtTheDoor, unittest.TestCase):
         for check in ("stolen-call", "stolen-list", "stolen-stream"):
             for finding in self.found(check, "route"):
                 self.assertIn("answered 403", finding["detail"])
+
+
+class McpRulesResultTests(_FourWays, unittest.TestCase):
+    """What is said about what a gateway's rules reach is what the committed runs hold."""
+    ASKED, KIND, SECTION, FACTS = mcp_rules, "mcp-rules", "## What a gateway's rules reach", "### What a rule about an MCP server reaches"
+    FIELD, WAYS, COMPONENTS = "rules", mcp_rules.RULES, {"agentgateway": "v1.8.1", "keycloak": "26.8.4"}
+
+    def test_the_claims_below_the_table(self):
+        self.assertIn(f"{WORDS[len(mcp_rules.CHECKS)].capitalize()} questions, three repeats", self.section)
+        for rules in mcp_rules.RULES:
+            self.assertEqual({self.outcome(check, rules) for check in ("tool-called", "write-refused")}, {"pass"})
+        for check in ("task-kept", "task-not-cancelled"):
+            for finding in self.found(check, "owner"):              # by the server, which says so in other words than the gateway
+                self.assertIn("unknown task: (its ID)", finding["detail"])
+        for finding in self.found("task-not-cancelled", "kinds"):
+            self.assertTrue(finding["detail"].endswith("accepted, and for alice it was then cancelled"), finding["detail"])
+
+    def test_what_the_gateway_refuses_it_refuses_in_the_same_words(self):
+        self.assertIn("What a rule refuses is an `unknown resource` in every case", (ROOT / "docs/facts.md").read_text())
+        for rules, checks in (("tools", ("write-refused", "prompt-refused", "resource-refused", "watch-refused", "task-kept", "task-not-cancelled")),
+                              ("deny", ("write-refused",)), ("kinds", ("write-refused", "prompt-refused", "resource-refused", "watch-refused")),
+                              ("owner", ("write-refused", "prompt-refused", "resource-refused", "watch-refused"))):
+            for check in checks:
+                for finding in self.found(check, rules):
+                    self.assertIn("refused (answered 400: -32602 unknown resource)", finding["detail"], (rules, check))
 
 
 class GuideTests(unittest.TestCase):
@@ -554,6 +581,32 @@ class GatewayGuideTests(unittest.TestCase):
         self.assertNotIn("deny", self.MANIFEST + self.MCP_MANIFEST)
 
 
+class McpRulesGuideTests(unittest.TestCase):
+    """What the guide tells people to write is what the measured gateway has."""
+    TEXT = (ROOT / "docs/mcp-rules.md").read_text()
+    MANIFEST = (ROOT / "deploy/mcp-rules-gateway.yaml").read_text()
+
+    def test_every_list_of_rules_is_one_that_was_measured(self):
+        squeezed = lambda text: "\n".join(line.strip() for line in text.splitlines())
+        blocks = re.findall(r"```yaml\n(.*?)```", self.TEXT, re.S)
+        self.assertEqual(len(blocks), 4)
+        routes = dict(re.findall(r"^ +- name: (tools|deny|kinds|owner)\n(.*?)(?=^ +- name: (?:tools|deny|kinds|owner)\n|^---)", self.MANIFEST, re.S | re.M))
+        for block, rules in zip(blocks, mcp_rules.RULES, strict=True):
+            after = "" if rules == "owner" else "\nbackends:"      # the whole list: what comes next is no rule
+            self.assertIn(squeezed(block) + after, squeezed(routes[rules]), rules)
+
+    def test_the_request_to_try_is_the_one_the_checks_make(self):
+        call = re.search(r"^curl .*?\n```", self.TEXT, re.S | re.M)[0].removesuffix("\n```")
+        words = shlex.split(call)
+        sent, body = dict(words[n + 1].split(": ", 1) for n, word in enumerate(words) if word == "-H"), json.loads(words[words.index("-d") + 1])
+        ours = mcp.request("prompts/get", {"name": mcp_rules.WRITERS["prompt"][1]})
+        ours["params"]["_meta"][f"{mcp.META}/clientInfo"] = {"name": "curl", "version": "1"}
+        self.assertEqual(body, ours)
+        self.assertEqual(sent, {**mcp.headers(ours), "Authorization": "Bearer $TOKEN", "Content-Type": "application/json"})
+        self.assertIn(f"resource: {words[words.index('POST') + 1]}\n", self.MANIFEST)
+        self.assertIn(f"Ask for `{mcp_rules.READERS['prompt'][1]}` as well", self.TEXT)
+
+
 class ClaimTests(unittest.TestCase):
     def test_the_questions_and_checks_are_the_ones_that_run(self):
         rows = dict(re.findall(r"^\| ([^|]*\?) \| ([^|]*) \|$", README, re.M))
@@ -630,12 +683,26 @@ class ClaimTests(unittest.TestCase):
         self.assertIn(f"or {callers.WATCHED:.0f} seconds after the certificate did", section.replace("\n", " "))
         self.assertIn(f"{WORDS[len(callers.CHECKS)]} about its callers,\n  and {WORDS[len(mcp_callers.CHECKS)]} about the callers of an MCP server", METHODOLOGY)
 
+    def test_the_rules_are_asked_about_as_described(self):
+        section = METHODOLOGY.split("## What the rules of a gateway reach")[1].split("\n## ")[0]
+        self.assertIn(f"asks {WORDS[len(mcp_rules.CHECKS)]} questions", section)
+        self.assertEqual(re.findall(r"^\| `(\w+)` \|", section, re.M), list(mcp_rules.RULES))
+        self.assertLessEqual(set(re.findall(r"`(\w+-\w+)`", section)), {item.id for item in mcp_rules.CHECKS})
+        self.assertIn(f"`aib keycloak mcp-rules`: {WORDS[len(mcp_rules.CHECKS)]} questions", (ROOT / "CHANGELOG.md").read_text())
+        self.assertIn(f"{WORDS[len(mcp_rules.CHECKS)].capitalize()} more are about its rules", METHODOLOGY)
+
     def test_the_readme_names_every_way_to_set_up_the_gateways(self):
         for target, asked in (("callers", callers), ("mcp-callers", mcp_callers)):
             *others, last = (f"`{door}`" for door in asked.DOORS)
             said = re.search(rf"`DOOR` as ([^:]*):\n\n```bash\nmake {target} DOOR=(\w+)", README)
             self.assertEqual(said[1], f"{', '.join(others)} or {last}")
             self.assertIn(said[2], asked.DOORS)
+
+    def test_the_readme_names_every_set_of_rules(self):
+        *others, last = (f"`{rules}`" for rules in mcp_rules.RULES)
+        said = re.search(r"`RULES` as ([^:]*):\n\n```bash\nmake mcp-rules RULES=(\w+)", README)
+        self.assertEqual(said[1], f"{', '.join(others)} or {last}")
+        self.assertIn(said[2], mcp_rules.RULES)
 
     def test_the_questions_about_signing_in_are_the_ones_described(self):
         section = METHODOLOGY.split("## How the agents sign in")[1].split("\n## ")[0]

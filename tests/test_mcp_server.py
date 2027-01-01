@@ -75,10 +75,51 @@ class McpServerTests(ServerCase):
         self.assertEqual(self.tool.log, [])
 
     def test_the_list_and_the_discovery_need_a_token_and_may_not_be_kept(self):
-        for method, field in (("tools/list", "tools"), ("server/discover", "supportedVersions")):
+        for method, field in (("tools/list", "tools"), ("prompts/list", "prompts"), ("resources/list", "resources"), ("server/discover", "supportedVersions")):
             self.assertEqual(self.post(mcp.request(method)).status, 401)
             result = self.post(mcp.request(method), bearer=token(scope=None)).json()["result"]
             self.assertEqual((bool(result[field]), result["cacheScope"], result["ttlMs"]), (True, "private", 0))
+
+    def result(self, method, bearer=None, tasks=False, **params):
+        answer = self.post(mcp.request(method, params, tasks=tasks), bearer=bearer or token()).json()
+        return answer.get("result") or answer["error"]["message"]
+
+    def test_there_is_a_prompt_for_readers_and_one_for_writers(self):
+        self.assertEqual([prompt["name"] for prompt in self.result("prompts/list")["prompts"]], ["summary", "correction"])
+        self.assertIn("summary", self.result("prompts/get", name="summary")["messages"][0]["content"]["text"])
+        self.assertEqual(self.result("prompts/get", name="correction"), "needs records.write, has records.read")
+        self.assertIn("messages", self.result("prompts/get", token(scope="records.write"), name="correction"))
+        self.assertEqual(self.result("prompts/get", name="other"), "unknown prompt: other")
+
+    def test_there_is_a_resource_for_readers_and_one_for_writers(self):
+        self.assertEqual([resource["uri"] for resource in self.result("resources/list")["resources"]], ["records://today", "records://drafts"])
+        for uri, scope in (("records://today", "records.read"), ("records://drafts", "records.write")):
+            self.assertEqual(self.result("resources/read", token(scope=scope), uri=uri)["contents"][0]["uri"], uri)
+        self.assertEqual(self.result("resources/read", uri="records://drafts"), "needs records.write, has records.read")
+        self.assertEqual(self.result("resources/read", uri="file:///etc/passwd"), "unknown resource: file:///etc/passwd")
+
+    def test_a_call_goes_on_as_a_task_only_for_a_client_that_knows_tasks(self):
+        self.assertEqual(self.result("tools/call", name="read")["resultType"], "complete")
+        task = self.result("tools/call", tasks=True, name="read")
+        self.assertEqual((task["resultType"], task["status"]), ("task", "working"))
+        self.tool.clock.sleep(2)
+        got = self.result("tasks/get", taskId=task["taskId"])
+        self.assertEqual((got["resultType"], got["status"], got["result"]["structuredContent"]["entry"]["subject"]), ("complete", "completed", "alice"))
+        self.assertEqual(self.result("tools/call", tasks=True, name="write"), "needs records.write, has records.read")
+
+    def test_a_task_is_that_of_the_user_and_the_client_who_started_it(self):
+        name = self.result("tools/call", token(azp="planner"), tasks=True, name="read")["taskId"]
+        for other in (token(azp="planner", sub="bob"), token(azp="outsider")):
+            for method in ("tasks/get", "tasks/cancel"):
+                self.assertEqual(self.result(method, other, taskId=name), f"unknown task: {name}")
+        self.assertEqual(self.result("tasks/cancel", token(azp="planner", jti="next"), taskId=name), {"resultType": "complete"})
+        self.assertEqual(self.result("tasks/get", token(azp="planner"), taskId=name)["status"], "cancelled")
+        self.assertEqual(self.post(mcp.request("tasks/get", {"taskId": name})).status, 401)
+
+    def test_a_server_that_is_told_nothing_cannot_tell_whose_task_it_is(self):
+        self.start(trusting=True)
+        ask = lambda method, tasks=False, **params: self.post(mcp.request(method, params, tasks=tasks)).json()["result"]
+        self.assertEqual(ask("tasks/get", taskId=ask("tools/call", True, name="read")["taskId"])["status"], "working")
 
     def test_a_page_of_another_site_cannot_call_whatever_token_it_has(self):
         self.assertEqual(self.call("read", token(), Origin="http://evil.invalid").status, 403)
@@ -113,6 +154,16 @@ class StreamTests(ServerCase):
         rest = list(stream)
         self.assertEqual((rest[-1]["id"], rest[-1]["result"]["_meta"]), (9, {mcp.SUBSCRIPTION: 9}))
         self.assertEqual(len(self.tool.log), 1)
+
+    def test_a_resource_is_watched_by_whoever_may_read_it(self):
+        for scope, uri in (("records.read", "records://today"), ("records.write", "records://drafts")):
+            stream = self.listen(token(scope=scope), resourceSubscriptions=[uri])
+            self.assertEqual(next(stream)["params"]["notifications"], {"resourceSubscriptions": [uri]})
+            change = next(stream)
+            self.assertEqual((change["method"], change["params"]["uri"]), ("notifications/resources/updated", uri))
+        for uris, status in ((["records://drafts"], 403), (["records://drafts", "records://today"], 403), (["records://today", "records://other"], 400)):
+            with self.subTest(uris=uris):
+                self.assertEqual(self.post(mcp.request("subscriptions/listen", {"notifications": {"resourceSubscriptions": uris}}), bearer=token()).status, status)
 
     def test_what_was_not_asked_for_is_not_sent(self):
         bearer = token()

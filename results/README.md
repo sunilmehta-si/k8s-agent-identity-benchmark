@@ -17,6 +17,7 @@ Other questions than the eighteen checks:
 | [52246522105](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52246522105), 28 December 2026 | what agents notice when SPIRE 1.16.0 changes the key it signs with: with a JWT-SVID, and with an X509-SVID where SPIRE is its own authority and where one is above it | 9, three per arrangement | [report](keycloak-26.8.4/keychange/keychange.md) |
 | [52475642201](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52475642201), 29 December 2026 | who may call agentgateway v1.8.1: when it asks nobody, takes any workload SPIRE 1.16.0 knows, only the agent whose token it is, or that one for a minute at a time | 12, three per set-up | [report](agentgateway-1.8.1/callers.md) |
 | [52708973082](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52708973082), 30 December 2026 | who may call an MCP server behind the same agentgateway: when it asks nobody, takes any workload SPIRE 1.16.0 knows, or compares the caller with the token by a rule about tools or by one about the request | 12, three per set-up | [report](agentgateway-1.8.1/mcp-callers.md) |
+| [52917960953](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52917960953), 31 December 2026 | what the rules of the same agentgateway reach of an MCP server: a rule for each tool, one that denies a tool, a rule for everything, and the same with the token handed on | 12, three per set | [report](agentgateway-1.8.1/mcp-rules.md) |
 
 The JSON files beside each report are the run's own, each with the link to it, and the reports are made from them with
 `aib report`. An earlier run with one repeat gave the same outcome on every check and is not committed. The
@@ -39,6 +40,11 @@ three that are here. The questions for a [gateway](https://github.com/sunilmehta
 were asked once more with the changed tools, and every outcome was the one committed.
 
 The questions about an MCP server's callers were asked [once of each set-up](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52707633209) before the three repeats, with the same outcome on every check.
+So were those about [a gateway's rules](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52917491667).
+
+Until 31 December the checks took the message that says a stream is open for one that came through it. The questions for a gateway
+[in front of an MCP server](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52917540857) and [about its callers](https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52917544411) were asked once more without that mistake, and
+every outcome was the one committed.
 
 What the in-process reference issuer produces is in [examples/reference](../examples/reference/README.md), and is not
 a result.

@@ -26,6 +26,18 @@ class HeaderTests(unittest.TestCase):
                                              "Mcp-Method": "tools/call", "Mcp-Name": "read"})
         self.assertNotIn("Mcp-Name", mcp.headers(mcp.request("tools/list")))
 
+    def test_a_request_about_a_task_names_it_in_a_header(self):
+        for method in ("tasks/get", "tasks/cancel"):
+            self.assertEqual(mcp.headers(mcp.request(method, {"taskId": "t-1"}))["Mcp-Name"], "t-1")
+
+    def test_a_client_knows_tasks_only_if_it_said_so(self):
+        self.assertTrue(mcp.knows_tasks(mcp.request("tools/call", {"name": "read"}, tasks=True)["params"]))
+        meta = "io.modelcontextprotocol/clientCapabilities"
+        for params in (mcp.request("tools/call", {"name": "read"})["params"], {}, {"_meta": []}, {"_meta": {meta: None}}, {"_meta": {meta: {"extensions": []}}},
+                       {"_meta": {meta: {"extensions": {mcp.TASKS: None}}}}):
+            with self.subTest(params=params):
+                self.assertFalse(mcp.knows_tasks(params))
+
 
 class CheckTests(unittest.TestCase):
     def refused(self, message, sent):

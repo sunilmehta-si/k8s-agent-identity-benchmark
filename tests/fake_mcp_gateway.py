@@ -188,3 +188,53 @@ def guarded(test, system, door, wrong=(), tick=0.005, **changes):
         serve(test, platform.server)
         gateway.tool.base_url = platform.server.url
     return f"{gateway.tool.base_url}/mcp", platform, gateway
+
+
+def _by_kind(kind, name, writes):
+    return kind == "task" or name in ("read", "summary", "records://today") or writes and name in ("write", "correction", "records://drafts")
+
+
+# What each set of rules in docs/facts.md lets through, asked about one thing at a time as agentgateway asks them.
+RULES = {"tools": lambda kind, name, writes: kind == "tool" and (name == "read" or name == "write" and writes),
+         "deny": lambda kind, name, writes: not (kind == "tool" and name == "write" and not writes), "kinds": _by_kind, "owner": _by_kind}
+
+
+class RuledMcpGateway(FakeMcpGateway):
+    """A gateway with one of RULES for everything the server offers. `filters`: whether a list is held to them as well, and `hears`:
+    whether a stream about a resource is."""
+
+    def __init__(self, system, upstream, rules, wrong=()):
+        super().__init__(system, upstream, "same" if rules == "owner" else "nothing", wrong)
+        self.allows, self.filters, self.hears = RULES[rules], True, True
+        self.RequestHandlerClass = _Ruled
+
+
+class _Ruled(_Handler):
+    def stopped(self, message, token):
+        gateway, method, params = self.server, message["method"], message["params"]
+        writes = "records.write" in scopes(claims_unverified(token))
+        what, _, does = method.partition("/")
+        asked = [(what[:-1], params[mcp.NAMED[method]])] if method in mcp.NAMED else []
+        if method == "subscriptions/listen" and gateway.hears:
+            asked = [("resource", uri) for uri in params["notifications"].get("resourceSubscriptions", [])]
+        for kind, name in asked:
+            if not gateway.allows(kind, name, writes):
+                self._answer(400, {"jsonrpc": "2.0", "id": message["id"], "error": {"code": mcp.INVALID_PARAMS, "message": "unknown resource"}})
+                return True
+        if does != "list" or not gateway.filters:
+            return False
+        onward = self._onward(token)
+        answer = web.request("POST", gateway.upstream, body=message, headers={**mcp.headers(message), **({"Authorization": f"Bearer {onward}"} if onward else {})}).json()
+        called = "uri" if what == "resources" else "name"
+        answer["result"][what] = [each for each in answer["result"][what] if gateway.allows(what[:-1], each[called], writes)]
+        self._answer(200, answer)
+        return True
+
+
+def ruled(test, system, rules, wrong=(), tick=0.005, **changes):
+    """The address of a stand-in gateway with that set of rules, and the gateway itself."""
+    gateway = RuledMcpGateway(system, _upstream(test, system, "same" if rules == "owner" else "nothing", tick), rules, wrong)
+    for name, value in changes.items():
+        setattr(gateway, name, value)
+    gateway.tool.base_url = serve(test, gateway)
+    return f"{gateway.tool.base_url}/mcp", gateway

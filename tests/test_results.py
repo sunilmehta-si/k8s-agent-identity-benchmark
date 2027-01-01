@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent_identity_bench import callers, keychange, mcp_callers, results, withdrawal
+from agent_identity_bench import callers, keychange, mcp_callers, mcp_rules, results, withdrawal
 from agent_identity_bench.checks import Context, Finding, run_all
 from agent_identity_bench.reference import ReferenceSystem
 from tests.keys import key
@@ -86,6 +86,17 @@ class CallersResultTests(unittest.TestCase):
                 with self.subTest(kind=kind, wrong=wrong), self.assertRaisesRegex(results.ResultError, f"door must be one of {', '.join(asked.DOORS)}"):
                     results.validate({**base, **wrong})
             self.assertEqual(results.questions(kind), asked.QUESTIONS)
+
+
+class McpRulesResultTests(unittest.TestCase):
+    def test_the_file_has_to_say_which_rules_the_gateway_had(self):
+        base = {**reference_result(), "kind": "mcp-rules", "checks": {item.id: {"outcome": "pass", "detail": "x"} for item in mcp_rules.CHECKS}}
+        for rules in mcp_rules.RULES:
+            self.assertEqual(results.validate({**base, "rules": rules})["rules"], rules)
+        for wrong in ({}, {"rules": "none"}):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(results.ResultError, "rules must be one of tools, deny, kinds, owner"):
+                results.validate({**base, **wrong})
+        self.assertEqual(results.questions("mcp-rules"), mcp_rules.QUESTIONS)
 
 
 class KeyChangeResultTests(unittest.TestCase):

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from agent_identity_bench import callers, mcp_callers
+from agent_identity_bench import callers, mcp_callers, mcp_rules
 from agent_identity_bench.cli import VALIDATIONS
 from agent_identity_bench.credentials import SECRET, WAYS
 from agent_identity_bench.mcp_checks import HANDS_ON
@@ -118,6 +118,12 @@ class ClusterTests(unittest.TestCase):
                 reported = re.search(r'for door in (.*); do runs\+=\("out/\$asked/\$asked-\$door-r"\*\.json\)', said)[1]
                 self.assertEqual([door for door in reported.split() if door in asked.DOORS], list(asked.DOORS))
 
+    def test_every_set_of_rules_is_tried_and_reported_in_that_order(self):
+        runs = [s["run"] for s in self.JOBS["mcp-rules"]["steps"] if s.get("run", "").startswith("scripts/mcp-rules.sh")]
+        self.assertEqual([run.split()[1:3] for run in runs], [[rules, "out/mcp-rules"] for rules in mcp_rules.RULES])
+        reported = re.search(r'for rules in (.*); do runs\+=\("out/mcp-rules/mcp-rules-\$rules-r"\*\.json\)', self.JOBS["report"]["steps"][-2]["run"])[1]
+        self.assertEqual(reported.split(), list(mcp_rules.RULES))
+
     def test_a_dispatch_can_ask_for_one_part_and_everything_else_runs_them_all(self):
         parts = set(self.JOBS) - {"report"}
         options = PARSED["cluster.yml"][True]["workflow_dispatch"]["inputs"]["what"]["options"]       # YAML reads `on` as True
@@ -142,7 +148,7 @@ class CiTests(unittest.TestCase):
     def test_the_gateway_step_cuts_out_the_configuration_the_cluster_uses(self):
         step = next(s["run"] for job, s in steps("ci.yml") if job == "gateway-config" and "run" in s)
         line = next(part.strip() for part in step.splitlines() if part.strip().startswith("sed"))
-        for name in ("gateway", "mcp-gateway", "guarded-gateway", "guarded-mcp-gateway"):
+        for name in ("gateway", "mcp-gateway", "mcp-rules-gateway", "guarded-gateway", "guarded-mcp-gateway"):
             files = {file.removesuffix(".yaml"): text for file, text in one(f"{name}.yaml", "ConfigMap", name)["data"].items()}
             self.assertIn(f"validate {name}.yaml" if "config" in files else f'for door in {" ".join(files)}; do validate {name}.yaml "$door"; done', step)
             for file, text in files.items():

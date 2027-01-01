@@ -16,8 +16,10 @@ SIGN_IN ?= kubernetes
 ABOVE ?=
 # DOOR: whom the gateway asks for, open, known, matched or strict; for `make mcp-callers` open, known, tools or route.
 DOOR ?= matched
+# RULES: what the gateway in front of the MCP server has rules about, tools, deny, kinds or owner.
+RULES ?= kinds
 
-.PHONY: test reference cluster withdrawals gateway mcp signin keychange callers mcp-callers versions clean
+.PHONY: test reference cluster withdrawals gateway mcp signin keychange callers mcp-callers mcp-rules versions clean
 
 test:  ## run the unit tests
 	$(PY) -W error::SyntaxWarning -m tests
@@ -51,6 +53,9 @@ callers:  ## on the same cluster: ask a gateway who may call it, DOOR=open, know
 
 mcp-callers:  ## on the same cluster: ask a gateway who may call the MCP server behind it, DOOR=open, known, tools or route
 	scripts/mcp-callers.sh $(DOOR) runs
+
+mcp-rules:  ## on the same cluster: ask a gateway what its rules reach of an MCP server, RULES=tools, deny, kinds or owner
+	scripts/mcp-rules.sh $(RULES) runs
 
 versions:  ## which pins in deploy/versions.env have a newer release upstream, and from when it can be taken
 	$(PY) -m agent_identity_bench versions

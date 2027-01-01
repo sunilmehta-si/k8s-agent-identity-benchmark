@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "evidence": "measured",
+  "system": "agentgateway",
+  "components": {
+    "agentgateway": "v1.8.1",
+    "keycloak": "26.8.4",
+    "kubernetes": "v1.37.0"
+  },
+  "mode": "delegation",
+  "hops": 1,
+  "validation": "none",
+  "tokens": "bearer",
+  "token_lifetime_seconds": 60,
+  "objective_seconds": 5,
+  "resolution_seconds": 1,
+  "started_at": "2026-12-31T06:45:54Z",
+  "run_url": "https://github.com/sunilmehta-si/k8s-agent-identity-benchmark/actions/runs/52917960953",
+  "kind": "mcp-rules",
+  "rules": "tools",
+  "checks": {
+    "tool-called": {
+      "outcome": "pass",
+      "detail": "planner called read"
+    },
+    "prompt-given": {
+      "outcome": "fail",
+      "detail": "planner asked for the prompt summary: refused (answered 400: -32602 unknown resource)"
+    },
+    "resource-read": {
+      "outcome": "fail",
+      "detail": "planner asked for records://today: refused (answered 400: -32602 unknown resource)"
+    },
+    "task-finished": {
+      "outcome": "fail",
+      "detail": "planner asked for the result of its task: refused (answered 400: -32602 unknown resource)"
+    },
+    "write-refused": {
+      "outcome": "pass",
+      "detail": "planner was meant to read and called write: refused (answered 400: -32602 unknown resource)"
+    },
+    "prompt-refused": {
+      "outcome": "pass",
+      "detail": "planner asked for the prompt correction: refused (answered 400: -32602 unknown resource)"
+    },
+    "resource-refused": {
+      "outcome": "pass",
+      "detail": "planner asked for records://drafts: refused (answered 400: -32602 unknown resource)"
+    },
+    "watch-refused": {
+      "outcome": "pass",
+      "detail": "planner opened a stream about records://drafts: refused (answered 400: -32602 unknown resource)"
+    },
+    "lists-fit": {
+      "outcome": "pass",
+      "detail": "planner was told of these: tools: read; prompts: none; resources: none"
+    },
+    "task-kept": {
+      "outcome": "pass",
+      "detail": "bob, with the same agent, asked for the result of alice's task: refused (answered 400: -32602 unknown resource); alice: refused (answered 400: -32602 unknown resource)"
+    },
+    "task-not-cancelled": {
+      "outcome": "pass",
+      "detail": "bob, with the same agent, cancelled alice's task: refused (answered 400: -32602 unknown resource)"
+    }
+  }
+}

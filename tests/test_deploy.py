@@ -14,10 +14,11 @@ from unittest import mock
 
 import yaml
 
-from agent_identity_bench import callers, certificate, cluster, credentials, keycloak, mcp, mcp_callers, mcp_checks, results, signin, withdrawal
+from agent_identity_bench import callers, certificate, cluster, credentials, keycloak, mcp, mcp_callers, mcp_checks, mcp_rules, mcp_server, results, signin, withdrawal
 from agent_identity_bench.checks import Context
 from agent_identity_bench.cli import parser
 from agent_identity_bench.reference import ReferenceSystem
+from agent_identity_bench.tool import ACTIONS
 from agent_identity_bench.versions import read_pins
 from tests import certificates
 from tests.certificates import issue, root
@@ -94,7 +95,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(container["securityContext"]["capabilities"], {"drop": ["ALL"]}, where)
                 self.assertIs(container["securityContext"]["allowPrivilegeEscalation"], False, where)
                 self.assertIn("memory", container["resources"]["limits"], where)
-        self.assertEqual(len(seen), 12, seen)
+        self.assertEqual(len(seen), 13, seen)
 
     def test_no_secret_is_written_in_a_manifest(self):
         for path in MANIFESTS:
@@ -243,6 +244,43 @@ class McpGatewayTests(unittest.TestCase):
 
     def test_only_where_the_server_sees_no_token_does_the_gateway_look_at_the_scope(self):
         self.assertEqual({name for name, route in self.ROUTES.items() if "mcpAuthorization" in route["policies"]}, {"nothing"})
+
+
+class RuledMcpGatewayTests(unittest.TestCase):
+    CONFIG = yaml.safe_load(one("mcp-rules-gateway.yaml", "ConfigMap", "mcp-rules-gateway")["data"]["config.yaml"])
+    ROUTES = {route["name"]: route for route in CONFIG["binds"][0]["listeners"][0]["routes"]}
+
+    def rules(self, name):
+        return self.ROUTES[name]["policies"]["mcpAuthorization"]["rules"]
+
+    def test_there_is_a_route_for_each_set_of_rules_and_it_differs_in_nothing_else(self):
+        self.assertEqual(list(self.ROUTES), list(mcp_rules.RULES))
+        plain = McpGatewayTests.ROUTES["nothing"]
+        for name, route in self.ROUTES.items():
+            endpoint = f"http://mcp-rules-gateway.aib.svc:3000/{name}/mcp"
+            checked, other = route["policies"]["mcpAuthentication"], plain["policies"]["mcpAuthentication"]
+            self.assertEqual(checked, {**other, "resourceMetadata": {**other["resourceMetadata"], "resource": endpoint}})
+            self.assertEqual([match["path"]["exact"] for match in route["matches"]],
+                             [f"/{name}/mcp", mcp.metadata_url(endpoint).removeprefix("http://mcp-rules-gateway.aib.svc:3000")])
+            self.assertEqual(set(route["policies"]), {"mcpAuthentication", "mcpAuthorization"})
+
+    def test_the_token_is_handed_on_where_the_server_is_to_know_whose_task_it_is(self):
+        plain = McpGatewayTests.ROUTES
+        self.assertEqual({name: route["backends"] for name, route in self.ROUTES.items()},
+                         {name: plain["same" if name == "owner" else "nothing"]["backends"] for name in mcp_rules.RULES})
+        self.assertEqual(self.rules("owner"), self.rules("kinds"))
+
+    def test_the_rules_name_everything_the_server_has(self):
+        self.assertEqual(self.rules("tools"), McpGatewayTests.ROUTES["nothing"]["policies"]["mcpAuthorization"]["rules"])
+        writes = ' && jwt.scope.contains("records.write")'
+        self.assertEqual(self.rules("deny"), [{"deny": 'mcp.tool.name == "write" && !jwt.scope.contains("records.write")'}])
+        named = [("tool", {action: action for action in ACTIONS}), ("prompt", mcp_server.PROMPTS), ("resource", mcp_server.RESOURCES)]
+        self.assertEqual(self.rules("kinds"), [f'mcp.{kind}.name == "{name}"{writes if needs == "write" else ""}' for kind, has in named for name, needs in has.items()]
+                         + ['mcp.task.target == "records"'])
+
+    def test_it_holds_no_secret(self):
+        pod = one("mcp-rules-gateway.yaml", "Deployment", "mcp-rules-gateway")["spec"]["template"]["spec"]
+        self.assertEqual([volume["name"] for volume in pod["volumes"]], ["config"])
 
 
 class GuardedMcpGatewayTests(unittest.TestCase):
@@ -665,6 +703,19 @@ esac'''
                                  ("mcp", hands_on, validation, f"http://mcp-gateway.aib.svc:3000/{hands_on}/mcp"))
         self.assertEqual(self.measured("Complete", "{}", script=("mcp.sh", "all", self.tmp / "out"))[0].returncode, 2)
 
+    def test_a_run_about_the_rules_asks_the_route_that_has_them(self):
+        for rules in mcp_rules.RULES:
+            validation = "introspection" if rules == "owner" else "none"
+            with self.subTest(rules=rules):
+                done, calls = self.measured("Complete", "{}", script=("mcp-rules.sh", rules, self.tmp / "out", 2), serving=validation)
+                self.assertEqual(done.returncode, 2, done.stderr)       # as above: the stub's log is no result
+                self.assertIn(f"tools ready: records and billing, {validation}", done.stdout)
+                self.assertTrue(any("rollout status deployment/mcp-rules-gateway" in call for call in calls))
+                args = parser().parse_args(yaml.safe_load((self.tmp / "manifest").read_text())["spec"]["template"]["spec"]["containers"][0]["args"])
+                self.assertEqual((args.step, args.rules, args.validation), ("mcp-rules", rules, validation))
+                self.assertEqual(args.endpoint, RuledMcpGatewayTests.ROUTES[rules]["policies"]["mcpAuthentication"]["resourceMetadata"]["resource"])
+        self.assertEqual(self.measured("Complete", "{}", script=("mcp-rules.sh", "none", self.tmp / "out"))[0].returncode, 2)
+
     def test_the_sign_in_questions_run_with_an_account_and_nothing_else_does(self):
         for name in keycloak.WORKLOADS:
             self.svid(name, f"spiffe://aib.local/ns/aib/sa/{name}")
@@ -833,6 +884,7 @@ class MakefileTests(unittest.TestCase):
         self.assertEqual(self.commands("keychange", "SIGN_IN=x509-named", "ABOVE=above"), ["scripts/keychange.sh x509-named runs 1 60 above"])
         self.assertEqual(self.commands("callers", "DOOR=known"), ["scripts/callers.sh known runs"])
         self.assertEqual(self.commands("mcp-callers", "DOOR=route"), ["scripts/mcp-callers.sh route runs"])
+        self.assertEqual(self.commands("mcp-rules", "RULES=deny"), ["scripts/mcp-rules.sh deny runs"])
 
 
 class IgnoreTests(unittest.TestCase):

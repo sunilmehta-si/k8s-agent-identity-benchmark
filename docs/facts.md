@@ -358,6 +358,45 @@ beside the ones about tools; and `route`, with that rule before MCP, and with co
 | Nor open a stream | no | no | no | yes |
 | An open stream ends with the certificate it was opened with | not asked | no | no | no |
 
+### What a rule about an MCP server reaches
+
+Read on 31 December 2026, at the same release. An MCP server can offer more than tools: prompts, resources, and calls that go on as
+tasks. `mcpAuthorization` is one list of rules for all of them.
+
+- A rule sees one thing at a time, as `mcp.tool`, `mcp.prompt`, `mcp.resource` or `mcp.task`, each with a `name` and a `target`. The name
+  of a resource is its URI, and the name of a task is its ID ([rbac.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/rbac.rs)).
+- The rules are asked when a prompt is fetched, a resource read or subscribed to, and a task looked up, answered or cancelled
+  ([session.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/session.rs)), and about each prompt and resource in a list
+  ([handler.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/handler.rs)). What is refused is reported as unknown, whatever it is.
+- Where there is a rule that allows, what none of them allows is refused. Where there are only rules that deny, everything else is let
+  through. An expression that cannot be evaluated counts as not met, so a rule about `mcp.tool` says nothing about a resource
+  ([authorization.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/http/authorization.rs)).
+- A task's ID goes through the gateway as the server made it, where there is one server
+  ([handler.rs](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/handler.rs)). The gateway keeps no record of who started which task, so a
+  rule can compare the ID with the token and nothing else.
+
+**What this should mean**, written before the first run. The agent may read and not write. The server has a tool, a prompt and a
+resource for each of the two, and goes on with a call as a task where the client knows tasks. Four sets of rules: `tools`, the two rules
+about tools used until now, each of which allows one; `deny`, a single rule that denies the tool that writes to whoever may not;
+`kinds`, a rule for each tool, prompt and resource, and one for tasks; and `owner`, the same rules with the token handed on, so that the
+server knows who is asking.
+
+| | tools | deny | kinds | owner |
+|---|---|---|---|---|
+| The agent calls the tool for readers | yes | yes | yes | yes |
+| It gets the prompt for readers | no | yes | yes | yes |
+| It reads the resource for readers | no | yes | yes | yes |
+| It gets the result of a call that went on as a task | no | yes | yes | yes |
+| The tool for writers is refused | yes | yes | yes | yes |
+| So is the prompt for writers | yes | no | yes | yes |
+| So is the resource for writers | yes | no | yes | yes |
+| Nor can the agent hear when that one changes | yes | no | yes | yes |
+| No list names what it may not have | yes | no | yes | yes |
+| Another user cannot get the result of the task | yes | no | no | yes |
+| Nor cancel it | yes | no | no | yes |
+
+`tools` keeps everybody from a task, the user who started it included.
+
 ## MCP
 
 The current revision is [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28). It has no sessions: every
@@ -377,6 +416,14 @@ request stands alone and carries its own token.
   ([subscriptions](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)). What happens to
   it when the token it was opened with expires or is withdrawn is not mentioned.
 - Nothing here binds a token to a key. Whoever copies one can use it.
+- A server may show each caller a different list of [prompts](https://modelcontextprotocol.io/specification/2026-07-28/server/prompts)
+  and [resources](https://modelcontextprotocol.io/specification/2026-07-28/server/resources), by what their token allows.
+- A call that takes a while can go on as a task, in an extension of its own
+  ([SEP-2663](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/seps/2663-tasks-extension.md)). A client says with
+  each request that it knows tasks, the server decides, and the result is fetched later with `tasks/get` and the task's ID.
+- The server has to check on each of those requests that the caller may have the task, and to make IDs nobody can guess (same document,
+  under security). It says as well that a server is not always able to tell whose task it is, and that the ID is then all that
+  protects it.
 
 ## SPIRE
 
@@ -501,3 +548,12 @@ And [the runs of 30 December](../results/README.md), with such a gateway in fron
   as an unknown tool and shows it an empty list, and lets it open a stream. Before MCP the same rule answers all three with a 403.
 - As expected, a stream goes on after the certificate it was opened with, and is not ended by a limit of a minute to its
   connection: it still delivered 130 seconds after it was opened.
+
+And [the runs of 31 December](../results/README.md), with four sets of rules for an MCP server that has more than tools:
+
+- As expected, the whole table, in the first run and in each repeat.
+- What a rule refuses is an `unknown resource` in every case, a tool, a prompt and a task too, with no word about which it was. That is
+  [on purpose](https://github.com/agentgateway/agentgateway/blob/v1.8.1/crates/agentgateway/src/mcp/mod.rs). Where the token was handed on it was the
+  server that refused another user the task, and it said so in its own words.
+- Overlooked in the earlier checks: a stream begins with a message that says it is open, and the checks took any message for a change.
+  Asked again without counting it, the questions of 24 and 30 December had the same answers.
